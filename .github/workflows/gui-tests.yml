@@ -1,0 +1,22 @@
+name: GUI-Tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+jobs:
+  gui-tests:
+    runs-on: windows-latest
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: ffmpeg installieren
+        run: choco install ffmpeg -y --no-progress
+      - name: Abhängigkeiten
+        run: python -m pip install pyside6 pytest pytest-qt
+      - name: Tests
+        run: python -m pytest -q tests/gui
