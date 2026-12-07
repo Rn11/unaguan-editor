@@ -798,6 +798,23 @@ def _merge_line_change(old: str, new: str, cur: str) -> str | None:
     return None
 
 
+def _replace_retry(src: Path, dst: Path, tries: int = 20, wait: float = 0.05) -> None:
+    """``src.replace(dst)``, unter Windows mit kurzen Wiederholungen.
+
+    Virenscanner, Indexdienst oder ein Editor halten die Datei oft für Millisekunden
+    offen; dann schlägt das Ersetzen mit PermissionError fehl, obwohl es kurz danach geht.
+    """
+    import time
+    for i in range(tries):
+        try:
+            src.replace(dst)
+            return
+        except PermissionError:
+            if i == tries - 1:
+                raise
+            time.sleep(wait)
+
+
 def save_lines_with_backup(doc: NotesDoc, lines: list[str]) -> Path:
     """Schreibt die Notizdatei neu und legt vorher eine Sicherungskopie an.
 
@@ -835,7 +852,7 @@ def save_lines_with_backup(doc: NotesDoc, lines: list[str]) -> Path:
     tmp = p.with_name(p.name + ".tmp")
     try:
         tmp.write_bytes(data)
-        tmp.replace(p)
+        _replace_retry(tmp, p)
     except OSError as e:
         tmp.unlink(missing_ok=True)
         raise NotesFileError(describe_os_error(e, p)) from e
