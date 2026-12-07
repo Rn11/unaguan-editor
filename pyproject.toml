@@ -21,3 +21,4 @@ include = ["cs2clipper*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+faulthandler_timeout = 120
