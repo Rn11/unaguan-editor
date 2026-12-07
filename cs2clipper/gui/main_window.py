@@ -849,6 +849,7 @@ class MainWindow(QMainWindow):
                 a.chosen = remap[id(a.chosen)]
         if self.player.group is not None and id(self.player.group) in remap:
             self.player.update_group(remap[id(self.player.group)], select_line)
+        self._update_known()  # neue Clip-Objekte -> Markierung "neu" neu bestimmen
         self._ts_stale = True
         if self.tabs.currentIndex() == 1:
             self._tab_changed(1)
