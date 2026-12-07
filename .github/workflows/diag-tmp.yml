@@ -1,0 +1,16 @@
+name: Diagnose-tmp
+on:
+  push:
+    branches: [claude/project-thread-wkht0z]
+    paths: ["scripts/diag_accurate.py", ".github/workflows/diag-tmp.yml"]
+jobs:
+  diag:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: choco install ffmpeg -y --no-progress
+      - run: python scripts/diag_accurate.py
