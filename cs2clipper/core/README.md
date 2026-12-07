@@ -6,6 +6,8 @@ GUI-freier Kern (reines Python, keine Qt-Importe). Die GUI nutzt nur diese API.
 
 ```python
 doc = parse_file(path)            # oder parse_text(text)  -> NotesDoc
+                                  # UTF-8/UTF-16/Windows-1252 werden erkannt und beim Speichern beibehalten.
+                                  # Lesefehler: NotesFileError (OSError) mit deutscher Meldung.
 doc.groups: list[VideoGroup]      # name, raw, note, star, line, clips, notes, duplicate, max_time, key, display_name
 group.clips: list[Clip]           # nr, start, end (Sek.), start_appr/end_appr (~), optional ([ ]), marked (*),
                                   # comment, line, alt_start, alt_end, warnings, valid, duration, bad_time
@@ -82,3 +84,20 @@ Ton zu Bild < 2 ms; Kopie = Start genau `preroll` früher (Keyframe), Ende +0..0
 ## Tests
 
 `python -m pytest tests/core` (ffmpeg-Tests erzeugen kleine Testvideos per `lavfi`, werden ohne ffmpeg übersprungen).
+
+## Zustand, neue Clips, Updates (`state.py`, `known.py`, `updates.py`)
+
+```python
+state.state_dir()                 # %APPDATA%\CS2Clipper (Windows), ~/.config/cs2clipper, oder CS2CLIPPER_STATE_DIR
+state.get_setting(k, default); state.set_setting(k, v)   # settings.json, atomar, kaputte Datei = leer
+state.setup_logging()             # cs2clipper.log im Zustandsordner, Logger "cs2clipper"
+
+known = KnownClips.load()         # Stand vom letzten Lauf (known_clips.json); first_run -> nichts ist neu
+known.new_clips(groups)           # set[id(clip)], Schlüssel: vkey(Name)|Start|Ende (unabhängig von Zeilen)
+known.remember(groups)            # speichern, Vergleichsstand bleibt bis zum nächsten Start
+known.mark_all_seen(groups)
+
+updates.check(current, raise_errors=False) -> UpdateInfo | None   # blockiert (Netz), nur im Hintergrund
+# liest /releases (nicht /latest, weil 0.x Pre-Releases sind); UpdateInfo.url = Setup.exe-Link
+```
+GUI: `CS2CLIPPER_NO_UPDATE_CHECK=1` schaltet die automatische Prüfung ab (Tests).

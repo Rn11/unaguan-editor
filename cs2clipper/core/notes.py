@@ -26,11 +26,21 @@ from typing import Iterable
 TIME_RE = re.compile(r"(?<![\d:.])(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?(?![\d])\s*(~)?")
 # Zeile beginnt mit etwas Zeitähnlichem, das TIME_RE nicht erkennt (z.B. "12;30", "12,30", "1230")
 UNREADABLE_TIME_RE = re.compile(r"^\d{1,2}\s?[;,'´`]\s?\d{2}|^\d{3,6}\s")
+# Weitere Zeilenanfänge, die nach (kaputter) Zeit aussehen: "1:5", "1: 05", "12:3a", "100:00", "1:2:3:4"
+TIMEISH_RE = re.compile(r"^\d{1,3}\s?[:.;,'´`]\s?\d")
+# Lockere Zeit für Korrekturvorschläge: Trenner ; , ' ´ ` und Leerzeichen um den Trenner
+LOOSE_TIME_RE = re.compile(r"(?<![\d:.])(\d{1,3})\s?[:.;,'´`]\s?(\d{1,2})(?:\s?[:.;,]\s?(\d{1,2}))?(?![\d:.])")
 HEADER_START_RE = re.compile(r"^[a-z]{2,3}\d?[_:]", re.I)
 GENERIC_HEADER_RE = re.compile(r"^\s*(\*)?\s*([^\W\d][\w\-.]{2,}):\s*$")
 NAME_NUM_RE = re.compile(r"^(.*?)(\d+)(\D*)$")
 
 LONG_CLIP_SECONDS = 600
+#: Größere Dateien sind sicher keine Notizdatei (z.B. versehentlich ein Video gewählt).
+MAX_NOTES_BYTES = 20 * 1024 * 1024
+
+
+class NotesFileError(OSError):
+    """Notizdatei kann nicht sinnvoll gelesen werden. Die Meldung ist deutsch und für Nutzer gedacht."""
 FREITEXT = "Freitext"
 
 FEHLER = "Fehler"
@@ -165,6 +175,7 @@ class Clip:
     alt_end: list[int] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     bad_time: bool = False  # Start/Ende enthält ungültige Minuten/Sekunden (z.B. 12:75)
+    duplicate_of: int | None = None  # Zeile eines gleichen Clips weiter oben (Start und Ende gleich)
 
     @property
     def duration(self) -> int:
@@ -172,8 +183,8 @@ class Clip:
 
     @property
     def valid(self) -> bool:
-        """Nur gültige Clips werden geschnitten."""
-        return self.end > self.start and not self.bad_time
+        """Nur gültige Clips werden geschnitten (doppelte Clips nur einmal)."""
+        return self.end > self.start and not self.bad_time and self.duplicate_of is None
 
     @property
     def warn(self) -> str:
@@ -214,6 +225,8 @@ class NotesDoc:
     bom: bool = False
     newline: str = "\n"
     trailing_newline: bool = True
+    encoding: str = "utf-8"           # Kodierung der Datei, beim Speichern beibehalten
+    mtime_ns: int | None = None       # Änderungszeit beim Einlesen (Schutz vor Überschreiben)
 
     @property
     def is_file(self) -> bool:
@@ -328,10 +341,11 @@ def parse_text(text: str, source: str = FREITEXT) -> NotesDoc:
             if times and times[0].start() <= prefix_len + 1:
                 issue(ln, cur.name if cur else "", HINWEIS, "einzelzeit",
                       f"Nur eine Zeit gefunden, nicht als Clip übernommen: {s}")
-            elif UNREADABLE_TIME_RE.match(line[prefix_len:]):
-                fix = _suggest_unreadable_fix(line, ln)
+            elif UNREADABLE_TIME_RE.match(line[prefix_len:]) or TIMEISH_RE.match(line[prefix_len:]):
+                fixes = _suggest_unreadable_fixes(line, ln)
                 issue(ln, cur.name if cur else "", WARNUNG, "unlesbare_zeit",
-                      f"Zeile beginnt wie eine Zeitangabe, wurde aber nicht erkannt: {s}", fix)
+                      f"Zeile beginnt wie eine Zeitangabe, wurde aber nicht erkannt (als Notiz behandelt): {s}",
+                      fixes[0] if fixes else None, fixes[1:4])
             continue
 
         if cur is None:
@@ -379,7 +393,7 @@ def parse_text(text: str, source: str = FREITEXT) -> NotesDoc:
                     fixes = _suggest_bad_time_fix(line, txt, span, label, c, prev_c)
                     issue(c.line, g.display_name, FEHLER, "ungueltige_zeit", msg + " – Clip wird nicht geschnitten",
                           fixes[0] if fixes else None, fixes[1:4])
-            if c.end <= c.start:
+            if c.end <= c.start and not c.bad_time:
                 msg = f"Ende ({fmt(c.end)}) liegt vor dem Start ({fmt(c.start)})" if c.end < c.start \
                     else f"Start und Ende sind gleich ({fmt(c.start)})"
                 c.warnings.append(msg)
@@ -398,6 +412,7 @@ def parse_text(text: str, source: str = FREITEXT) -> NotesDoc:
                 msg = f"Sehr langer Clip ({fmt(c.duration)})"
                 c.warnings.append(msg)
                 issue(c.line, g.display_name, HINWEIS, "lang", msg)
+        _check_duplicates_and_overlaps(g, lines, issue)
 
     seen: dict[str, int] = {}
     all_keys = {g.key for g in groups if g.name}
@@ -420,9 +435,42 @@ def parse_text(text: str, source: str = FREITEXT) -> NotesDoc:
         for c in g.clips:
             if hasattr(c, "_spans"):
                 del c._spans
+    if not any(g.clips for g in groups):
+        if not any(x.strip() for x in lines):
+            issue(1, "", WARNUNG, "leer", "Die Notizen sind leer – keine Clips gefunden")
+        else:
+            issue(1, "", WARNUNG, "keine_clips",
+                  "Keine einzige Zeile mit Start- und Endzeit gefunden – ist das die richtige Notizdatei? "
+                  "Erwartet wird z. B. 'cs2_001:' und darunter '12:30  12:55  Kommentar'")
     issues.sort(key=lambda x: x.line)
     return NotesDoc(source=source, lines=lines, groups=groups, issues=issues,
                     newline=newline, trailing_newline=trailing)
+
+
+def _check_duplicates_and_overlaps(g: VideoGroup, lines: list[str], issue) -> None:
+    """Gleiche Clips (Start und Ende gleich) und Überlappungen innerhalb eines Videos melden."""
+    first: dict[tuple[int, int], Clip] = {}
+    prev: Clip | None = None
+    for c in g.clips:
+        if not c.valid:
+            continue
+        key = (c.start, c.end)
+        if key in first:
+            o = first[key]
+            c.duplicate_of = o.line
+            msg = f"Gleicher Clip wie in Zeile {o.line} ({fmt(c.start)}–{fmt(c.end)}) – wird nur einmal geschnitten"
+            c.warnings.append(msg)
+            line = lines[c.line - 1]
+            issue(c.line, g.display_name, WARNUNG, "doppelter_clip", msg,
+                  Fix(c.line, line, "", f"doppelte Zeile {c.line} leeren"))
+            continue
+        first[key] = c
+        if prev is not None and c.start < prev.end and c.end > prev.start:
+            msg = (f"Überschneidet sich mit Clip {prev.nr} (Zeile {prev.line}, {fmt(prev.start)}–{fmt(prev.end)}) – "
+                   "beide werden geschnitten, prüfen ob gewollt")
+            c.warnings.append(msg)
+            issue(c.line, g.display_name, HINWEIS, "ueberlappung", msg)
+        prev = c
 
 
 def _replace_span(line: str, span: tuple[int, int], new: str) -> str:
@@ -496,12 +544,47 @@ def _suggest_bad_time_fix(line, txt, span, label, c: Clip, prev_c) -> list[Fix]:
     return [f for _, f in cands]
 
 
-def _suggest_unreadable_fix(line: str, ln: int) -> Fix | None:
-    """'12;30   13,05  text' -> '12:30   13:05  text'."""
-    new = re.sub(r"(?<![\d])(\d{1,2})\s?[;,'´`]\s?(\d{2})(?![\d])", r"\1:\2", line)
-    if new == line or len(list(TIME_RE.finditer(new))) < 2:
-        return None
-    return Fix(ln, line, new, "Trennzeichen durch ':' ersetzen")
+def _suggest_unreadable_fixes(line: str, ln: int) -> list[Fix]:
+    """Korrekturen für Zeilen, deren Zeiten nicht lesbar sind.
+
+    '12;30   13,05' -> '12:30   13:05', '1: 05' -> '1:05', '100:00' -> '1:40:00',
+    '1:5' -> '1:05' (Alternative '1:50'). Nur Vorschläge, die danach wirklich zwei
+    gültige Zeiten am Zeilenanfang ergeben.
+    """
+    variants: list[tuple[str, str]] = []  # (neue Zeile, Beschreibung)
+
+    def repl(pad_right: bool):
+        def f(m: re.Match) -> str:
+            a, b, c = m.group(1), m.group(2), m.group(3)
+            if len(b) == 1:
+                b = b + "0" if pad_right else "0" + b
+            if c is not None and len(c) == 1:
+                c = c + "0" if pad_right else "0" + c
+            if c is None and int(a) >= 60:  # 100:00 -> 1:40:00
+                h, mi = divmod(int(a), 60)
+                return f"{h}:{mi:02d}:{b}"
+            return f"{int(a)}:{b}" + (f":{c}" if c is not None else "")
+        return f
+
+    for pad_right in (False, True):
+        new = LOOSE_TIME_RE.sub(repl(pad_right), line)
+        if new != line:
+            variants.append((new, "Zeiten korrigieren"))
+    out: list[Fix] = []
+    seen = set()
+    for new, _ in variants:
+        if new in seen:
+            continue
+        seen.add(new)
+        times = list(TIME_RE.finditer(new))
+        pre = re.match(r"^\s*(\*)?\s*(\[)?\s*", new).end()
+        if len(times) < 2 or times[0].start() > pre + 1:
+            continue
+        if any(_valid_time_text(new[sp[0]:sp[1]]) is None for sp in (_digits_span(times[0]), _digits_span(times[1]))):
+            continue
+        a, b = new[slice(*_digits_span(times[0]))], new[slice(*_digits_span(times[1]))]
+        out.append(Fix(ln, line, new, f"als {a} – {b} lesen"))
+    return out
 
 
 def _suggest_alt_fix(line, ln, t, span, lo, hi) -> list[Fix]:
@@ -561,17 +644,92 @@ def _suggest_duplicate_fix(line, g: VideoGroup, prev_g, next_g, all_keys) -> Fix
     return Fix(g.line, line, line.replace(g.raw, best, 1), f"'{g.name}' → '{best}'")
 
 
-def parse_file(path: str | Path) -> NotesDoc:
-    p = Path(path)
-    data = p.read_bytes()
-    bom = data.startswith(b"\xef\xbb\xbf")
+def decode_notes(data: bytes, name: str = "Datei") -> tuple[str, str, bool]:
+    """Bytes einer Notizdatei -> (Text, Kodierung, BOM). Wirft :class:`NotesFileError` bei Binärdaten.
+
+    Erkennt UTF-8 (mit/ohne BOM), UTF-16 (mit BOM und ohne, z.B. Windows-Editor
+    'Unicode') und fällt sonst auf Windows-1252 zurück.
+    """
+    if data.startswith(b"\xef\xbb\xbf"):
+        try:
+            return data[3:].decode("utf-8"), "utf-8", True
+        except UnicodeDecodeError:
+            return data[3:].decode("utf-8", errors="replace"), "utf-8", True
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        try:
+            return data.decode("utf-16"), "utf-16", True
+        except UnicodeDecodeError:
+            pass
+    head = data[:4096]
+    if len(head) >= 4 and head.count(0) >= len(head) // 4:
+        # UTF-16 ohne BOM: jedes zweite Byte 0 (bei ASCII-Text)
+        even0, odd0 = head[0::2].count(0), head[1::2].count(0)
+        enc = "utf-16-le" if odd0 > even0 else "utf-16-be"
+        try:
+            text = data.decode(enc)
+            if not _looks_binary(text):
+                return text, enc, False
+        except UnicodeDecodeError:
+            pass
     try:
-        text = data.decode("utf-8-sig")
+        text, enc = data.decode("utf-8"), "utf-8"
     except UnicodeDecodeError:
-        text = data.decode("cp1252", errors="replace")
+        text, enc = data.decode("cp1252", errors="replace"), "cp1252"
+    if _looks_binary(text):
+        raise NotesFileError(f"{name} ist keine Textdatei (enthält Binärdaten, z.B. ein Video oder Bild). "
+                             "Bitte die .txt-Datei mit den Timestamps wählen.")
+    return text, enc, False
+
+
+def _looks_binary(text: str) -> bool:
+    sample = text[:8192]
+    if not sample:
+        return False
+    ctrl = sum(1 for ch in sample if (ord(ch) < 32 and ch not in "\t\r\n\f\v") or ch == "\ufffd")
+    return "\x00" in sample or ctrl > max(3, len(sample) // 20)
+
+
+def parse_file(path: str | Path) -> NotesDoc:
+    """Liest eine Notizdatei. Lesefehler kommen als :class:`NotesFileError` (OSError) mit deutscher Meldung."""
+    p = Path(path)
+    try:
+        st = p.stat()
+        if p.is_dir():
+            raise NotesFileError(f"{p.name} ist ein Ordner, keine Notizdatei")
+        if st.st_size > MAX_NOTES_BYTES:
+            raise NotesFileError(f"{p.name} ist {st.st_size // (1024 * 1024)} MB groß – das ist sicher keine "
+                                 "Notizdatei (vielleicht versehentlich ein Video gewählt?)")
+        data = p.read_bytes()
+    except NotesFileError:
+        raise
+    except OSError as e:
+        raise NotesFileError(describe_os_error(e, p)) from e
+    text, enc, bom = decode_notes(data, p.name)
     doc = parse_text(text, str(p))
     doc.bom = bom
+    doc.encoding = enc
+    doc.mtime_ns = st.st_mtime_ns
     return doc
+
+
+def describe_os_error(e: OSError, path: str | Path | None = None) -> str:
+    """Deutsche, verständliche Meldung mit Lösungsvorschlag für Datei-Fehler."""
+    import errno
+    name = Path(path).name if path else (Path(e.filename).name if getattr(e, "filename", None) else "Datei")
+    if isinstance(e, FileNotFoundError):
+        return f"{name} wurde nicht gefunden – verschoben, umbenannt oder gelöscht? Bitte neu hinzufügen."
+    if isinstance(e, IsADirectoryError):
+        return f"{name} ist ein Ordner, keine Datei."
+    if isinstance(e, PermissionError):
+        return (f"Kein Zugriff auf {name} – die Datei ist schreibgeschützt oder gerade in einem anderen Programm "
+                "geöffnet. Bitte das Programm schließen oder einen anderen Ordner wählen.")
+    if e.errno == errno.ENOSPC:
+        return f"Kein Speicherplatz mehr frei für {name}. Bitte Platz schaffen oder ein anderes Laufwerk wählen."
+    if e.errno == errno.ENAMETOOLONG:
+        return f"Der Pfad zu {name} ist zu lang. Bitte einen kürzeren Zielordner wählen."
+    if e.errno in (errno.EROFS,):
+        return f"Das Laufwerk von {name} ist schreibgeschützt. Bitte einen anderen Ordner wählen."
+    return f"{name}: {e.strerror or e}"
 
 
 # --------------------------------------------------------------------------- Ändern
@@ -649,18 +807,38 @@ def save_lines_with_backup(doc: NotesDoc, lines: list[str]) -> Path:
     if not doc.is_file:
         raise ValueError("Freitext kann nicht gespeichert werden")
     p = Path(doc.source)
+    try:
+        if doc.mtime_ns is not None and p.stat().st_mtime_ns != doc.mtime_ns:
+            raise NotesFileError(f"{p.name} wurde seit dem Einlesen von einem anderen Programm geändert. "
+                                 "Bitte neu einlesen, damit nichts überschrieben wird.")
+    except FileNotFoundError as e:
+        raise NotesFileError(describe_os_error(e, p)) from e
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     backup = p.with_name(f"{p.stem}.backup-{stamp}{p.suffix}")
     n = 1
     while backup.exists():
         backup = p.with_name(f"{p.stem}.backup-{stamp}-{n}{p.suffix}")
         n += 1
-    shutil.copy2(p, backup)
+    try:
+        shutil.copy2(p, backup)
+    except OSError as e:
+        raise NotesFileError("Sicherungskopie konnte nicht angelegt werden, nichts geändert: "
+                             + describe_os_error(e, backup)) from e
     text = doc.newline.join(lines) + (doc.newline if doc.trailing_newline and lines else "")
-    data = text.encode("utf-8")
-    if doc.bom:
+    enc = doc.encoding or "utf-8"
+    try:
+        data = text.encode(enc)  # "utf-16" schreibt selbst eine BOM
+    except UnicodeEncodeError:  # z.B. Emoji in einer Windows-1252-Datei -> UTF-8
+        enc, data = "utf-8", text.encode("utf-8")
+    if doc.bom and enc == "utf-8":
         data = b"\xef\xbb\xbf" + data
     tmp = p.with_name(p.name + ".tmp")
-    tmp.write_bytes(data)
-    tmp.replace(p)
+    try:
+        tmp.write_bytes(data)
+        tmp.replace(p)
+    except OSError as e:
+        tmp.unlink(missing_ok=True)
+        raise NotesFileError(describe_os_error(e, p)) from e
+    doc.encoding = enc
+    doc.mtime_ns = p.stat().st_mtime_ns
     return backup

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QThread, Signal
@@ -18,9 +19,11 @@ class ProbeWorker(QObject):
         self.paths = list(paths)
 
     def run(self) -> None:
-        for p in self.paths:
-            self.probed.emit(backend.probe(p))
-        self.finished.emit()
+        try:
+            for p in self.paths:
+                self.probed.emit(backend.probe(p))
+        finally:
+            self.finished.emit()
 
 
 class CutWorker(QObject):
@@ -40,17 +43,30 @@ class CutWorker(QObject):
     def run(self) -> None:
         counts = {"neu": 0, "vorhanden": 0, "fehler": 0, "abgebrochen": 0}
         total = len(self.jobs)
-        for i, job in enumerate(self.jobs):
-            if self._cancel.is_set():
-                counts["abgebrochen"] += total - i
-                break
-            self.progress.emit(i, total, f"{job.group.name}  {backend.fmt(job.clip.start)}–"
-                                         f"{backend.fmt(job.clip.end)}  {job.clip.comment[:50]}")
-            status, msg = backend.run_job(job, self.opts, self._cancel)
-            counts[status] += 1
-            self.jobDone.emit(status, msg, job)
-        self.progress.emit(total - counts["abgebrochen"], total, "fertig")
-        self.finished.emit(counts)
+        t0 = time.monotonic()
+        done_media = 0.0
+        total_media = sum(j.duration for j in self.jobs) or 1.0
+        try:
+            for i, job in enumerate(self.jobs):
+                if self._cancel.is_set():
+                    counts["abgebrochen"] += total - i
+                    break
+                eta = ""
+                if done_media > 0:
+                    rest = (time.monotonic() - t0) / done_media * (total_media - done_media)
+                    eta = f"  (noch ca. {backend.fmt_eta(rest)})"
+                self.progress.emit(i, total, f"{job.group.name}  {backend.fmt(job.clip.start)}–"
+                                             f"{backend.fmt(job.clip.end)}  {job.clip.comment[:50]}{eta}")
+                status, msg = backend.run_job(job, self.opts, self._cancel)
+                counts[status] = counts.get(status, 0) + 1
+                done_media += job.duration
+                self.jobDone.emit(status, msg, job)
+        except Exception as e:  # noqa: BLE001 - nie hängen bleiben
+            counts["fehler"] += 1
+            self.jobDone.emit("fehler", f"Unerwarteter Fehler, Schneiden abgebrochen: {e}", None)
+        finally:
+            self.progress.emit(total - counts["abgebrochen"], total, "fertig")
+            self.finished.emit(counts)
 
 
 def start_in_thread(worker: QObject, owner: QObject) -> QThread:
