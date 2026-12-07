@@ -5,6 +5,28 @@ automatisch als Release-Notiz auf GitHub übernommen. Bitte beim Erhöhen der
 Version in `pyproject.toml` hier einen Abschnitt ergänzen (für Nutzer verständlich,
 auf Deutsch). Fehlt er, erzeugt CI die Notiz aus den Commit-Titeln.
 
+## 0.2.1
+
+Robuster bei kaputten Eingaben: Die App stürzt nicht mehr ab und verschluckt nichts still,
+jeder Fehler erscheint auf Deutsch mit Lösungsvorschlag.
+
+**Neu**
+- Notizzeilen direkt in der App bearbeiten: Clip oder Problem auswählen, „Zeile bearbeiten …“ (oder F2).
+- Doppelklick auf einen Clip oder ein Problem öffnet das Video im Player genau an dieser Stelle.
+- Vor dem Schneiden prüft die App, ob der Zielordner beschreibbar ist und genug Platz hat.
+- Beim Schneiden zeigt die Statuszeile die geschätzte Restzeit.
+
+**Verbessert**
+- Notizdateien, die als „Unicode“ (UTF-16) oder ANSI gespeichert sind, werden richtig gelesen
+  und beim Speichern in derselben Kodierung geschrieben.
+- Leere Notizdateien, Dateien ohne Clips oder versehentlich gewählte Videos/Bilder als Notiz werden gemeldet.
+- Zeiten wie `1:5`, `1: 05`, `12;30` oder `100:00` werden gemeldet, mit Vorschlag zum Korrigieren.
+- Doppelte Clip-Zeilen werden gemeldet und nur einmal geschnitten. Überschneidende Clips bekommen einen Hinweis.
+- Kaputte Videos (0 Byte, abgebrochene Aufnahme, nur Ton) werden rot markiert und nicht geschnitten.
+- Fehler beim Schneiden (Platte voll, keine Schreibrechte, Datei gesperrt) werden verständlich erklärt
+  statt als englische ffmpeg-Meldung, und das Schneiden bleibt nicht mehr hängen.
+- Speichern überschreibt keine Änderungen mehr, die inzwischen in einem anderen Editor gemacht wurden.
+
 ## 0.2.0
 
 **Neu**

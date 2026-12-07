@@ -138,3 +138,46 @@ def test_drop_adds_videos_folders_and_notes(win, qtbot, video_dir, notes_file, t
     assert win.video_list.count() == 4
     assert "bild.png" in win.statusBar().currentMessage()
     qtbot.waitUntil(lambda: len(win.infos) == 4, timeout=20000)
+
+
+def test_edit_line_by_hand(win, notes_file):
+    win.add_notes([notes_file])
+    win.parse_and_assign()
+    doc = win.docs[0]
+    line = next(c.line for g in doc.groups for c in g.clips if c.comment == "verdreht")
+    assert win.edit_line(doc, line, "[0:06 0:09]\tverdreht")
+    assert win.dirty
+    c = next(c for d in win.docs for g in d.groups for c in g.clips if c.comment == "verdreht")
+    assert c.valid and (c.start, c.end) == (6, 9)
+    win.save_fixes()
+    assert "[0:06 0:09]\tverdreht" in notes_file.read_text(encoding="utf-8")
+
+
+def test_problem_jumps_to_player(win, qtbot, video_dir, notes_file):
+    load(win, qtbot, video_dir, notes_file)
+    r = next(r for r in range(win.clip_table.rowCount()) if win.clip_table.item(r, 7).text() == "lustig")
+    assert win.show_in_player_row(win.clip_table, r)
+    assert win.tabs.currentWidget() is win.player
+    assert win.player.group.name == "cs2_002" and win.player.clip_list.currentRow() == 0
+    # Gruppe ohne Video -> Hinweis statt Absturz
+    r = next(r for r in range(win.clip_table.rowCount()) if win.clip_table.item(r, 7).text() == "drei")
+    assert not win.show_in_player_row(win.clip_table, r)
+    assert "kein Video zugeordnet" in win.statusBar().currentMessage()
+
+
+def test_broken_notes_file_and_video_shown_in_german(win, qtbot, tmp_path, monkeypatch):
+    shown = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda _s, title, text, *a, **k: shown.append(text) or QMessageBox.Ok)
+    bad = tmp_path / "video_statt_notiz.txt"
+    bad.write_bytes(bytes(range(256)) * 20)
+    win.add_notes([bad])
+    win.free_text.setPlainText("leer:\n0:01 0:02 a\n")
+    win.parse_and_assign()
+    assert shown and "keine Textdatei" in shown[0]
+    empty = tmp_path / "leer.mp4"
+    empty.write_bytes(b"")
+    win.add_videos([empty])
+    qtbot.waitUntil(lambda: empty in win.infos, timeout=10000)
+    assert win.infos[empty].broken
+    assert "NICHT SCHNEIDBAR" in win.assign_table.item(0, 4).text()
+    assert "0 Clips zu schneiden" in win.plan_lbl.text()
