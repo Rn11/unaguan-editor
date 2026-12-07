@@ -5,7 +5,7 @@ automatisch als Release-Notiz auf GitHub übernommen. Bitte beim Erhöhen der
 Version in `pyproject.toml` hier einen Abschnitt ergänzen (für Nutzer verständlich,
 auf Deutsch). Fehlt er, erzeugt CI die Notiz aus den Commit-Titeln.
 
-## 0.3.1
+## 0.4.0
 
 **Neu**
 - Clip-Zeiten im Player korrigieren: Rand des Clips in der Zeitleiste ziehen, mit
@@ -24,6 +24,10 @@ auf Deutsch). Fehlt er, erzeugt CI die Notiz aus den Commit-Titeln.
 - Clips heißen jetzt `<Video>_<hh-mm-ss>_<Kommentar>`, z. B. `cs2_045_00-04-02_ace_auf_B.mkv`.
   Nach Name sortiert stimmen sie mit der Reihenfolge der Aufnahme überein. Schon geschnittene
   Clips mit altem Namen werden beim nächsten Lauf einmal unter dem neuen Namen erzeugt.
+
+**Behoben**
+- Speichern der Notizdatei klappt jetzt auch, wenn Windows (Virenscanner, Indexdienst, Editor)
+  die Datei kurz gesperrt hält: Die App versucht es dann einige Male erneut.
 
 ## 0.3.0
 
