@@ -95,3 +95,19 @@ def test_scan_videos_excludes_clips(tmp_path):
     (tmp_path / "notes.txt").write_text("x")
     vids = M.scan_videos([tmp_path])
     assert [v.stem for v in vids] == ["cs2_001"]
+
+
+def test_same_name_in_two_notes_files_needs_choice():
+    a = parse_text("cs2_400:\n1:00 1:10\n", "/n/a.txt")
+    b = parse_text("cs2_400:\n2:00 2:10\n", "/n/b.txt")
+    r = M.match(a.groups + b.groups, [vf("cs2_400.mkv", 900)])
+    assert [m.method for m in r.matches] == [M.CHOICE, M.CHOICE]
+    assert all(m.chosen is None for m in r.matches)
+    assert "a.txt, b.txt" in r.matches[0].warnings[0]
+
+
+def test_free_name_header_matches_video_by_name():
+    doc = parse_text("aufnahme_abend:\n1:00 1:20 clip\n")
+    assert [g.name for g in doc.groups] == ["aufnahme_abend"]
+    r = M.match(doc.groups, [vf("aufnahme_abend.mkv", 600), vf("cs2_001.mkv", 600)])
+    assert r.matches[0].method == M.NAME and r.matches[0].chosen.stem == "aufnahme_abend"

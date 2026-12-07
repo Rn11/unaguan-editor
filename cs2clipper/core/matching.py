@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
+from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Iterable
 
@@ -114,6 +115,7 @@ def _numbers(s: str) -> list[int]:
     return [int(x) for x in re.findall(r"\d+", s)]
 
 
+@lru_cache(maxsize=65536)
 def name_similarity(group_name: str, file_stem: str) -> float:
     """0..1. Gleiche Hauptnummer zählt stark (cs2_045 vs. 'cs2 045 (1)')."""
     if not group_name:
@@ -194,12 +196,24 @@ def match(groups: Iterable[VideoGroup], videos: Iterable[VideoFile], *, include_
     used: set[int] = set()
     results: dict[int, GroupMatch] = {}
 
+    # Gleicher Name in mehreren Notizquellen (z.B. zwei Dateien) -> nie still eine nehmen
+    same_name: dict[str, list[VideoGroup]] = {}
+    for g in groups:
+        if g.name and not g.duplicate:
+            same_name.setdefault(g.key, []).append(g)
+
     # 1. exakter Name
     for g in groups:
         if not g.name or g.duplicate:
             continue
         hits = by_key.get(g.key, [])
-        if len(hits) == 1:
+        if len(hits) == 1 and len(same_name[g.key]) > 1:
+            v = hits[0]
+            srcs = ", ".join(sorted({Path(x.source).name if x.source else "?" for x in same_name[g.key]}))
+            results[id(g)] = GroupMatch(g, [score_candidate(g, v)], None, CHOICE,
+                                        [f"{g.name} steht mehrfach in den Notizen ({srcs}) – bitte wählen"])
+            used.add(id(v))
+        elif len(hits) == 1:
             v = hits[0]
             results[id(g)] = GroupMatch(g, [score_candidate(g, v)], v, NAME, _length_warnings(g, v))
             used.add(id(v))

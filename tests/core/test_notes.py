@@ -174,3 +174,9 @@ def test_large_file_fast():
     doc = N.parse_text("\n".join(parts))
     assert doc.clip_count == 519 * 9
     assert time.perf_counter() - t < 5
+
+
+def test_generic_header_only_whole_line_with_separator():
+    doc = N.parse_text("*mein-clip:\n0:10 0:20 x\nok:\n0:30 0:40\nnix_lol: haha\n0:50 0:55\n")
+    assert [(g.name, g.star, len(g.clips)) for g in doc.groups] == [("mein-clip", True, 3)]
+    assert doc.groups[0].notes == ["ok:", "nix_lol: haha"]

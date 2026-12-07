@@ -12,7 +12,7 @@ from pathlib import Path
 
 from cs2clipper.core import cutting, matching, tools
 from cs2clipper.core.cutting import SKIP_EXISTS, CutJob, CutOptions, CutPlan  # noqa: F401
-from cs2clipper.core.matching import VIDEO_EXT, VideoFile
+from cs2clipper.core.matching import VIDEO_EXT, VideoFile  # noqa: F401
 from cs2clipper.core.notes import (  # noqa: F401
     FEHLER, FREITEXT, HINWEIS, WARNUNG, Clip, Fix, Issue, NotesDoc, VideoGroup,
     apply_fixes, fmt, parse_file, parse_text, save_lines_with_backup, star_fix, vkey,
@@ -86,16 +86,23 @@ def assign(videos: list[Path], infos: dict[Path, MediaInfo], groups: list[VideoG
     vfs = [VideoFile(v, (infos.get(v) or MediaInfo(v)).duration) for v in videos]
     result = matching.match(groups, vfs, include_starred=True)
     by_video: dict[int, matching.GroupMatch] = {id(m.chosen): m for m in result.matches if m.chosen}
-    open_top: set[int] = {id(m.candidates[0].video) for m in result.matches
-                          if m.needs_choice and m.candidates}
+    open_top: dict[int, list[str]] = {}
+    for m in result.matches:
+        if m.needs_choice and m.candidates:
+            open_top.setdefault(id(m.candidates[0].video), []).extend(m.warnings)
+    taken = {id(m.group) for m in result.matches if m.chosen}
     out = []
     for v, vf in zip(videos, vfs):
         m = by_video.get(id(vf))
+        # Gruppen, die schon automatisch einem anderen Video gehören, nicht als Top-Vorschlag
+        others = taken - ({id(m.group)} if m else set())
+        cands = candidates_for(vf, [g for g in groups if id(g) not in others])
+        warns = list(m.warnings) if m else list(dict.fromkeys(open_top.get(id(vf), [])))
         out.append(Assignment(
-            v, infos.get(v) or MediaInfo(v), candidates_for(vf, groups),
+            v, infos.get(v) or MediaInfo(v), cands,
             chosen=m.group if m else None,
             ambiguous=m is None and id(vf) in open_top,
-            warnings=list(m.warnings) if m else []))
+            warnings=warns))
     return out
 
 
