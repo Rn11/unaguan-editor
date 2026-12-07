@@ -33,6 +33,8 @@ LOOSE_TIME_RE = re.compile(r"(?<![\d:.])(\d{1,3})\s?[:.;,'´`]\s?(\d{1,2})(?:\s?
 HEADER_START_RE = re.compile(r"^[a-z]{2,3}\d?[_:]", re.I)
 GENERIC_HEADER_RE = re.compile(r"^\s*(\*)?\s*([^\W\d][\w\-.]{2,}):\s*$")
 NAME_NUM_RE = re.compile(r"^(.*?)(\d+)(\D*)$")
+# Anfang einer Clipzeile: * (markiert), x (aussortiert, direkt vor [ oder Zeit), [ (vielleicht)
+PREFIX_RE = re.compile(r"^\s*(\*)?\s*([xX](?=\s*[\[\d]))?\s*(\[)?\s*")
 
 LONG_CLIP_SECONDS = 600
 #: Größere Dateien sind sicher keine Notizdatei (z.B. versehentlich ein Video gewählt).
@@ -175,6 +177,7 @@ class Clip:
     alt_end: list[int] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     bad_time: bool = False  # Start/Ende enthält ungültige Minuten/Sekunden (z.B. 12:75)
+    rejected: bool = False  # "x" vor der Zeile: beim Sichten aussortiert, wird nie geschnitten
     duplicate_of: int | None = None  # Zeile eines gleichen Clips weiter oben (Start und Ende gleich)
 
     @property
@@ -329,10 +332,11 @@ def parse_text(text: str, source: str = FREITEXT) -> NotesDoc:
                       Fix(ln, line, new_line, f"'{raw}' → '{name}'"))
             continue
 
-        m_prefix = re.match(r"^\s*(\*)?\s*(\[)?\s*", line)
+        m_prefix = PREFIX_RE.match(line)
         prefix_len = m_prefix.end()
         marked = bool(m_prefix.group(1))
-        optional = bool(m_prefix.group(2))
+        rejected = bool(m_prefix.group(2))
+        optional = bool(m_prefix.group(3))
         times = list(TIME_RE.finditer(line))
 
         if len(times) < 2 or times[0].start() > prefix_len + 1:
@@ -372,7 +376,7 @@ def parse_text(text: str, source: str = FREITEXT) -> NotesDoc:
 
         clip = Clip(nr=len(cur.clips) + 1, start=st, end=en, start_appr=st_appr, end_appr=en_appr,
                     optional=optional, marked=marked, comment=comment, line=ln,
-                    alt_start=alt_start, alt_end=alt_end)
+                    alt_start=alt_start, alt_end=alt_end, rejected=rejected)
         clip._spans = (_digits_span(t0), _digits_span(t1),  # type: ignore[attr-defined]
                        [(parse_time_match(m)[0], _digits_span(m)) for m in alt_matches])  # type: ignore[attr-defined]
         cur.clips.append(clip)
@@ -712,6 +716,15 @@ def parse_file(path: str | Path) -> NotesDoc:
     return doc
 
 
+def reparse(doc: NotesDoc, lines: list[str]) -> NotesDoc:
+    """Liest geänderte Zeilen neu ein und behält die Dateieigenschaften
+    (BOM, Zeilenende, Kodierung, Änderungszeit für den Schutz vor Überschreiben)."""
+    nd = parse_text("\n".join(lines), doc.source)
+    for attr in ("bom", "newline", "trailing_newline", "encoding", "mtime_ns"):
+        setattr(nd, attr, getattr(doc, attr))
+    return nd
+
+
 def describe_os_error(e: OSError, path: str | Path | None = None) -> str:
     """Deutsche, verständliche Meldung mit Lösungsvorschlag für Datei-Fehler."""
     import errno
@@ -815,11 +828,12 @@ def _replace_retry(src: Path, dst: Path, tries: int = 20, wait: float = 0.05) ->
             time.sleep(wait)
 
 
-def save_lines_with_backup(doc: NotesDoc, lines: list[str]) -> Path:
+def save_lines_with_backup(doc: NotesDoc, lines: list[str], backup: bool = True) -> Path | None:
     """Schreibt die Notizdatei neu und legt vorher eine Sicherungskopie an.
 
     Die Sicherung heißt ``<Name>.backup-YYYYMMDD-HHMMSS<Endung>`` und liegt
-    neben der Datei. Gibt den Pfad der Sicherung zurück.
+    neben der Datei. Gibt den Pfad der Sicherung zurück (``None`` bei ``backup=False``,
+    z. B. wenn in dieser Sitzung schon gesichert wurde).
     """
     if not doc.is_file:
         raise ValueError("Freitext kann nicht gespeichert werden")
@@ -830,17 +844,7 @@ def save_lines_with_backup(doc: NotesDoc, lines: list[str]) -> Path:
                                  "Bitte neu einlesen, damit nichts überschrieben wird.")
     except FileNotFoundError as e:
         raise NotesFileError(describe_os_error(e, p)) from e
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    backup = p.with_name(f"{p.stem}.backup-{stamp}{p.suffix}")
-    n = 1
-    while backup.exists():
-        backup = p.with_name(f"{p.stem}.backup-{stamp}-{n}{p.suffix}")
-        n += 1
-    try:
-        shutil.copy2(p, backup)
-    except OSError as e:
-        raise NotesFileError("Sicherungskopie konnte nicht angelegt werden, nichts geändert: "
-                             + describe_os_error(e, backup)) from e
+    backup_path = _make_backup(p) if backup else None
     text = doc.newline.join(lines) + (doc.newline if doc.trailing_newline and lines else "")
     enc = doc.encoding or "utf-8"
     try:
@@ -858,4 +862,19 @@ def save_lines_with_backup(doc: NotesDoc, lines: list[str]) -> Path:
         raise NotesFileError(describe_os_error(e, p)) from e
     doc.encoding = enc
     doc.mtime_ns = p.stat().st_mtime_ns
+    return backup_path
+
+
+def _make_backup(p: Path) -> Path:
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    backup = p.with_name(f"{p.stem}.backup-{stamp}{p.suffix}")
+    n = 1
+    while backup.exists():
+        backup = p.with_name(f"{p.stem}.backup-{stamp}-{n}{p.suffix}")
+        n += 1
+    try:
+        shutil.copy2(p, backup)
+    except OSError as e:
+        raise NotesFileError("Sicherungskopie konnte nicht angelegt werden, nichts geändert: "
+                             + describe_os_error(e, backup)) from e
     return backup

@@ -1,0 +1,137 @@
+"""Importliste für VEGAS Pro (``Datei > Importieren > EDL-Textdatei (*.txt)``).
+
+VEGAS liest ein eigenes, semikolongetrenntes Textformat ("VEGAS EDL"): eine Kopfzeile
+mit Feldnamen und je Ereignis eine Zeile. Zeiten sind Millisekunden. Video liegt in
+Spur 1, Ton in Spur 0 – so wie VEGAS selbst solche Dateien schreibt.
+
+Zwei Varianten:
+
+* ``clips``: verweist auf die geschnittenen Clipdateien, hintereinander auf der Zeitleiste.
+* ``original``: verweist direkt auf die Originalaufnahme mit Start/Länge je Clip
+  (inkl. Puffer). Dafür muss nichts geschnitten werden, und VEGAS schneidet framegenau.
+
+Die Clips werden in zeitlicher Reihenfolge (wie in der Notiz) hintereinander gelegt,
+optional mit einer Lücke dazwischen.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Iterable
+
+from .cutting import CutJob
+
+FIELDS = ["ID", "Track", "StartTime", "Length", "PlayRate", "Locked", "Normalized", "StretchMethod",
+          "Looped", "OnRuler", "MediaType", "FileName", "Stream", "StreamStart", "StreamLength",
+          "FadeTimeIn", "FadeTimeOut", "SustainGain", "CurveIn", "GainIn", "CurveOut", "GainOut",
+          "Layer", "Color", "CurveInR", "CurveOutR", "PlayPitch", "LockPitch", "FirstChannel", "Channels"]
+
+TRACK_AUDIO = 0
+TRACK_VIDEO = 1
+
+
+@dataclass
+class VegasEvent:
+    path: Path          # Mediendatei
+    stream_start: float  # Sekunden in der Datei
+    length: float       # Sekunden
+    label: str = ""
+
+
+def events_from_jobs(jobs: Iterable[CutJob], mode: str = "clips") -> list[VegasEvent]:
+    """Ereignisse aus Schnittaufträgen, sortiert nach Video und Startzeit.
+
+    ``mode="clips"``: die Clipdatei ab 0; ``mode="original"``: das Quellvideo ab ``job.start``.
+    """
+    if mode not in ("clips", "original"):
+        raise ValueError(f"unbekannter Modus: {mode}")
+    out = []
+    for j in sorted(jobs, key=lambda j: (str(j.source).lower(), j.start, j.clip.line)):
+        if mode == "clips":
+            out.append(VegasEvent(j.output, 0.0, j.duration, j.output.stem))
+        else:
+            out.append(VegasEvent(j.source, j.start, j.duration, j.output.stem))
+    return out
+
+
+def _ms(sec: float) -> str:
+    return f"{sec * 1000:.4f}"
+
+
+def _row(eid: int, track: int, start: float, ev: VegasEvent, media: str) -> list[str]:
+    return [str(eid), str(track), _ms(start), _ms(ev.length), "1.000000", "FALSE", "FALSE", "0",
+            "FALSE", "FALSE", media, f'"{ev.path}"', "0", _ms(ev.stream_start), _ms(ev.length),
+            "0.0000", "0.0000", "1.000000", "4", "0.000000", "4", "0.000000", "0", "-1", "4", "4",
+            "0.000000", "FALSE", "0", "0"]
+
+
+def edl_text(events: list[VegasEvent], gap: float = 0.0, audio: bool = True) -> str:
+    """Inhalt der VEGAS-EDL. ``gap`` = Sekunden Abstand zwischen den Clips auf der Zeitleiste."""
+    lines = [";".join(f'"{f}"' for f in FIELDS)]
+    starts, t = [], 0.0
+    for ev in events:
+        starts.append(t)
+        t += ev.length + gap
+    eid = 1
+    for ev, st in zip(events, starts):
+        lines.append("; ".join(_row(eid, TRACK_VIDEO, st, ev, "VIDEO")))
+        eid += 1
+    if audio:
+        for ev, st in zip(events, starts):
+            lines.append("; ".join(_row(eid, TRACK_AUDIO, st, ev, "AUDIO")))
+            eid += 1
+    return "\r\n".join(lines) + "\r\n"
+
+
+def write_edl(events: list[VegasEvent], path: str | Path, gap: float = 0.0, audio: bool = True) -> Path:
+    """Schreibt die EDL. Windows-Zeichensatz, damit VEGAS Pfade mit Umlauten liest;
+    nur wenn das nicht geht (z. B. Emoji im Pfad), UTF-8 mit BOM."""
+    p = Path(path)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    text = edl_text(events, gap, audio)
+    try:
+        data = text.encode("cp1252")
+    except UnicodeEncodeError:
+        data = text.encode("utf-8-sig")
+    p.write_bytes(data)
+    return p
+
+
+def write_group_edls(jobs: Iterable[CutJob], mode: str = "clips", gap: float = 0.0,
+                     only_existing: bool = True) -> list[Path]:
+    """Eine EDL je Video, neben die Clips: ``<clips>/<Video>/<Video>_vegas[_original].txt``.
+
+    Im Modus ``clips`` kommen nur Clipdateien hinein, die es wirklich gibt (``only_existing``).
+    „Vielleicht“-Clips (Unterordner) kommen in eine zweite Liste ``…_mit_vielleicht.txt``.
+    """
+    by_folder: dict[Path, list[CutJob]] = {}
+    for j in jobs:
+        folder = j.output.parent.parent if j.clip.optional else j.output.parent
+        by_folder.setdefault(folder, []).append(j)
+    written = []
+    suffix = "_vegas" if mode == "clips" else "_vegas_original"
+    for folder, js in by_folder.items():
+        if mode == "clips" and only_existing:
+            js = [j for j in (_with_existing_output(j) for j in js) if j is not None]
+        if not js:
+            continue
+        sure = [j for j in js if not j.clip.optional]
+        base = folder / f"{folder.name}{suffix}"
+        if sure:
+            written.append(write_edl(events_from_jobs(sure, mode), base.with_name(base.name + ".txt"), gap))
+        if len(sure) != len(js):
+            written.append(write_edl(events_from_jobs(js, mode), base.with_name(base.name + "_mit_vielleicht.txt"), gap))
+    return written
+
+
+def _with_existing_output(job: CutJob) -> CutJob | None:
+    """Job mit der tatsächlich geschriebenen Clipdatei (die Endung kann beim Schneiden
+    wechseln, z. B. .mp4 -> .mkv). ``None``, wenn es keine gibt."""
+    if job.output.exists():
+        return job
+    for ext in (".mkv", ".mp4", ".mov"):
+        alt = job.output.with_suffix(ext)
+        if alt.exists():
+            from dataclasses import replace
+            return replace(job, output=alt)
+    return None

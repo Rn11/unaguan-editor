@@ -75,6 +75,13 @@ class MainWindow(QMainWindow):
         self.notes_watcher.changed.connect(self._notes_changed_on_disk)
         self.notes_watcher.missing.connect(self._notes_missing_on_disk)
 
+        self.backed_up: set[str] = set()                  # Dateien, die in dieser Sitzung schon gesichert wurden
+        self.undo_stack: list[tuple[str, list[str], list[str], str]] = []  # Quelle, Zeilen vorher, nachher, Text
+        self.review_skipped: set[tuple[str, int]] = set()
+        self.review_current: tuple[str, int] | None = None
+        self.review_done = 0
+        self._ts_stale = False
+
         self.tabs = QTabWidget()
         self.setCentralWidget(self.tabs)
         self.tabs.addTab(self._build_input(), "1  Eingabe")
@@ -84,6 +91,11 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.player, "4  Player")
         self.tabs.addTab(self._build_cut(), "5  Schneiden")
         self.player.video_box.currentIndexChanged.connect(self._player_video_changed)
+        self.player.clipTimesRequested.connect(self.edit_clip_times)
+        self.player.clipCreateRequested.connect(self.create_clip)
+        self.player.reviewRequested.connect(self.review)
+        self.player.undoRequested.connect(self.undo_edit)
+        self.tabs.currentChanged.connect(self._tab_changed)
         self.setAcceptDrops(True)
         self.statusBar().showMessage("Videos und Notizen hinzufügen (oder ins Fenster ziehen), dann „Einlesen“.")
         if not backend.find_tool("ffmpeg") or not backend.find_tool("ffprobe"):
@@ -599,10 +611,7 @@ class MainWindow(QMainWindow):
                 continue
             lines, rejected = backend.apply_fixes(d, fixes)
             rejected_all += rejected
-            nd = backend.parse_text("\n".join(lines), d.source)
-            for attr in ("bom", "newline", "trailing_newline", "encoding", "mtime_ns"):
-                if hasattr(d, attr):
-                    setattr(nd, attr, getattr(d, attr))
+            nd = backend.reparse(d, lines)
             if d.is_file:
                 self.dirty.add(d.source)
             else:
@@ -626,6 +635,7 @@ class MainWindow(QMainWindow):
                     QMessageBox.critical(self, "Speichern fehlgeschlagen", msg)
                     return backups
                 self.notes_watcher.remember(d.source)
+        self.backed_up.update(d.source for d in self.docs if d.source in self.dirty)
         self.dirty.clear()
         self.save_btn.setEnabled(False)
         if backups:
@@ -783,6 +793,189 @@ class MainWindow(QMainWindow):
         else:
             self.player.video_box.setCurrentIndex(row)
 
+    # =================================================================== Notizen aus dem Player ändern
+    def _tab_changed(self, idx: int) -> None:
+        if idx == 1 and self._ts_stale:
+            self._ts_stale = False
+            self._fill_timestamps()
+
+    def _doc_of_group(self, group) -> backend.NotesDoc | None:
+        for d in self.docs:
+            if any(g is group for g in d.groups):
+                return d
+        return None
+
+    def _doc_by_source(self, source: str) -> backend.NotesDoc | None:
+        return next((d for d in self.docs if d.source == source), None)
+
+    def _edit_doc(self, doc: backend.NotesDoc, lines: list[str], what: str, select_line: int | None = None,
+                  record_undo: bool = True) -> bool:
+        """Zeilen einer Notizquelle ersetzen, neu einlesen, sofort speichern (Datei) und alles nachziehen.
+
+        Die Zuordnung bleibt erhalten (gleiche Gruppen an gleicher Stelle). Vor dem ersten Speichern
+        einer Datei in dieser Sitzung wird eine Sicherungskopie angelegt.
+        """
+        old_groups = list(doc.groups)
+        nd = backend.reparse(doc, lines)
+        if len(nd.groups) != len(old_groups):  # darf nicht passieren, Sicherheitsnetz
+            QMessageBox.warning(self, "Nicht geändert", "Die Änderung hätte die Videoabschnitte verändert.")
+            return False
+        if doc.is_file:
+            try:
+                backup = backend.save_lines_with_backup(nd, nd.lines, backup=doc.source not in self.backed_up)
+            except OSError as e:
+                QMessageBox.warning(self, "Nicht gespeichert",
+                                    f"{e}\n\nDie Notizdatei wurde nicht geändert. Bitte in Tab 1 neu einlesen.")
+                return False
+            self.backed_up.add(doc.source)
+            if hasattr(self, "notes_watcher"):
+                try:
+                    self.notes_watcher.remember(doc.source)
+                except Exception:  # noqa: BLE001 - Beobachter darf das Speichern nie stören
+                    pass
+            if backup:
+                what += f" (Sicherung: {backup.name})"
+        else:
+            self.free_text.blockSignals(True)
+            self.free_text.setPlainText("\n".join(lines))
+            self.free_text.blockSignals(False)
+        if record_undo:
+            self.undo_stack.append((doc.source, list(doc.lines), list(nd.lines), what))
+            del self.undo_stack[:-200]
+        self.docs[self.docs.index(doc)] = nd
+        remap = {id(o): n for o, n in zip(old_groups, nd.groups)}
+        for a in self.assignments:
+            if a.chosen is not None and id(a.chosen) in remap:
+                a.chosen = remap[id(a.chosen)]
+        if self.player.group is not None and id(self.player.group) in remap:
+            self.player.update_group(remap[id(self.player.group)], select_line)
+        self._update_known()  # neue Clip-Objekte -> Markierung "neu" neu bestimmen
+        self._ts_stale = True
+        if self.tabs.currentIndex() == 1:
+            self._tab_changed(1)
+        self._update_plan()
+        self.statusBar().showMessage(what)
+        return True
+
+    def edit_clip_times(self, clip, start: float, end: float) -> None:
+        doc = self._doc_of_group(self.player.group)
+        if doc is None:
+            return
+        fix = backend.edit.clip_times_fix(doc, clip, start, end)
+        if fix is None:
+            return
+        lines, rejected = backend.apply_fixes(doc, [fix])
+        if not rejected:
+            g = self.player.group.name
+            self._edit_doc(doc, lines, f"{g} Clip {clip.nr}: {fix.description}", clip.line)
+
+    def create_clip(self, start: float, end: float) -> None:
+        group = self.player.group
+        doc = self._doc_of_group(group)
+        if doc is None:
+            return
+        comment, ok = QInputDialog.getText(
+            self, "Neuer Clip", f"{group.name}: {backend.fmt(start)} – {backend.fmt(end)}\nKommentar (optional):")
+        if not ok:
+            self.statusBar().showMessage("Neuer Clip verworfen.")
+            return
+        lines, at = backend.edit.insert_clip(doc, group, start, end, comment)
+        self._edit_doc(doc, lines, f"Neuer Clip in {group.name}, Zeile {at}: {lines[at - 1].strip()}", at)
+
+    def undo_edit(self) -> None:
+        if not self.undo_stack:
+            self.statusBar().showMessage("Nichts rückgängig zu machen.")
+            return
+        source, before, after, what = self.undo_stack[-1]
+        doc = self._doc_by_source(source)
+        if doc is None or doc.lines != after:
+            self.undo_stack.clear()
+            self.statusBar().showMessage("Rückgängig nicht möglich: Die Notizen wurden inzwischen anders geändert.")
+            return
+        self.undo_stack.pop()
+        if self._edit_doc(doc, before, f"Rückgängig: {what}", record_undo=False) and self.player.review_active:
+            # die zurückgenommene Entscheidung wieder zeigen
+            self.review_current = None
+            self.review_done = max(0, self.review_done - 1)
+            self._review_next()
+
+    # ---- Sichten der Vielleicht-Clips
+    def _review_queue(self) -> list[tuple[int, backend.VideoGroup, backend.Clip]]:
+        out = []
+        starred = self.include_starred.isChecked()
+        seen = set()
+        for row, a in enumerate(self.assignments):
+            g = a.chosen
+            if g is None or id(g) in seen or (g.star and not starred):
+                continue
+            seen.add(id(g))
+            for c in g.clips:
+                if c.optional and not c.rejected and (g.source, c.line) not in self.review_skipped:
+                    out.append((row, g, c))
+        return out
+
+    def review(self, what: str) -> None:
+        if what == "start":
+            self.review_skipped.clear()
+            self.review_done = 0
+            if not self._review_queue():
+                QMessageBox.information(self, "Sichten", "Keine offenen „Vielleicht“-Clips [ ] in den zugeordneten Videos.")
+                return
+            self.player.set_review_mode(True)
+            self._review_next()
+            return
+        if what == "stopp":
+            self._review_finish("Sichten beendet.")
+            return
+        cur = self.review_current
+        if cur is None:
+            return
+        doc = self._doc_by_source(cur[0])
+        hit = backend.edit.clip_at_line(doc, cur[1]) if doc else None
+        if hit is None:
+            self._review_next()
+            return
+        group, clip = hit
+        if what == "weiter":
+            self.review_skipped.add(cur)
+        else:
+            fix = (backend.edit.keep_fix if what == "ja" else backend.edit.reject_fix)(doc, clip)
+            if fix is not None:
+                lines, rejected = backend.apply_fixes(doc, [fix])
+                if rejected or not self._edit_doc(doc, lines, f"{group.name} Clip {clip.nr}: {fix.description}",
+                                                  clip.line):
+                    return
+            self.review_done += 1
+        self._review_next()
+
+    def _review_next(self) -> None:
+        q = self._review_queue()
+        if not q:
+            self._review_finish(f"Fertig gesichtet: {self.review_done} entschieden"
+                                + (f", {len(self.review_skipped)} auf später" if self.review_skipped else "") + ".")
+            return
+        row, group, clip = q[0]
+        self.review_current = (group.source, clip.line)
+        if self.player.video_box.currentIndex() != row:
+            self.player.video_box.setCurrentIndex(row)
+        self.tabs.setCurrentWidget(self.player)
+        idx = group.clips.index(clip)
+        self.player.select_row(idx)
+        self.player.zoom_to_selected()
+        self.player.seek(max(0.0, clip.start - 2))
+        self.player.player.play()
+        self.player.set_review_mode(
+            True, f"Sichten: {group.name} Clip {clip.nr} ({backend.fmt(clip.start)}–{backend.fmt(clip.end)}"
+                  f"{'  ' + clip.comment if clip.comment else ''}) – noch {len(q)} offen. "
+                  "J = behalten, N = aussortieren, S = später, Strg+Z = rückgängig")
+
+    def _review_finish(self, msg: str) -> None:
+        self.review_current = None
+        self.player.set_review_mode(False)
+        self.player.player.pause()
+        self.player.review_lbl.setText(msg)
+        self.statusBar().showMessage(msg)
+
     # =================================================================== 5 Schneiden
     def _build_cut(self) -> QWidget:
         w = QWidget()
@@ -792,6 +985,12 @@ class MainWindow(QMainWindow):
         self.opt_maybe = QCheckBox("„Vielleicht“-Clips [ ] mitschneiden (Unterordner „vielleicht“)")
         self.opt_maybe.setChecked(True)
         self.opt_starred = self.include_starred  # derselbe Schalter wie auf Seite 1
+        self.opt_vegas = QCheckBox("VEGAS-Importliste je Video anlegen (Datei > Importieren > EDL-Textdatei)")
+        self.opt_vegas.setChecked(True)
+        self.vegas_orig_btn = QPushButton("Nur VEGAS-Liste mit Originalvideos (ohne Schneiden)")
+        self.vegas_orig_btn.setToolTip("Legt je Video eine Liste an, die direkt auf die Aufnahme verweist. "
+                                       "VEGAS schneidet dann selbst, framegenau.")
+        self.vegas_orig_btn.clicked.connect(lambda: self.write_vegas("original"))
         self.out_dir = QLineEdit()
         self.out_dir.setPlaceholderText("Standard: Ordner „clips“ neben dem jeweiligen Video")
         browse = QPushButton("Wählen …")
@@ -812,6 +1011,7 @@ class MainWindow(QMainWindow):
         starred.toggled.connect(self.include_starred.setChecked)
         self.include_starred.toggled.connect(starred.setChecked)
         form.addRow(starred)
+        form.addRow(self.opt_vegas)
         out_row = QHBoxLayout()
         out_row.addWidget(self.out_dir)
         out_row.addWidget(browse)
@@ -834,6 +1034,7 @@ class MainWindow(QMainWindow):
         row.addWidget(self.cut_btn)
         row.addWidget(self.cancel_btn)
         row.addWidget(self.progress, 1)
+        row.addWidget(self.vegas_orig_btn)
         lay.addLayout(row)
         lay.addWidget(self.log, 1)
         return w
@@ -914,6 +1115,8 @@ class MainWindow(QMainWindow):
                    + (f", {counts['abgebrochen']} abgebrochen" if counts["abgebrochen"] else "") + ".")
         self.log.appendPlainText(summary)
         self.statusBar().showMessage(summary)
+        if self.opt_vegas.isChecked():
+            self.write_vegas("clips")
         self._update_plan()
 
     # =================================================================== Updates
@@ -1141,6 +1344,18 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentIndex(0)
         session.clear()
         self.statusBar().showMessage("Neue Sitzung. Videos und Notizen hinzufügen.")
+
+    def write_vegas(self, mode: str) -> list[Path]:
+        try:
+            paths = backend.vegas_lists(self.assignments, self.cut_options(), mode)
+        except OSError as e:
+            QMessageBox.warning(self, "VEGAS-Liste", f"Konnte die Liste nicht schreiben: {e}")
+            return []
+        if paths:
+            self.log.appendPlainText("VEGAS-Importliste(n): " + ", ".join(str(p) for p in paths))
+        else:
+            self.log.appendPlainText("Keine VEGAS-Liste angelegt (keine passenden Clips).")
+        return paths
 
     # =================================================================== Drag & Drop
     def dragEnterEvent(self, ev) -> None:

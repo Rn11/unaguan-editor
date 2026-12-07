@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from PySide6.QtCore import QRectF, Qt, QUrl, Signal
-from PySide6.QtGui import QColor, QMouseEvent, QPainter, QPen
+from PySide6.QtGui import QColor, QKeySequence, QMouseEvent, QPainter, QPen, QShortcut
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (
@@ -23,22 +23,30 @@ class Marker:
     label: str
     optional: bool = False
     problem: bool = False
+    rejected: bool = False
 
 
 COL_CLIP = QColor(70, 160, 255, 170)
 COL_MAYBE = QColor(255, 190, 60, 170)
 COL_PROBLEM = QColor(230, 60, 60, 200)
-COL_SELECTED = QColor(255, 255, 255)
+COL_REJECTED = QColor(150, 150, 150, 110)
+COL_PENDING = QColor(60, 200, 90, 150)
+COL_SELECTED = QColor(30, 30, 30)
+EDGE_PX = 6
+MIN_VIEW = 10.0
 
 
 class ClipTimeline(QWidget):
     """Zeitleiste über die ganze Videolänge mit allen Clips als farbige Bereiche.
 
     Klick auf einen Clip springt zu dessen Start, Klick daneben an die Stelle.
+    Anfang/Ende eines Clips lässt sich mit der Maus ziehen (ganze Sekunden),
+    das Mausrad zoomt um die Mausposition.
     """
 
-    seekRequested = Signal(float)   # Sekunden
-    markerClicked = Signal(int)     # Index in markers
+    seekRequested = Signal(float)              # Sekunden
+    markerClicked = Signal(int)                # Index in markers
+    markerEdited = Signal(int, float, float)   # Index, neuer Start, neues Ende (nach dem Ziehen)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -46,9 +54,12 @@ class ClipTimeline(QWidget):
         self.position = 0.0
         self.markers: list[Marker] = []
         self.selected = -1
+        self.pending_start: float | None = None   # "Start gesetzt" für einen neuen Clip
+        self.view: tuple[float, float] | None = None  # sichtbarer Ausschnitt (Zoom), None = alles
+        self._drag: tuple[int, str, float, float] | None = None  # Index, "start"/"end", alter Start, altes Ende
         self.setMinimumHeight(46)
         self.setMouseTracking(True)
-        self.setToolTip("Klick auf einen Clip springt zu dessen Anfang")
+        self.setToolTip("Klick auf einen Clip springt zu dessen Anfang. Ränder ziehen = Zeit ändern, Mausrad = Zoom")
 
     def set_duration(self, seconds: float) -> None:
         self.duration = max(0.0, seconds)
@@ -58,20 +69,56 @@ class ClipTimeline(QWidget):
         self.position = seconds
         self.update()
 
-    def set_markers(self, markers: list[Marker]) -> None:
+    def set_markers(self, markers: list[Marker], keep_selection: bool = False) -> None:
         self.markers = list(markers)
-        self.selected = -1
+        if not keep_selection or self.selected >= len(self.markers):
+            self.selected = -1
+        self._drag = None
         self.update()
 
     def _span(self) -> float:
-        end = max((m.end for m in self.markers), default=0.0)
+        end = max((max(m.start, m.end) for m in self.markers), default=0.0)
         return max(self.duration, end, 1.0)
 
+    def _range(self) -> tuple[float, float]:
+        if self.view is None:
+            return 0.0, self._span()
+        return self.view
+
+    # ---- Zoom
+    def zoom(self, factor: float, around: float | None = None) -> None:
+        v0, v1 = self._range()
+        span = self._span()
+        around = (v0 + v1) / 2 if around is None else around
+        length = min(span, max(MIN_VIEW, (v1 - v0) * factor))
+        if length >= span:
+            self.view = None
+        else:
+            rel = (around - v0) / max(1e-9, v1 - v0)
+            a = max(0.0, min(span - length, around - rel * length))
+            self.view = (a, a + length)
+        self.update()
+
+    def zoom_to(self, start: float, end: float, margin: float = 10.0) -> None:
+        span = self._span()
+        a, b = max(0.0, start - margin), min(span, end + margin)
+        if b - a < MIN_VIEW:
+            b = min(span, a + MIN_VIEW)
+            a = max(0.0, b - MIN_VIEW)
+        self.view = None if (a <= 0 and b >= span) else (a, b)
+        self.update()
+
+    def reset_zoom(self) -> None:
+        self.view = None
+        self.update()
+
     def x_for(self, seconds: float) -> float:
-        return 4 + (self.width() - 8) * (seconds / self._span())
+        v0, v1 = self._range()
+        return 4 + (self.width() - 8) * ((seconds - v0) / max(1e-9, v1 - v0))
 
     def seconds_at(self, x: float) -> float:
-        return max(0.0, min(self._span(), (x - 4) / max(1, self.width() - 8) * self._span()))
+        v0, v1 = self._range()
+        return max(0.0, min(self._span(), v0 + (x - 4) / max(1, self.width() - 8) * (v1 - v0)))
 
     def marker_at(self, x: float) -> int:
         hits = []
@@ -80,6 +127,18 @@ class ClipTimeline(QWidget):
             if x0 - 3 <= x <= max(x1, x0 + 3) + 3:
                 hits.append((x1 - x0, i))
         return min(hits)[1] if hits else -1
+
+    def edge_at(self, x: float) -> tuple[int, str] | None:
+        """Clipkante unter der Maus. Der ausgewählte Clip hat Vorrang."""
+        order = ([self.selected] if 0 <= self.selected < len(self.markers) else []) + list(range(len(self.markers)))
+        for i in order:
+            m = self.markers[i]
+            x0, x1 = self.x_for(m.start), self.x_for(m.end)
+            if abs(x - x1) <= EDGE_PX and abs(x1 - x0) > 2:
+                return i, "end"
+            if abs(x - x0) <= EDGE_PX:
+                return i, "start"
+        return None
 
     def paintEvent(self, _ev) -> None:
         p = QPainter(self)
@@ -90,22 +149,41 @@ class ClipTimeline(QWidget):
         p.drawRect(QRectF(4, 6, self.width() - 8, h - 12))
         for i, m in enumerate(self.markers):
             x0, x1 = self.x_for(min(m.start, m.end)), self.x_for(max(m.start, m.end))
-            col = COL_PROBLEM if m.problem else COL_MAYBE if m.optional else COL_CLIP
+            if x1 < 0 or x0 > self.width():
+                continue
+            col = COL_REJECTED if m.rejected else COL_PROBLEM if m.problem else COL_MAYBE if m.optional else COL_CLIP
             r = QRectF(x0, 8, max(3.0, x1 - x0), h - 16)
             p.fillRect(r, col)
             if i == self.selected:
-                p.setPen(QPen(COL_SELECTED, 2))
+                p.setPen(QPen(COL_SELECTED, 3))
                 p.drawRect(r)
+        if self.pending_start is not None:
+            x0 = self.x_for(self.pending_start)
+            x1 = self.x_for(max(self.position, self.pending_start))
+            p.fillRect(QRectF(x0, 8, max(2.0, x1 - x0), h - 16), COL_PENDING)
         if self.duration:
             x = self.x_for(self.position)
             p.setPen(QPen(self.palette().text().color(), 2))
             p.drawLine(int(x), 2, int(x), h - 2)
+        if self.view is not None:
+            p.setPen(QPen(self.palette().text().color()))
+            p.drawText(QRectF(8, 0, self.width() - 16, h), Qt.AlignRight | Qt.AlignBottom,
+                       f"Zoom {backend.fmt(self.view[0])}–{backend.fmt(self.view[1])}")
         p.end()
 
     def mousePressEvent(self, ev: QMouseEvent) -> None:
         if ev.button() != Qt.LeftButton:
             return
         x = ev.position().x()
+        edge = self.edge_at(x)
+        if edge is not None:
+            i, which = edge
+            m = self.markers[i]
+            self._drag = (i, which, m.start, m.end)
+            self.selected = i
+            self.update()
+            self.markerClicked.emit(i)
+            return
         i = self.marker_at(x)
         if i >= 0:
             self.selected = i
@@ -116,21 +194,62 @@ class ClipTimeline(QWidget):
             self.seekRequested.emit(self.seconds_at(x))
 
     def mouseMoveEvent(self, ev: QMouseEvent) -> None:
-        i = self.marker_at(ev.position().x())
+        x = ev.position().x()
+        if self._drag is not None:
+            i, which, _s, _e = self._drag
+            t = float(round(self.seconds_at(x)))
+            m = self.markers[i]
+            if which == "start":
+                m.start = t
+            else:
+                m.end = t
+            self.setToolTip(f"{'Start' if which == 'start' else 'Ende'}: {backend.fmt(t)}")
+            self.update()
+            self.seekRequested.emit(t)
+            return
+        edge = self.edge_at(x)
+        self.setCursor(Qt.SizeHorCursor if edge else Qt.ArrowCursor)
+        i = self.marker_at(x)
         if i >= 0:
             m = self.markers[i]
             self.setToolTip(f"{backend.fmt(m.start)}–{backend.fmt(m.end)}  {m.label}")
         else:
-            self.setToolTip(backend.fmt(self.seconds_at(ev.position().x())))
+            self.setToolTip(backend.fmt(self.seconds_at(x)))
+
+    def mouseReleaseEvent(self, ev: QMouseEvent) -> None:
+        if self._drag is None:
+            return
+        i, _which, s0, e0 = self._drag
+        self._drag = None
+        m = self.markers[i]
+        if (m.start, m.end) != (s0, e0):
+            self.markerEdited.emit(i, m.start, m.end)
+
+    def wheelEvent(self, ev) -> None:
+        d = ev.angleDelta().y()
+        if not d:
+            return
+        self.zoom(0.8 if d > 0 else 1.25, self.seconds_at(ev.position().x()))
+        ev.accept()
 
 
 def markers_for(group) -> list[Marker]:
-    return [Marker(c.start, c.end, c.comment or f"Clip {c.nr}", c.optional, not c.valid or bool(c.warnings))
+    return [Marker(c.start, c.end, c.comment or f"Clip {c.nr}", c.optional,
+                   not c.valid or bool(c.warnings), getattr(c, "rejected", False))
             for c in group.clips]
 
 
 class PlayerWidget(QWidget):
-    """Video + Steuerung + Tonspurwahl + Clip-Zeitleiste + Clipliste."""
+    """Video + Steuerung + Tonspurwahl + Clip-Zeitleiste + Clipliste.
+
+    Der Player ändert die Notizen nicht selbst, sondern meldet Wünsche per Signal;
+    das Hauptfenster schreibt sie in die Notizdatei und ruft :meth:`update_group`.
+    """
+
+    clipTimesRequested = Signal(object, float, float)  # Clip, neuer Start, neues Ende
+    clipCreateRequested = Signal(float, float)          # Start, Ende (Sekunden)
+    reviewRequested = Signal(str)                       # "start", "ja", "nein", "weiter", "stopp"
+    undoRequested = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -141,11 +260,13 @@ class PlayerWidget(QWidget):
         self.player.setVideoOutput(self.video)
         self.group = None
         self.source: Path | None = None
+        self._pending_seek: float | None = None
+        self._pos = 0.0  # zuletzt gesetzte/gemeldete Position (Sekunden)
 
         self.video_box = QComboBox()
         self.video_box.setToolTip("Zugeordnete Videos")
         self.audio_box = QComboBox()
-        self.audio_box.setToolTip("Tonspur (Spiel, Discord, Ingame-Voice …)")
+        self.audio_box.setToolTip("Tonspur (falls die Aufnahme mehrere hat)")
         self.play_btn = QPushButton("Abspielen")
         self.time_lbl = QLabel("0:00 / 0:00")
         self.timeline = ClipTimeline()
@@ -172,12 +293,40 @@ class PlayerWidget(QWidget):
         ctl.addStretch()
         ctl.addWidget(self.time_lbl)
 
+        # Bearbeiten: ausgewählten Clip anpassen, neuen Clip eintragen
+        edit = QHBoxLayout()
+        self.btn_set_start = QPushButton("Start hierher (Shift+I)")
+        self.btn_set_end = QPushButton("Ende hierher (Shift+O)")
+        self.btn_new_start = QPushButton("Neuer Clip: Start (I)")
+        self.btn_new_end = QPushButton("Ende + eintragen (O)")
+        self.btn_zoom = QPushButton("Zoom auf Clip (Z)")
+        self.btn_undo = QPushButton("Rückgängig (Strg+Z)")
+        for b in (self.btn_set_start, self.btn_set_end, self.btn_new_start, self.btn_new_end, self.btn_zoom,
+                  self.btn_undo):
+            edit.addWidget(b)
+        edit.addStretch()
+
+        # Sichten der Vielleicht-Clips
+        rev = QHBoxLayout()
+        self.btn_review = QPushButton("„Vielleicht“-Clips sichten")
+        self.btn_yes = QPushButton("Ja, behalten (J)")
+        self.btn_no = QPushButton("Nein, aussortieren (N)")
+        self.btn_skip = QPushButton("Später (S)")
+        self.btn_stop = QPushButton("Sichten beenden")
+        self.review_lbl = QLabel("")
+        for b in (self.btn_review, self.btn_yes, self.btn_no, self.btn_skip, self.btn_stop):
+            rev.addWidget(b)
+        rev.addWidget(self.review_lbl, 1)
+        self.set_review_mode(False)
+
         left = QWidget()
         lv = QVBoxLayout(left)
         lv.setContentsMargins(0, 0, 0, 0)
         lv.addWidget(self.video, 1)
         lv.addWidget(self.timeline)
         lv.addLayout(ctl)
+        lv.addLayout(edit)
+        lv.addLayout(rev)
         split = QSplitter()
         split.addWidget(left)
         split.addWidget(self.clip_list)
@@ -192,50 +341,109 @@ class PlayerWidget(QWidget):
         self.player.positionChanged.connect(self._on_pos)
         self.player.tracksChanged.connect(self._fill_audio)
         self.player.playbackStateChanged.connect(self._on_state)
+        self.player.mediaStatusChanged.connect(self._on_media_status)
         self.player.errorOccurred.connect(lambda _e, msg: self.status.setText(f"Fehler beim Abspielen: {msg}"))
         self.audio_box.currentIndexChanged.connect(self._on_audio)
         self.timeline.seekRequested.connect(self.seek)
         self.timeline.markerClicked.connect(self.clip_list.setCurrentRow)
+        self.timeline.markerEdited.connect(self._on_marker_edited)
         self.clip_list.itemActivated.connect(self._on_clip_item)
         self.clip_list.itemClicked.connect(self._on_clip_item)
+        self.clip_list.currentRowChanged.connect(self._on_row_changed)
+
+        self.btn_set_start.clicked.connect(lambda: self.set_selected_bound("start"))
+        self.btn_set_end.clicked.connect(lambda: self.set_selected_bound("end"))
+        self.btn_new_start.clicked.connect(self.mark_in)
+        self.btn_new_end.clicked.connect(self.mark_out)
+        self.btn_zoom.clicked.connect(self.zoom_to_selected)
+        self.btn_undo.clicked.connect(self.undoRequested.emit)
+        self.btn_review.clicked.connect(lambda: self.reviewRequested.emit("start"))
+        self.btn_yes.clicked.connect(lambda: self.reviewRequested.emit("ja"))
+        self.btn_no.clicked.connect(lambda: self.reviewRequested.emit("nein"))
+        self.btn_skip.clicked.connect(lambda: self.reviewRequested.emit("weiter"))
+        self.btn_stop.clicked.connect(lambda: self.reviewRequested.emit("stopp"))
+
+        self.shortcuts: dict[str, QShortcut] = {}
+        for key, fn in (
+            ("Space", self.toggle),
+            ("Left", lambda: self.skip(-2)), ("Right", lambda: self.skip(2)),
+            ("Shift+Left", lambda: self.nudge("start", -1)), ("Shift+Right", lambda: self.nudge("start", 1)),
+            ("Ctrl+Left", lambda: self.nudge("end", -1)), ("Ctrl+Right", lambda: self.nudge("end", 1)),
+            ("Shift+I", lambda: self.set_selected_bound("start")), ("Shift+O", lambda: self.set_selected_bound("end")),
+            ("I", self.mark_in), ("O", self.mark_out), ("Escape", self.cancel_mark),
+            ("Z", self.zoom_to_selected), ("Shift+Z", self.timeline.reset_zoom),
+            ("Ctrl+Z", self.undoRequested.emit), ("Backspace", self.undoRequested.emit),
+            ("J", lambda: self._review_key("ja")), ("N", lambda: self._review_key("nein")),
+            ("S", lambda: self._review_key("weiter")),
+        ):
+            sc = QShortcut(QKeySequence(key), self)
+            sc.setContext(Qt.WidgetWithChildrenShortcut)
+            sc.activated.connect(fn)
+            self.shortcuts[key] = sc
 
     # ---- Laden
     def load(self, path: Path, group=None, duration: float | None = None) -> None:
         self.source = Path(path)
         self.group = group
+        self._pending_seek = None
+        self._pos = 0.0
+        self.timeline.pending_start = None
+        self.timeline.reset_zoom()
         self.player.setSource(QUrl.fromLocalFile(str(path)))
         if duration:
             self.timeline.set_duration(duration)
-        self._show_group(group)
+        self._fill_clips()
+        self.status.setText(f"{self.source.name}" + (f"  ↔  {group.name} ({len(group.clips)} Clips)" if group else ""))
 
-    def refresh_group(self, group) -> None:
-        """Clips neu anzeigen (z. B. nach Neu-Einlesen), ohne das Video neu zu laden.
-
-        Position, Wiedergabe und der ausgewählte Clip bleiben erhalten.
-        """
+    def update_group(self, group, select_line: int | None = None) -> None:
+        """Neu eingelesene Gruppe anzeigen, ohne das Video neu zu laden. Auswahl bleibt (oder ``select_line``)."""
         row = self.clip_list.currentRow()
         self.group = group
-        self._show_group(group)
-        if 0 <= row < self.clip_list.count():
-            self.clip_list.setCurrentRow(row)
-            self.timeline.selected = row
-            self.timeline.update()
+        self._fill_clips(keep_selection=True)
+        if group is not None and select_line is not None:
+            row = next((i for i, c in enumerate(group.clips) if c.line == select_line), row)
+        if group is not None and 0 <= row < len(group.clips):
+            self.select_row(row)
 
-    def _show_group(self, group) -> None:
-        self.timeline.set_markers(markers_for(group) if group else [])
+    def refresh_group(self, group) -> None:
+        """Clips neu anzeigen (z. B. nach Neu-Einlesen), ohne das Video neu zu laden. Auswahl bleibt."""
+        self.update_group(group)
+
+    def _fill_clips(self, keep_selection: bool = False) -> None:
+        group = self.group
+        self.timeline.set_markers(markers_for(group) if group else [], keep_selection)
+        self.clip_list.blockSignals(True)
         self.clip_list.clear()
         if group:
             for c in group.clips:
                 txt = f"{c.nr:>3}  {backend.fmt(c.start)}–{backend.fmt(c.end)}  {c.comment}"
-                if c.optional:
+                if getattr(c, "rejected", False):
+                    txt = "[x] " + txt
+                elif c.optional:
                     txt = "[?] " + txt
                 it = QListWidgetItem(txt)
                 it.setData(Qt.UserRole, float(min(c.start, c.end)))
-                if not c.valid or c.warnings:
+                if getattr(c, "rejected", False):
+                    it.setForeground(COL_REJECTED)
+                    it.setToolTip("Beim Sichten aussortiert (x) – wird nicht geschnitten")
+                elif not c.valid or c.warnings:
                     it.setForeground(COL_PROBLEM)
                     it.setToolTip(c.warn or "Ende liegt vor dem Start")
                 self.clip_list.addItem(it)
-        self.status.setText(f"{self.source.name}" + (f"  ↔  {group.name} ({len(group.clips)} Clips)" if group else ""))
+        self.clip_list.blockSignals(False)
+
+    def select_row(self, row: int) -> None:
+        self.clip_list.blockSignals(True)
+        self.clip_list.setCurrentRow(row)
+        self.clip_list.blockSignals(False)
+        self.timeline.selected = row
+        self.timeline.update()
+
+    def selected_clip(self):
+        row = self.clip_list.currentRow()
+        if self.group is None or not (0 <= row < len(self.group.clips)):
+            return None
+        return self.group.clips[row]
 
     def _fill_audio(self) -> None:
         self.audio_box.blockSignals(True)
@@ -262,14 +470,35 @@ class PlayerWidget(QWidget):
     def _on_state(self, st) -> None:
         self.play_btn.setText("Pause" if st == QMediaPlayer.PlayingState else "Abspielen")
 
+    def position(self) -> float:
+        """Aktuelle Abspielposition in Sekunden (auch wenn das Video noch lädt)."""
+        if self._pending_seek is not None:
+            return self._pending_seek
+        return self._pos
+
     def seek(self, seconds: float) -> None:
-        self.player.setPosition(int(seconds * 1000))
+        """Springt an eine Stelle. Lädt das Video noch, wird die Stelle nachgeholt."""
+        seconds = max(0.0, seconds)
+        self._pos = seconds
+        st = self.player.mediaStatus()
+        if st in (QMediaPlayer.NoMedia, QMediaPlayer.LoadingMedia):
+            self._pending_seek = seconds
+        else:
+            self._pending_seek = None
+            self.player.setPosition(int(seconds * 1000))
         self.timeline.set_position(seconds)
 
+    def _on_media_status(self, st) -> None:
+        if self._pending_seek is not None and st in (QMediaPlayer.LoadedMedia, QMediaPlayer.BufferedMedia):
+            t, self._pending_seek = self._pending_seek, None
+            self.player.setPosition(int(t * 1000))
+
     def skip(self, delta: float) -> None:
-        self.seek(max(0.0, self.player.position() / 1000 + delta))
+        self.seek(max(0.0, self.position() + delta))
 
     def _on_pos(self, ms: int) -> None:
+        if self._pending_seek is None:
+            self._pos = ms / 1000
         self.timeline.set_position(ms / 1000)
         self.time_lbl.setText(f"{backend.fmt(ms / 1000)} / {backend.fmt(self.player.duration() / 1000)}")
 
@@ -278,3 +507,89 @@ class PlayerWidget(QWidget):
         self.timeline.selected = row
         self.timeline.update()
         self.seek(it.data(Qt.UserRole))
+
+    def _on_row_changed(self, row: int) -> None:
+        self.timeline.selected = row
+        self.timeline.update()
+
+    # ---- Bearbeiten
+    def _request_times(self, clip, start: float, end: float) -> None:
+        start = max(0.0, float(round(start)))
+        end = max(0.0, float(round(end)))
+        if (start, end) != (clip.start, clip.end):
+            self.clipTimesRequested.emit(clip, start, end)
+
+    def nudge(self, which: str, delta: float) -> None:
+        c = self.selected_clip()
+        if c is None:
+            self.status.setText("Erst einen Clip in der Liste oder Zeitleiste auswählen.")
+            return
+        if which == "start":
+            self._request_times(c, c.start + delta, c.end)
+            self.seek(max(0.0, c.start + delta))
+        else:
+            self._request_times(c, c.start, c.end + delta)
+            self.seek(max(0.0, c.end + delta))
+
+    def set_selected_bound(self, which: str) -> None:
+        c = self.selected_clip()
+        if c is None:
+            self.status.setText("Erst einen Clip in der Liste oder Zeitleiste auswählen.")
+            return
+        t = self.position()
+        if which == "start":
+            self._request_times(c, t, c.end)
+        else:
+            self._request_times(c, c.start, t)
+
+    def _on_marker_edited(self, idx: int, start: float, end: float) -> None:
+        if self.group is None or not (0 <= idx < len(self.group.clips)):
+            return
+        c = self.group.clips[idx]
+        self.clip_list.setCurrentRow(idx)
+        self._request_times(c, start, end)
+
+    def mark_in(self) -> None:
+        if self.group is None:
+            self.status.setText("Diesem Video ist keine Notiz-Gruppe zugeordnet (Tab 3) – neue Clips gehen nur mit Gruppe.")
+            return
+        self.timeline.pending_start = float(round(self.position()))
+        self.timeline.update()
+        self.status.setText(f"Start {backend.fmt(self.timeline.pending_start)} gemerkt – "
+                            "an der Endstelle O drücken (Esc bricht ab).")
+
+    def mark_out(self) -> None:
+        st = self.timeline.pending_start
+        if st is None:
+            self.status.setText("Erst mit I den Start des neuen Clips setzen.")
+            return
+        end = float(round(self.position()))
+        if end <= st:
+            self.status.setText(f"Ende ({backend.fmt(end)}) muss hinter dem Start ({backend.fmt(st)}) liegen.")
+            return
+        self.timeline.pending_start = None
+        self.timeline.update()
+        self.clipCreateRequested.emit(st, end)
+
+    def cancel_mark(self) -> None:
+        if self.timeline.pending_start is not None:
+            self.timeline.pending_start = None
+            self.timeline.update()
+            self.status.setText("Neuer Clip abgebrochen.")
+
+    def zoom_to_selected(self) -> None:
+        c = self.selected_clip()
+        if c is not None:
+            self.timeline.zoom_to(min(c.start, c.end), max(c.start, c.end), max(10.0, abs(c.duration)))
+
+    # ---- Sichten
+    def set_review_mode(self, on: bool, text: str = "") -> None:
+        self.review_active = on
+        for b in (self.btn_yes, self.btn_no, self.btn_skip, self.btn_stop):
+            b.setVisible(on)
+        self.btn_review.setVisible(not on)
+        self.review_lbl.setText(text)
+
+    def _review_key(self, what: str) -> None:
+        if self.review_active:
+            self.reviewRequested.emit(what)

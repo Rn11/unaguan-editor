@@ -61,6 +61,7 @@ nix lol                                 <- Zeile ohne Zeit = nur eine Notiz
 | Ungefähre Zeit | `3:20~` | Das `~` heißt „ungefähr“. Die App gibt dann etwas mehr Puffer dazu. |
 | Kommentar | `… Ace auf B` | Alles nach den Zeiten ist ein Kommentar. Er steht später im Dateinamen. |
 | Vielleicht | `[23:45   24:02]` | Eckige Klammern = „vielleicht brauchbar“. Solche Clips werden standardmäßig in einen eigenen Unterordner geschnitten. |
+| Aussortiert | `x[23:45   24:02]` | Ein `x` vor der Klammer heißt „beim Sichten aussortiert“. Der Clip bleibt in der Notiz stehen, wird aber nie geschnitten. `x` löschen holt ihn zurück. |
 | Stern | `*cs2_004:` | Der Stern heißt „Video ist schon in Vegas bearbeitet“. Solche Videos werden standardmäßig übersprungen. |
 | Lange Videos | `5:01:50` | Stunden:Minuten:Sekunden. |
 
@@ -145,12 +146,64 @@ Hier sieht man, welches Video zu welcher Notizgruppe gehört.
 
 ![Tab Player](images/05_player.png)
 
-Hier kannst du dir die Stellen ansehen, bevor du schneidest.
+Hier kannst du dir die Stellen ansehen, Zeiten korrigieren, neue Clips eintragen und die „Vielleicht“-Clips durchgehen.
 
 - **Video**: Wähle oben das Video aus.
-- **Tonspur**: Manche Aufnahmen haben mehrere Tonspuren, z. B. Spiel und Discord. Wähle hier die gewünschte.
+- **Tonspur**: Nur wichtig, falls eine Aufnahme mehrere Tonspuren hat.
 - **Abspielen, −10 s, −2 s, +2 s, +10 s**: Steuerung.
-- **Zeitleiste**: Die Clips der Notiz werden als Markierungen angezeigt.
+- **Zeitleiste**: Die Clips der Notiz als farbige Balken. Blau = Clip, gelb = vielleicht, rot = Problem, grau = aussortiert. Der ausgewählte Clip hat einen dunklen Rahmen.
+
+**Alles, was du hier änderst, steht sofort in deiner Notizdatei.** Beim ersten Ändern legt die App eine Sicherungskopie daneben (`…backup-Datum-Uhrzeit.txt`), eine pro Sitzung. Mit **Rückgängig (Strg+Z)** nimmst du Änderungen Schritt für Schritt zurück. Hast du die Notizdatei inzwischen in einem anderen Programm geändert, speichert die App nichts und bittet dich, in Tab 1 neu einzulesen.
+
+### Clip-Zeiten korrigieren
+
+![Clip bearbeiten](images/08_player_bearbeiten.png)
+
+1. Wähle den Clip in der Liste rechts oder in der Zeitleiste aus.
+2. Ändere Start oder Ende auf eine dieser Arten:
+   - **Ziehen**: Fass den linken oder rechten Rand des Balkens in der Zeitleiste und zieh ihn. Das Video springt beim Ziehen mit, damit du die Stelle siehst.
+   - **Tasten**: **Shift+←/→** verschiebt den Start um 1 Sekunde, **Strg+←/→** das Ende.
+   - **Abspielposition übernehmen**: Video an die richtige Stelle bringen und **Start hierher (Shift+I)** bzw. **Ende hierher (Shift+O)** drücken.
+3. **Zoom**: **Z** zoomt auf den ausgewählten Clip, das **Mausrad** zoomt an der Mausposition, **Shift+Z** zeigt wieder alles. Im Zoom kannst du Ränder sekundengenau ziehen.
+
+Dabei bleibt deine Zeile so, wie du sie geschrieben hast: `~`, Klammern, Tabs und Kommentar werden nicht angefasst, nur die Zeit ändert sich.
+
+### Neuen Clip eintragen
+
+1. Spiel das Video ab. An der Stelle, an der der Clip beginnen soll, drückst du **I**. Die Zeitleiste zeigt den Bereich grün.
+2. An der Endstelle drückst du **O**.
+3. Gib einen Kommentar ein (darf leer bleiben) und bestätige mit Enter.
+
+Die App schreibt eine neue Zeile in den Abschnitt des Videos, zeitlich passend einsortiert. **Esc** bricht ab, bevor du O drückst. Das geht nur, wenn dem Video in Tab 3 eine Notiz-Gruppe zugeordnet ist.
+
+### „Vielleicht“-Clips sichten
+
+![Sichten](images/07_sichten.png)
+
+Klicke auf **„Vielleicht“-Clips sichten**. Die App springt nacheinander zu jedem Clip in eckigen Klammern `[ ]`, auch über mehrere Videos, und spielt ihn ab 2 Sekunden davor ab.
+
+| Taste | Bedeutung | Was in der Notiz passiert |
+|---|---|---|
+| **J** | Ja, behalten | Die Klammern kommen weg: `[3:10  3:25]` wird `3:10  3:25`. Der Clip ist jetzt ein normaler Clip. |
+| **N** | Nein, aussortieren | Ein `x` kommt davor: `x[3:10  3:25]`. Der Clip wird nie geschnitten, bleibt aber in der Notiz lesbar. |
+| **S** | Später | Nichts ändert sich. Der Clip kommt beim nächsten Sichten wieder. |
+| **Strg+Z** | Rückgängig | Die letzte Entscheidung wird zurückgenommen und der Clip erneut gezeigt. |
+
+Videos mit Stern werden beim Sichten übersprungen, außer der Haken **Videos mit Stern einbeziehen** ist gesetzt.
+
+### Alle Tastenkürzel im Player
+
+| Taste | Funktion |
+|---|---|
+| Leertaste | Abspielen / Pause |
+| ← / → | 2 Sekunden zurück / vor |
+| Shift+← / Shift+→ | Start des ausgewählten Clips −1 / +1 Sekunde |
+| Strg+← / Strg+→ | Ende des ausgewählten Clips −1 / +1 Sekunde |
+| Shift+I / Shift+O | Start / Ende des ausgewählten Clips auf die Abspielposition |
+| I, dann O | Neuen Clip eintragen (Esc bricht ab) |
+| Z / Shift+Z | Auf Clip zoomen / ganze Länge zeigen |
+| J / N / S | Beim Sichten: behalten / aussortieren / später |
+| Strg+Z oder Rücktaste | Rückgängig |
 
 ## 8. Tab 5: Schneiden
 
@@ -170,9 +223,22 @@ Die Zeile darüber sagt dir, wie viele Clips geschnitten werden und wie viele au
 2. Das Protokoll unten zeigt den Fortschritt.
 3. **Abbrechen** stoppt den Vorgang. Fertige Clips bleiben erhalten.
 
-**Ausgabe:** Jeder Clip bekommt Nummer, Startzeit und Kommentar im Dateinamen. Die App schreibt erst in eine temporäre Datei und benennt sie bei Erfolg um. Halb fertige Clips gibt es also nicht.
+**Ausgabe:** Jeder Clip heißt `<Video>_<Startzeit>_<Kommentar>`, zum Beispiel `cs2_045_00-04-02_ace_auf_B.mkv`. Die Startzeit steht als Stunden-Minuten-Sekunden mit führenden Nullen im Namen. Sortiert nach Name liegen die Clips also genau in der Reihenfolge der Aufnahme, im Explorer und in VEGAS. Ein neu eingetragener Clip ändert die Namen der anderen nicht. Die App schreibt erst in eine temporäre Datei und benennt sie bei Erfolg um. Halb fertige Clips gibt es also nicht.
 
-Vorhandene Clips werden nicht überschrieben, solange du das nicht ausdrücklich erlaubst.
+Vorhandene Clips werden nicht überschrieben, solange du das nicht ausdrücklich erlaubst. Clips mit `x` (aussortiert) werden nie geschnitten.
+
+### Clips in VEGAS Pro importieren
+
+Mit dem Haken **VEGAS-Importliste je Video anlegen** (Standard: an) legt die App nach dem Schneiden in jeden Clip-Ordner eine Liste:
+
+- `cs2_045_vegas.txt`: alle sicheren Clips, in zeitlicher Reihenfolge direkt hintereinander.
+- `cs2_045_vegas_mit_vielleicht.txt`: dasselbe, zusätzlich mit den „Vielleicht“-Clips (nur wenn es welche gibt).
+
+**In VEGAS:** Neues Projekt öffnen, dann **Datei > Importieren > EDL-Textdatei (*.txt)** (englisch: *File > Import > EDL Text File*) und die Liste wählen. Die Clips liegen dann in der richtigen Reihenfolge auf der Zeitleiste, Bild und Ton getrennt in zwei Spuren.
+
+**Ohne Schneiden:** Der Knopf **Nur VEGAS-Liste mit Originalvideos (ohne Schneiden)** legt `cs2_045_vegas_original.txt` an. Diese Liste verweist direkt auf die Aufnahme, mit Start und Länge jedes Clips (inklusive Puffer). VEGAS schneidet dann selbst und framegenau, und du sparst dir das Schneiden in der App.
+
+Hinweise: Die Listen enthalten den vollständigen Pfad zu den Videos. Wenn du Clips oder Aufnahmen verschiebst, die Liste neu anlegen. VEGAS legt beim EDL-Import zunächst höchstens vier Tonspuren an, für diese Listen reicht eine.
 
 ## 9. Häufige Probleme
 
@@ -186,7 +252,10 @@ Schau in Tab 2 nach. Rote Zeilen werden nicht geschnitten. Die Spalte **Hinweis*
 Die Notiz hat keinen passenden Videonamen. Prüfe, ob der Name in der Notiz (`cs2_004:`) zum Dateinamen passt.
 
 **Ein Clip liegt zu weit vorne oder hinten**
-Erhöhe den Puffer in Tab 5 oder schalte **Framegenau schneiden** ein. Prüfe die Zeit im Player (Tab 4).
+Korrigiere die Zeit im Player (Tab 4): Rand in der Zeitleiste ziehen oder Shift/Strg+Pfeiltasten. Alternativ den Puffer in Tab 5 erhöhen oder **Framegenau schneiden** einschalten.
+
+**„… wurde inzwischen außerhalb der App geändert“**
+Du hast die Notizdatei in einem anderen Programm bearbeitet, während die App offen war. Die App überschreibt dann nichts. Klicke in Tab 1 auf **Einlesen und zuordnen** und mach die Änderung noch einmal.
 
 **Die App hängt beim Einlesen großer Videos**
 Lange Videos brauchen beim Lesen der Länge etwas Zeit. Warte, bis die Statusleiste fertig meldet.

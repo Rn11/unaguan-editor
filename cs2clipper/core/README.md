@@ -30,6 +30,19 @@ lines, rejected = apply_fixes(doc, [issue.fix, star_fix(doc, group, True)])
 backup_path = save_lines_with_backup(doc, lines)   # <Name>.backup-YYYYMMDD-HHMMSS.txt daneben
 ```
 Ein Fix greift nur, wenn die Zeile noch dem alten Text entspricht. BOM und Zeilenenden bleiben erhalten.
+`save_lines_with_backup(doc, lines, backup=False)` schreibt ohne neue Sicherung (der Player sichert nur
+einmal pro Sitzung). `reparse(doc, lines)` liest geänderte Zeilen neu ein und behält BOM, Zeilenende,
+Kodierung und Änderungszeit (Schutz vor Überschreiben).
+
+## Bearbeiten (`edit.py`)
+
+```python
+edit.clip_times_fix(doc, clip, start=None, end=None)  # Fix: nur die Zeit ersetzen, Format bleibt
+edit.keep_fix(doc, clip)       # Sichten "ja": [ ] (und x) entfernen
+edit.reject_fix(doc, clip)     # Sichten "nein": x davor -> clip.rejected, wird nie geschnitten
+edit.unreject_fix(doc, clip)
+lines, at = edit.insert_clip(doc, group, start, end, comment)  # neue Zeile, zeitlich einsortiert
+```
 
 ## Werkzeuge (`tools.py`)
 
@@ -60,12 +73,19 @@ opts = CutOptions(accurate=False, buffer=1.0, buffer_approx=3.0, include_optiona
                   include_starred=False, overwrite=False, output_root=None)  # None -> <Videoordner>/clips
 plan = plan(result.matches, opts)             # oder plan_group(group, video, opts, clips=None)
 plan.jobs: list[CutJob]                       # source, output, start, duration, warnings
-plan.skipped: list[Skipped]                   # reason: vorhanden/stern/vielleicht/ungueltig/doppelt/kein_video/nach_videoende
+plan.skipped: list[Skipped]                   # reason: vorhanden/stern/vielleicht/aussortiert/ungueltig/doppelt/kein_video/nach_videoende
 results = run_jobs(plan.jobs, opts=opts, progress=lambda i, n, res: ..., cancel=threading.Event())
 ```
-Ausgabe: `clips/<Videoname>/NN_m-ss_kommentar.ext`, `[ ]`-Clips in `vielleicht/`. Stream-Copy behält
+Ausgabe: `clips/<Videoname>/<Videoname>_hh-mm-ss_kommentar.ext` (sortierbar, gleiche Namen bekommen `_2`), `[ ]`-Clips in `vielleicht/`. Stream-Copy behält
 alle Tonspuren (`-map 0:v:0 -map 0:a?`); `accurate=True` kodiert neu (H.264/AAC, .mp4). Es wird erst
 in `*.teil.ext` geschrieben und bei Erfolg umbenannt, daher sind vorhandene Clips immer vollständig.
+
+## VEGAS-Importliste (`vegas.py`)
+
+`write_group_edls(jobs, mode="clips"|"original", gap=0.0)` → je Video `<Video>_vegas[_original].txt`
+(+ `_mit_vielleicht.txt`) im Clip-Ordner. VEGAS-EDL-Textformat (Semikolon, Millisekunden, Video Spur 1,
+Ton Spur 0), Import über *Datei > Importieren > EDL-Textdatei*. `clips` verweist auf vorhandene Clipdateien,
+`original` mit StreamStart auf die Aufnahme.
 
 ## Listen (`export.py`)
 

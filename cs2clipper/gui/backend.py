@@ -15,11 +15,12 @@ from pathlib import Path
 
 from cs2clipper.core import cutting, matching, tools
 from cs2clipper.core.known import KnownClips  # noqa: F401
+from cs2clipper.core import cutting, edit, matching, tools, vegas  # noqa: F401
 from cs2clipper.core.cutting import SKIP_EXISTS, CutJob, CutOptions, CutPlan  # noqa: F401
 from cs2clipper.core.matching import VIDEO_EXT, VideoFile  # noqa: F401
 from cs2clipper.core.notes import (  # noqa: F401
     FEHLER, FREITEXT, HINWEIS, WARNUNG, Clip, Fix, Issue, NotesDoc, NotesFileError, VideoGroup,
-    apply_fixes, describe_os_error, fmt, parse_file, parse_text, save_lines_with_backup, star_fix, vkey,
+    apply_fixes, describe_os_error, fmt, parse_file, parse_text, reparse, save_lines_with_backup, star_fix, vkey,
 )
 
 VIDEO_FILTER = "Videos (" + " ".join(f"*{e}" for e in sorted(VIDEO_EXT)) + ");;Alle Dateien (*)"
@@ -168,7 +169,7 @@ def plan_cuts(assignments: list[Assignment], opts: CutOptions) -> Plan:
             skipped.append(f"{a.video.name}: {a.chosen.name} hat Stern (schon in Vegas)")
             continue
         for s in reasons:
-            if s.reason == cutting.SKIP_OPTIONAL:
+            if s.reason in (cutting.SKIP_OPTIONAL, cutting.SKIP_REJECTED):
                 continue
             where = f"{s.group.name} Clip {s.clip.nr} (Zeile {s.clip.line})" if s.clip else s.group.name
             skipped.append(f"{where}: {s.message}")
@@ -292,3 +293,15 @@ def preflight(jobs: list[CutJob]) -> list[str]:
 
 #: Videolängen für die Platzschätzung (wird von plan_cuts gefüllt)
 _durations: dict[Path, float] = {}
+
+
+def vegas_lists(assignments: list[Assignment], opts: CutOptions, mode: str = "clips") -> list[Path]:
+    """VEGAS-Importlisten (EDL) je Video neben die Clips schreiben.
+
+    ``clips``: nur vorhandene Clipdateien; ``original``: verweist auf die Originalvideos
+    (dafür muss nichts geschnitten sein).
+    """
+    from dataclasses import replace
+    all_opts = replace(opts, overwrite=True)  # auch schon vorhandene Clips einplanen
+    jobs = plan_cuts(assignments, all_opts).jobs
+    return vegas.write_group_edls(jobs, mode=mode)
