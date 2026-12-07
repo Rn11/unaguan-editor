@@ -75,11 +75,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -la out
-          gh release create "${{ github.ref_name }}" out/* \
-            --repo "${{ github.repository }}" \
-            --title "CS2 Clipper ${{ github.ref_name }}" \
-            --notes "Windows: **CS2Clipper-Setup-*.exe** herunterladen und ausführen (installiert ohne Adminrechte). Alternativ das ZIP entpacken und CS2Clipper.exe starten. ffmpeg 7.1.1 ist enthalten." \
-            $([[ "${{ github.ref_name }}" == v0.* ]] && echo --prerelease)
+          tag="${{ github.ref_name }}"
+          repo="${{ github.repository }}"
+          if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
+            # Release wurde z. B. von Hand in der GitHub-Oberfläche angelegt: nur Dateien anhängen
+            gh release upload "$tag" out/* --repo "$repo" --clobber
+          else
+            gh release create "$tag" out/* --repo "$repo" \
+              --title "CS2 Clipper $tag" \
+              --notes "Windows: **CS2Clipper-Setup-*.exe** herunterladen und ausführen (installiert ohne Adminrechte). Alternativ das ZIP entpacken und CS2Clipper.exe starten. ffmpeg 7.1.1 ist enthalten." \
+              $([[ "$tag" == v0.* ]] && echo --prerelease)
+          fi
       - name: Discord benachrichtigen
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
