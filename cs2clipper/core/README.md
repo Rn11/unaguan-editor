@@ -1,0 +1,72 @@
+# cs2clipper.core
+
+GUI-freier Kern (reines Python, keine Qt-Importe). Die GUI nutzt nur diese API.
+
+## Notizen (`notes.py`)
+
+```python
+doc = parse_file(path)            # oder parse_text(text)  -> NotesDoc
+doc.groups: list[VideoGroup]      # name, raw, note, star, line, clips, notes, duplicate, max_time, key, display_name
+group.clips: list[Clip]           # nr, start, end (Sek.), start_appr/end_appr (~), optional ([ ]), marked (*),
+                                  # comment, line, alt_start, alt_end, warnings, valid, duration, bad_time
+doc.issues: list[Issue]           # line, video, severity (FEHLER/WARNUNG/HINWEIS), kind, message, source,
+                                  # fix: Fix | None (bester Vorschlag), alternatives: list[Fix]
+```
+
+`Issue.kind`: `name` (Tippfehler im Videonamen), `doppelt` (Name doppelt, Vorschlag aus Nachbarnummern),
+`ende_vor_start` (Vorschläge: Tausch, Zahlendreher, Ziffer), `ungueltige_zeit` (z.B. 12:75),
+`alt_ausserhalb` (Alternativzeit im Kommentar außerhalb des Clips), `lang` (> 10 Min),
+`einzelzeit`, `unlesbare_zeit` (z.B. `12;30`), `ohne_name` (Clips vor dem ersten Videonamen).
+Ungültige Clips (`clip.valid == False`) und doppelte Gruppen werden nie geschnitten.
+
+Ändern der Notizdatei (nur mit Sicherungskopie):
+
+```python
+lines, rejected = apply_fixes(doc, [issue.fix, star_fix(doc, group, True)])
+backup_path = save_lines_with_backup(doc, lines)   # <Name>.backup-YYYYMMDD-HHMMSS.txt daneben
+```
+Ein Fix greift nur, wenn die Zeile noch dem alten Text entspricht. BOM und Zeilenenden bleiben erhalten.
+
+## Werkzeuge (`tools.py`)
+
+`find_tool("ffmpeg")` → `Path | None`: `CS2CLIPPER_TOOL_DIR`, `sys._MEIPASS` (+`bin/`), Ordner der exe (+`bin/`),
+`<repo>/bin`, dann PATH. `require_tool(name)` wirft `ToolNotFound`. `probe(path)` → `ProbeInfo(duration,
+audio_streams, video_codec)`, `probe_duration(path)`. Unter Windows ohne Konsolenfenster.
+
+## Zuordnung (`matching.py`)
+
+```python
+videos = scan_videos([ordner_oder_dateien])   # list[VideoFile(path, duration)], Ordner "clips" ausgelassen
+probe_all(videos)                             # Längen per ffprobe (blockierend -> Worker-Thread)
+result = match(doc.groups, videos, include_starred=False)
+for m in result.matches:                      # GroupMatch
+    m.method      # NAME | PLAUSIBLE | CHOICE (Nutzer muss wählen) | NONE | MANUAL
+    m.chosen      # VideoFile | None
+    m.candidates  # list[Candidate(video, score 0..1, reasons, fits_length)], bester zuerst
+    m.warnings    # z.B. Notizen länger als Video
+    m.choose(video)                           # Nutzerwahl
+result.unused_videos
+suggest_groups_for_video(video, groups)       # umgekehrt: passende Gruppen zu einem Video
+```
+
+## Schneiden (`cutting.py`)
+
+```python
+opts = CutOptions(accurate=False, buffer=1.0, buffer_approx=3.0, include_optional=True,
+                  include_starred=False, overwrite=False, output_root=None)  # None -> <Videoordner>/clips
+plan = plan(result.matches, opts)             # oder plan_group(group, video, opts, clips=None)
+plan.jobs: list[CutJob]                       # source, output, start, duration, warnings
+plan.skipped: list[Skipped]                   # reason: vorhanden/stern/vielleicht/ungueltig/doppelt/kein_video/nach_videoende
+results = run_jobs(plan.jobs, opts=opts, progress=lambda i, n, res: ..., cancel=threading.Event())
+```
+Ausgabe: `clips/<Videoname>/NN_m-ss_kommentar.ext`, `[ ]`-Clips in `vielleicht/`. Stream-Copy behält
+alle Tonspuren (`-map 0:v:0 -map 0:a?`); `accurate=True` kodiert neu (H.264/AAC, .mp4). Es wird erst
+in `*.teil.ext` geschrieben und bei Erfolg umbenannt, daher sind vorhandene Clips immer vollständig.
+
+## Listen (`export.py`)
+
+`write_all(doc, ordner)` → `clips_uebersicht.csv` (Excel, `;`), `losslesscut/<Video>.csv`, `probleme.txt`.
+
+## Tests
+
+`python -m pytest tests/core` (ffmpeg-Tests erzeugen kleine Testvideos per `lavfi`, werden ohne ffmpeg übersprungen).
