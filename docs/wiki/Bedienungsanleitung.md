@@ -13,6 +13,7 @@ Diese Anleitung zeigt dir, wie du mit CS2 Clipper aus deinen Aufnahmen Clips sch
 7. [Tab 4: Player](#7-tab-4-player)
 8. [Tab 5: Schneiden](#8-tab-5-schneiden)
 9. [Häufige Probleme](#9-häufige-probleme)
+10. [Updates und gespeicherte Einstellungen](#10-updates-und-gespeicherte-einstellungen)
 
 ---
 
@@ -107,6 +108,18 @@ Hier siehst du alle erkannten Clips.
 
 Mit der Checkbox **Nur Clips mit Problemen zeigen** siehst du nur die fehlerhaften Stellen.
 
+**Neue Clips (grün):**
+
+![Neue Clips grün markiert](images/07_neue_clips.png)
+
+Die App merkt sich, welche Clips sie schon kennt. Clips, die seit dem letzten Start der App neu in deine Notizen gekommen sind, werden **grün** markiert und haben in der Spalte **Neu** den Eintrag „neu“. Oben steht, wie viele es sind.
+
+- **Nur neue Clips zeigen** blendet alles andere aus.
+- **Alle als gesehen markieren** nimmt die grüne Markierung sofort weg.
+- Ein Clip zählt als bekannt, wenn Video, Start und Ende gleich sind. Leerzeilen, verschobene Abschnitte oder ein geänderter Kommentar machen ihn nicht neu. Änderst du Start oder Ende, gilt er als neu.
+- Beim allerersten Start ist noch nichts grün, weil die App noch nichts kennt.
+- Innerhalb eines Laufs bleibt die Markierung, auch wenn du neu einliest. Erst beim nächsten Start gelten die Clips als bekannt.
+
 ## 6. Tab 3: Zuordnung
 
 ![Tab Zuordnung](images/04_zuordnung.png)
@@ -118,6 +131,7 @@ Hier sieht man, welches Video zu welcher Notizgruppe gehört.
 - **Rot**: Keine Gruppe passt. Das Video wird nicht geschnitten, bis du eine Gruppe wählst oder es so lässt.
 - **Dropdown „Notiz-Gruppe“**: Hier kannst du die Zuordnung selbst ändern. Deine Wahl bleibt auch nach einem erneuten Einlesen erhalten.
 - **Doppelklick** auf ein Video öffnet es im Player (Tab 4).
+- **Spalte „Clips“**: zeigt z. B. `12  (3 neu)`, wenn neue Clips dabei sind (grün).
 
 ## 7. Tab 4: Player
 
@@ -171,6 +185,16 @@ Lange Videos brauchen beim Lesen der Länge etwas Zeit. Warte, bis die Statuslei
 
 **Ich will Clips aus einem Video mit Stern**
 Setze den Haken bei **Videos mit Stern einbeziehen** in Tab 1 oder Tab 5 und lies neu ein.
+
+## 10. Updates und gespeicherte Einstellungen
+
+**Updates:** Beim Start fragt die App im Hintergrund bei GitHub nach, ob es eine neuere Version gibt. Wenn ja, steht unten rechts in der Statusleiste **Neue Version … verfügbar: Setup herunterladen**. Ein Klick lädt die neue Setup.exe herunter. Installiere sie einfach über die alte Version drüber.
+
+- Ohne Internet passiert nichts, die App startet ganz normal.
+- Im Menü **Hilfe** kannst du **Beim Start nach Updates suchen** abschalten oder mit **Jetzt nach Updates suchen** selbst nachsehen.
+- Unter **Hilfe** steht auch, welche Version du gerade hast.
+
+**Wo die App Dinge speichert:** Einstellungen, die Liste der bekannten Clips und ein Protokoll (`cs2clipper.log`) liegen in `%APPDATA%\CS2Clipper` (in die Adresszeile des Explorers eingeben). Löschst du den Ordner, fängt die App wie beim ersten Start an. Deine Notizen und Videos sind davon nicht betroffen.
 
 ---
 

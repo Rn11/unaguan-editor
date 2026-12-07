@@ -7,10 +7,15 @@ import sys
 def main(argv: list[str] | None = None) -> int:
     from PySide6.QtWidgets import QApplication
 
+    from cs2clipper import __version__
+    from cs2clipper.core.state import log, setup_logging
+
     from .main_window import MainWindow
 
     app = QApplication.instance() or QApplication(sys.argv if argv is None else argv)
     app.setApplicationName("CS2 Clipper")
+    if setup_logging():
+        log.info("CS2 Clipper %s gestartet", __version__)
     win = MainWindow()
     win.show()
     return app.exec()
