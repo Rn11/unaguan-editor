@@ -1,7 +1,7 @@
 import threading
 from pathlib import Path
 
-from conftest import needs_ffmpeg
+from .conftest import needs_ffmpeg
 
 from cs2clipper.core import cutting as C
 from cs2clipper.core import matching as M
