@@ -1,8 +1,7 @@
 """Schmale Adapter-Schicht zwischen GUI und Programmlogik.
 
 Die GUI importiert Programmlogik ausschließlich von hier. Der Notiz-Parser
-kommt aus ``cs2clipper.core.notes``, sobald es das Paket gibt, sonst aus der
-übergangsweisen Kopie ``_notes_fallback``. Zuordnung, ffprobe und Schneiden
+kommt aus ``cs2clipper.core.notes``. Zuordnung, ffprobe und Schneiden
 stehen vorerst hier (übernommen aus cs2_clips.py) und wandern später nach core.
 """
 from __future__ import annotations
@@ -17,18 +16,10 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-try:  # pragma: no cover - hängt davon ab, ob core schon existiert
-    from cs2clipper.core.notes import (  # type: ignore
-        FEHLER, FREITEXT, HINWEIS, WARNUNG, Clip, Fix, Issue, NotesDoc, VideoGroup,
-        apply_fixes, fmt, parse_file, parse_text, save_lines_with_backup, star_fix, vkey,
-    )
-    NOTES_BACKEND = "core"
-except ImportError:
-    from cs2clipper.gui._notes_fallback import (  # noqa: F401
-        FEHLER, FREITEXT, HINWEIS, WARNUNG, Clip, Fix, Issue, NotesDoc, VideoGroup,
-        apply_fixes, fmt, parse_file, parse_text, save_lines_with_backup, star_fix, vkey,
-    )
-    NOTES_BACKEND = "fallback"
+from cs2clipper.core.notes import (  # noqa: F401
+    FEHLER, FREITEXT, HINWEIS, WARNUNG, Clip, Fix, Issue, NotesDoc, VideoGroup,
+    apply_fixes, fmt, parse_file, parse_text, save_lines_with_backup, star_fix, vkey,
+)
 
 VIDEO_EXT = {".mp4", ".mkv", ".mov", ".flv", ".ts", ".avi", ".webm"}
 VIDEO_FILTER = "Videos (" + " ".join(f"*{e}" for e in sorted(VIDEO_EXT)) + ");;Alle Dateien (*)"
