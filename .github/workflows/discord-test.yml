@@ -1,0 +1,14 @@
+# Einmaliger Test der Discord-Benachrichtigung (läuft nur, wenn sich diese Datei im PR ändert).
+name: Discord-Test
+on:
+  pull_request:
+    paths: [".github/workflows/discord-test.yml", "scripts/discord_notify.sh"]
+  workflow_dispatch:
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: scripts/discord_notify.sh "Testnachricht von CS2 Clipper CI (Run ${{ github.run_id }}). Wenn du das liest, klappt die Release-Benachrichtigung."

@@ -65,6 +65,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: out
@@ -79,3 +80,10 @@ jobs:
             --title "CS2 Clipper ${{ github.ref_name }}" \
             --notes "Windows: **CS2Clipper-Setup-*.exe** herunterladen und ausführen (installiert ohne Adminrechte). Alternativ das ZIP entpacken und CS2Clipper.exe starten. ffmpeg 7.1.1 ist enthalten." \
             $([[ "${{ github.ref_name }}" == v0.* ]] && echo --prerelease)
+      - name: Discord benachrichtigen
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          setup=$(cd out && ls CS2Clipper-Setup-*.exe)
+          base="https://github.com/${{ github.repository }}/releases"
+          scripts/discord_notify.sh "CS2 Clipper ${{ github.ref_name }} ist da: ${base}/download/${{ github.ref_name }}/${setup} (alle Dateien: ${base}/tag/${{ github.ref_name }})"
