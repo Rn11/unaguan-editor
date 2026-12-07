@@ -82,10 +82,17 @@ state.setup_logging()             # cs2clipper.log im Zustandsordner, Logger "cs
 
 known = KnownClips.load()         # Stand vom letzten Lauf (known_clips.json); first_run -> nichts ist neu
 known.new_clips(groups)           # set[id(clip)], Schlüssel: vkey(Name)|Start|Ende (unabhängig von Zeilen)
-known.remember(groups)            # speichern, Vergleichsstand bleibt bis zum nächsten Start
+known.remember(groups)            # speichern (nur wenn neue Clips dazukamen), Vergleichsstand bleibt bis zum nächsten Start
 known.mark_all_seen(groups)
 
 updates.check(current, raise_errors=False) -> UpdateInfo | None   # blockiert (Netz), nur im Hintergrund
 # liest /releases (nicht /latest, weil 0.x Pre-Releases sind); UpdateInfo.url = Setup.exe-Link
 ```
 GUI: `CS2CLIPPER_NO_UPDATE_CHECK=1` schaltet die automatische Prüfung ab (Tests).
+
+GUI-Sitzung (`gui/session.py`): `session.json` im Zustandsordner (Videos, Notizen, Freitext, Zielordner,
+Optionen, manuelle Zuordnung, Fenstergeometrie, Tab). Start mit `--neu` lädt sie nicht.
+Live-Neueinlesen (`gui/notes_watch.py`): `NotesWatcher` (QFileSystemWatcher auf Datei + Ordner, 400 ms Debounce,
+erst stat, dann Hash) meldet nur echte Inhaltsänderungen; `ParseWorker` liest im Hintergrund. Nach eigenem
+Schreiben `notes_watcher.remember(pfad)` aufrufen; zusätzlich ignoriert die GUI Dateien, deren Inhalt gleich
+dem eingelesenen Stand ist.
