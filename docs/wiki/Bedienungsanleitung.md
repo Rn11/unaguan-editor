@@ -1,0 +1,177 @@
+# Bedienungsanleitung CS2 Clipper
+
+Diese Anleitung zeigt dir, wie du mit CS2 Clipper aus deinen Aufnahmen Clips schneidest. Du brauchst keine Vorkenntnisse.
+
+**Inhalt**
+
+1. [Was die App macht](#1-was-die-app-macht)
+2. [Installation](#2-installation)
+3. [Notizen schreiben](#3-notizen-schreiben)
+4. [Tab 1: Eingabe](#4-tab-1-eingabe)
+5. [Tab 2: Timestamps](#5-tab-2-timestamps)
+6. [Tab 3: Zuordnung](#6-tab-3-zuordnung)
+7. [Tab 4: Player](#7-tab-4-player)
+8. [Tab 5: Schneiden](#8-tab-5-schneiden)
+9. [Häufige Probleme](#9-häufige-probleme)
+
+---
+
+## 1. Was die App macht
+
+Du hast Aufnahmen (Videos) und eine Notiz mit Zeiten, etwa „bei 2:10 war der Ace“. CS2 Clipper
+
+1. liest deine Notiz,
+2. findet heraus, zu welchem Video welche Notiz gehört,
+3. schneidet die Stellen als einzelne Clips aus.
+
+Die App ändert deine Videos nicht. Die Clips landen in einem eigenen Ordner.
+
+## 2. Installation
+
+1. Öffne die Seite **Releases** des Projekts auf GitHub.
+2. Lade die neueste Datei `CS2Clipper-Setup-…exe` herunter.
+3. Starte die Datei und folge dem Installer.
+4. Starte **CS2 Clipper** über das Startmenü oder die Desktop-Verknüpfung.
+
+Ffmpeg, das Programm zum Schneiden, ist schon dabei. Du musst nichts extra installieren.
+
+Windows zeigt beim ersten Start manchmal eine Warnung („Windows hat den Computer geschützt“). Dann auf **Weitere Informationen** und **Trotzdem ausführen** klicken.
+
+![Startfenster](images/01_eingabe_leer.png)
+
+## 3. Notizen schreiben
+
+Eine Notiz ist eine Textdatei (oder Text im Feld „Freitext“). Sie besteht aus **Videonamen** und **Zeiten**.
+
+```
+cs2_004:
+0:00        3:20~       viel geschnibbelt
+[23:45      24:02]                       <- vielleicht brauchbar
+5:01:50~    5:02:42~                    <- h:mm:ss bei langen Videos
+nix lol                                 <- Zeile ohne Zeit = nur eine Notiz
+```
+
+**Die Regeln:**
+
+| Was | Beispiel | Bedeutung |
+|---|---|---|
+| Videoname | `cs2_004:` | Alles, was zu diesem Video gehört, steht darunter. Der Name muss zum Dateinamen passen, z. B. `cs2_004.mkv`. |
+| Start und Ende | `12:30   12:55` | Der Clip geht von 12:30 bis 12:55. Start und Ende mit Tab oder Leerzeichen trennen. |
+| Ungefähre Zeit | `3:20~` | Das `~` heißt „ungefähr“. Die App gibt dann etwas mehr Puffer dazu. |
+| Kommentar | `… Ace auf B` | Alles nach den Zeiten ist ein Kommentar. Er steht später im Dateinamen. |
+| Vielleicht | `[23:45   24:02]` | Eckige Klammern = „vielleicht brauchbar“. Solche Clips werden standardmäßig in einen eigenen Unterordner geschnitten. |
+| Stern | `*cs2_004:` | Der Stern heißt „Video ist schon in Vegas bearbeitet“. Solche Videos werden standardmäßig übersprungen. |
+| Lange Videos | `5:01:50` | Stunden:Minuten:Sekunden. |
+
+**Ein vollständiges Beispiel:**
+
+```
+*cs2_001:      schon in Vegas
+0:01    0:03   erster Clip
+2:10~   2:40   Ace auf B
+[4:05   4:20]  vielleicht
+
+cs2_002:       [Notiz]
+0:45    1:05~  lustige Situation
+```
+
+Die App braucht außerdem Videonamen, die eine Zahl enthalten (z. B. `cs2_002`). Eine Zeile ohne Zeitangabe ist nur eine Notiz und wird nicht geschnitten.
+
+## 4. Tab 1: Eingabe
+
+![Tab Eingabe mit Dateien](images/02_eingabe_mit_dateien.png)
+
+So gehst du vor:
+
+1. **Videos**: Klicke auf **Videos hinzufügen …** oder **Ordner hinzufügen …**. Die App liest die Länge jedes Videos aus.
+2. **Notizen**: Klicke auf **Notizdatei(en) hinzufügen …**. Du kannst auch mehrere Dateien nehmen. Alternativ schreibst du Notizen direkt in das Feld **Freitext**.
+3. **Stern-Videos**: Die Checkbox **Videos mit Stern (* = schon in Vegas) einbeziehen** ist standardmäßig aus. Setze den Haken nur, wenn du diese Videos trotzdem schneiden willst.
+4. Klicke auf **Einlesen und zuordnen →**. Die App wechselt zu Tab 2.
+
+## 5. Tab 2: Timestamps
+
+![Tab Timestamps](images/03_timestamps.png)
+
+Hier siehst du alle erkannten Clips.
+
+- **Tabelle oben**: jeder Clip mit Quelle, Video, Start, Ende, Dauer und Kommentar. Die Spalte **Zeile** zeigt, in welcher Zeile deiner Notiz der Clip steht.
+- **Rot**: Der Clip ist fehlerhaft und wird nicht geschnitten. Die Spalte **Hinweis** sagt dir warum.
+- **Gelb**: Achte drauf. Der Clip wird geschnitten, aber es gibt eine Warnung.
+- **Tabelle unten**: alle Probleme mit einem **Vorschlag**, z. B. `12:75 → 12:57`.
+
+**Korrigieren:**
+
+- Wähle eine Zeile unten aus und klicke auf **Vorschlag übernehmen**, oder nimm **Alle Vorschläge übernehmen**.
+- Die Korrektur ändert erst einmal nur die App. Deine Datei bleibt, bis du auf **Korrekturen in Notizdatei speichern (mit Sicherungskopie)** klickst.
+- Beim Speichern legt die App eine Sicherungskopie neben deine Notiz (`…backup-Datum-Uhrzeit.txt`). Du kannst also nichts verlieren.
+
+Mit der Checkbox **Nur Clips mit Problemen zeigen** siehst du nur die fehlerhaften Stellen.
+
+## 6. Tab 3: Zuordnung
+
+![Tab Zuordnung](images/04_zuordnung.png)
+
+Hier sieht man, welches Video zu welcher Notizgruppe gehört.
+
+- **Grün oder weiß**: Die App hat eine passende Gruppe gefunden. Der Name ähnelt dem Video, und die Länge passt.
+- **Gelb**: Es passen mehrere Gruppen. Wähle im Dropdown die richtige aus.
+- **Rot**: Keine Gruppe passt. Das Video wird nicht geschnitten, bis du eine Gruppe wählst oder es so lässt.
+- **Dropdown „Notiz-Gruppe“**: Hier kannst du die Zuordnung selbst ändern. Deine Wahl bleibt auch nach einem erneuten Einlesen erhalten.
+- **Doppelklick** auf ein Video öffnet es im Player (Tab 4).
+
+## 7. Tab 4: Player
+
+![Tab Player](images/05_player.png)
+
+Hier kannst du dir die Stellen ansehen, bevor du schneidest.
+
+- **Video**: Wähle oben das Video aus.
+- **Tonspur**: Manche Aufnahmen haben mehrere Tonspuren, z. B. Spiel und Discord. Wähle hier die gewünschte.
+- **Abspielen, −10 s, −2 s, +2 s, +10 s**: Steuerung.
+- **Zeitleiste**: Die Clips der Notiz werden als Markierungen angezeigt.
+
+## 8. Tab 5: Schneiden
+
+![Tab Schneiden](images/06_schneiden.png)
+
+- **Puffer vor/nach jedem Clip**: Standard 1 Sekunde. So beginnt und endet der Clip nicht abrupt.
+- **Puffer bei ungefähren Zeiten (~)**: Standard 3 Sekunden.
+- **Framegenau schneiden**: Der Schnitt ist dann genauer, dauert aber deutlich länger. Nur bei Bedarf aktivieren.
+- **„Vielleicht“-Clips [ ] mitschneiden**: Standardmäßig an. Sie landen im Unterordner `vielleicht`.
+- **Zielordner**: Leer lassen, dann liegen die Clips im Ordner `clips` neben dem jeweiligen Video. Mit **Wählen …** kannst du einen anderen Ordner nehmen.
+
+Die Zeile darüber sagt dir, wie viele Clips geschnitten werden und wie viele ausgelassen wurden.
+
+**Start:**
+
+1. Klicke auf **Schneiden starten**.
+2. Das Protokoll unten zeigt den Fortschritt.
+3. **Abbrechen** stoppt den Vorgang. Fertige Clips bleiben erhalten.
+
+**Ausgabe:** Jeder Clip bekommt Nummer, Startzeit und Kommentar im Dateinamen. Die App schreibt erst in eine temporäre Datei und benennt sie bei Erfolg um. Halb fertige Clips gibt es also nicht.
+
+Vorhandene Clips werden nicht überschrieben, solange du das nicht ausdrücklich erlaubst.
+
+## 9. Häufige Probleme
+
+**„ffmpeg/ffprobe nicht gefunden“ in der Statusleiste**
+Die Installation ist unvollständig. Installiere CS2 Clipper neu über die aktuelle Setup.exe aus den Releases.
+
+**Ein Clip fehlt in der Ausgabe**
+Schau in Tab 2 nach. Rote Zeilen werden nicht geschnitten. Die Spalte **Hinweis** sagt, was falsch ist.
+
+**Ein Video ist rot in der Zuordnung**
+Die Notiz hat keinen passenden Videonamen. Prüfe, ob der Name in der Notiz (`cs2_004:`) zum Dateinamen passt.
+
+**Ein Clip liegt zu weit vorne oder hinten**
+Erhöhe den Puffer in Tab 5 oder schalte **Framegenau schneiden** ein. Prüfe die Zeit im Player (Tab 4).
+
+**Die App hängt beim Einlesen großer Videos**
+Lange Videos brauchen beim Lesen der Länge etwas Zeit. Warte, bis die Statusleiste fertig meldet.
+
+**Ich will Clips aus einem Video mit Stern**
+Setze den Haken bei **Videos mit Stern einbeziehen** in Tab 1 oder Tab 5 und lies neu ein.
+
+---
+
+_Stand: Dezember 2026. Fehler oder Fragen? Schreib es einfach an Max._
