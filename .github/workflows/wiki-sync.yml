@@ -1,0 +1,45 @@
+name: Wiki-Sync
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/wiki/**"
+      - ".github/workflows/wiki-sync.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wiki-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Hauptrepo auschecken
+        uses: actions/checkout@v4
+
+      - name: Wiki-Repo auschecken
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository }}.wiki
+          path: wiki
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Seiten kopieren und committen
+        run: |
+          set -euo pipefail
+          cp -r docs/wiki/. wiki/
+          cd wiki
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Wiki ist bereits aktuell."
+          else
+            git commit -m "Wiki-Sync aus docs/wiki/ (${GITHUB_SHA::7})"
+            git push origin HEAD
+          fi
