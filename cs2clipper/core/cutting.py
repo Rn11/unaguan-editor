@@ -84,6 +84,7 @@ class CutJob:
     duration: float   # inkl. Puffer
     accurate: bool
     warnings: list[str] = field(default_factory=list)
+    preroll: float = 0.0  # nach dem Schneiden: so viel früher beginnt die Clipdatei (Keyframe)
 
     def command(self, ffmpeg: str | Path, tmp_output: Path | None = None, opts: CutOptions | None = None,
                 *, accurate: bool | None = None, encoder: str | None = None,
@@ -485,6 +486,7 @@ def run_job(job: CutJob, ffmpeg: str | Path | None = None, opts: CutOptions | No
         err = "ffmpeg hat sich aufgehängt (Zeitlimit überschritten) und wurde beendet."
     if ok:
         tmp.replace(job.output)
+        job.preroll = 0.0 if accurate else (preroll or 0.0)
         return CutResult(job, True, accurate=accurate, note=note, preroll=None if accurate else preroll)
     return CutResult(job, False, err, accurate=accurate, note=note)
 

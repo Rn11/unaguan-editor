@@ -138,3 +138,22 @@ def test_pick_encoder_without_gpu(monkeypatch):
     C._encoder_cache.clear()
     enc = C.pick_encoder(FFMPEG)
     assert enc in ("libx264",) + C.GPU_ENCODERS
+
+
+def test_vegas_list_skips_keyframe_preroll(sources, tmp_path):
+    """Kopierte Clips beginnen am Keyframe davor; die VEGAS-Liste überspringt diesen Vorlauf,
+    damit der Clip in VEGAS genau am gewünschten Start beginnt und nicht hinten abgeschnitten wird."""
+    from cs2clipper.core import vegas
+    path, fps, _ = sources["h264_mkv_obsauto"]
+    job = C.CutJob(None, None, path, tmp_path / "k.mkv", 12.3, 4.0, False)
+    r = C.run_job(job, FFMPEG, C.CutOptions(mode=C.MODE_COPY))
+    assert r.ok and r.preroll > 1.0
+    assert job.preroll == pytest.approx(r.preroll)
+
+    class _Clip:
+        line = 1
+    job.clip = _Clip()
+    ev = vegas.events_from_jobs([job], "clips")[0]
+    assert ev.stream_start == pytest.approx(r.preroll)
+    m = av.measure(FFMPEG, FFPROBE, job.output, fps)
+    assert m.first_src + ev.stream_start == pytest.approx(12.3, abs=1 / fps / 2)

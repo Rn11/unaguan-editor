@@ -22,6 +22,8 @@ geschnitten wird und der Ton passt (H.264 und HEVC, MKV und MP4, wie aus OBS).
 - Framegenau nutzt die Grafikkarte (NVIDIA, Intel, AMD), wenn möglich, und sonst den Prozessor.
 - Nach dem Schneiden gibt es einen Tipp, wenn das Keyframe-Intervall in OBS sehr groß ist
   (Einstellung „1 oder 2 s“ macht das Schneiden viel schneller).
+- VEGAS-Importliste: Kopierte Clips, die etwas früher am Keyframe beginnen, werden in VEGAS
+  genau ab dem gewünschten Start eingesetzt und nicht mehr am Ende abgeschnitten.
 
 ## 0.4.0
 
