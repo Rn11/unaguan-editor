@@ -4,9 +4,10 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread
-from PySide6.QtGui import QBrush, QColor
+from PySide6.QtGui import QBrush, QColor, QKeySequence, QShortcut
+from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox,
+    QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QInputDialog,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QMainWindow, QMessageBox,
     QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget,
     QVBoxLayout, QWidget,
@@ -215,6 +216,17 @@ class MainWindow(QMainWindow):
         self.apply_btn.clicked.connect(self.apply_selected_fix)
         self.apply_all_btn = QPushButton("Alle Vorschläge übernehmen")
         self.apply_all_btn.clicked.connect(self.apply_all_fixes)
+        self.edit_btn = QPushButton("Zeile bearbeiten …")
+        self.edit_btn.setToolTip("Die Notizzeile direkt hier ändern (F2)")
+        self.edit_btn.clicked.connect(self.edit_selected_line)
+        self.jump_btn = QPushButton("Im Player zeigen")
+        self.jump_btn.setToolTip("Video an dieser Stelle im Player öffnen (Doppelklick)")
+        self.jump_btn.clicked.connect(self.show_selected_in_player)
+        for t in (self.clip_table, self.issue_table):
+            t.cellDoubleClicked.connect(lambda r, _c, tbl=t: self.show_in_player_row(tbl, r))
+            t.itemSelectionChanged.connect(lambda tbl=t: setattr(self, "_last_table", tbl))
+        self._last_table = self.issue_table
+        QShortcut(QKeySequence("F2"), self, activated=self.edit_selected_line)
         self.save_btn = QPushButton("Korrekturen in Notizdatei speichern (mit Sicherungskopie)")
         self.save_btn.clicked.connect(self.save_fixes)
         self.save_btn.setEnabled(False)
@@ -235,6 +247,8 @@ class MainWindow(QMainWindow):
         row = QHBoxLayout()
         row.addWidget(self.apply_btn)
         row.addWidget(self.apply_all_btn)
+        row.addWidget(self.edit_btn)
+        row.addWidget(self.jump_btn)
         row.addStretch()
         row.addWidget(self.save_btn)
         b.addLayout(row)
@@ -313,6 +327,103 @@ class MainWindow(QMainWindow):
             return box.currentData()
         issue = self.issue_table.item(r, 0).data(Qt.UserRole)
         return issue.fix
+
+    # ---------------------------------------------- Zeile bearbeiten / im Player zeigen
+    def _row_target(self, table, r: int) -> tuple[backend.NotesDoc, int] | None:
+        """(Dokument, Zeilennummer) zur Tabellenzeile."""
+        if r < 0 or table.item(r, 0) is None:
+            return None
+        data = table.item(r, 0).data(Qt.UserRole)
+        if isinstance(data, tuple):  # Clip-Tabelle: (Quelle, Zeile)
+            src, line = data
+            doc = next((d for d in self.docs if d.source == src), None)
+            return (doc, line) if doc else None
+        if data is not None:  # Problem-Tabelle: Issue
+            doc = self._doc_for(data)
+            return (doc, data.line) if doc else None
+        return None
+
+    def _selected_target(self):
+        t = self._last_table
+        return self._row_target(t, t.currentRow())
+
+    def edit_selected_line(self) -> None:
+        tgt = self._selected_target()
+        if tgt is None:
+            self.statusBar().showMessage("Bitte erst einen Clip oder ein Problem auswählen.")
+            return
+        self.edit_line(*tgt)
+
+    def edit_line(self, doc: backend.NotesDoc, line: int, new_text: str | None = None) -> bool:
+        """Eine Notizzeile ändern (wie ein Korrekturvorschlag: erst beim Speichern in die Datei)."""
+        if not (1 <= line <= len(doc.lines)):
+            return False
+        old = doc.lines[line - 1]
+        if new_text is None:
+            new_text, ok = QInputDialog.getText(
+                self, "Zeile bearbeiten", f"{self._src_label(doc.source)}, Zeile {line}:", text=old)
+            if not ok:
+                return False
+        new_text = new_text.replace("\r", " ").replace("\n", " ")
+        if new_text == old:
+            return False
+        self._apply({id(doc): [backend.Fix(line, old, new_text, f"Zeile {line} von Hand geändert")]})
+        self.statusBar().showMessage(f"Zeile {line} geändert – "
+                                     + ("„Speichern“ schreibt sie in die Datei." if doc.is_file else "im Freitext."))
+        return True
+
+    def _clip_at(self, doc: backend.NotesDoc, line: int):
+        for g in doc.groups:
+            for c in g.clips:
+                if c.line == line:
+                    return g, c
+        # Problem an einer Überschrift oder Notizzeile -> Gruppe davor
+        prev = None
+        for g in doc.groups:
+            if g.line <= line:
+                prev = g
+        return prev, None
+
+    def show_selected_in_player(self) -> None:
+        t = self._last_table
+        self.show_in_player_row(t, t.currentRow())
+
+    def show_in_player_row(self, table, r: int) -> bool:
+        tgt = self._row_target(table, r)
+        if tgt is None:
+            return False
+        group, clip = self._clip_at(*tgt)
+        if group is None:
+            self.statusBar().showMessage("Diese Zeile gehört zu keinem Video.")
+            return False
+        row = next((i for i, a in enumerate(self.assignments) if a.chosen is group), None)
+        if row is None:
+            self.statusBar().showMessage(f"Für {group.display_name} ist kein Video zugeordnet – "
+                                         "bitte im Tab „Zuordnung“ eins wählen.")
+            return False
+        self.open_in_player(row)
+        if clip is not None:
+            self._seek_when_loaded(max(0.0, float(min(clip.start, clip.end)) - 1.0))
+            idx = group.clips.index(clip)
+            self.player.clip_list.setCurrentRow(idx)
+            self.player.timeline.selected = idx
+            self.player.timeline.update()
+        return True
+
+    def _seek_when_loaded(self, seconds: float) -> None:
+        """Springen, sobald das Video geladen ist (vorher ignoriert QMediaPlayer die Position)."""
+        mp = self.player.player
+        self.player.seek(seconds)
+        if mp.mediaStatus() in (QMediaPlayer.LoadedMedia, QMediaPlayer.BufferedMedia):
+            return
+
+        def once(st):
+            if st in (QMediaPlayer.LoadedMedia, QMediaPlayer.BufferedMedia):
+                mp.mediaStatusChanged.disconnect(once)
+                self.player.seek(seconds)
+            elif st in (QMediaPlayer.InvalidMedia, QMediaPlayer.NoMedia):
+                mp.mediaStatusChanged.disconnect(once)
+        mp.mediaStatusChanged.connect(once)
 
     def _doc_for(self, issue) -> backend.NotesDoc | None:
         for d in self.docs:
