@@ -146,6 +146,11 @@ class MainWindow(QMainWindow):
         self.infos[info.path] = info
         if info.error:
             self.statusBar().showMessage(f"{info.path.name}: {info.error}")
+            for i in range(self.video_list.count()):
+                it = self.video_list.item(i)
+                if it.text() == str(info.path):
+                    it.setToolTip(info.error)
+                    it.setBackground(QBrush(BG_ERROR if info.broken else BG_WARN))
 
     def remove_videos(self):
         for it in self.video_list.selectedItems():
@@ -181,7 +186,7 @@ class MainWindow(QMainWindow):
             try:
                 docs.append(backend.parse_file(path))
             except OSError as e:
-                errors.append(f"{path}: {e}")
+                errors.append(str(e) if isinstance(e, backend.NotesFileError) else backend.describe_os_error(e, path))
         if self.free_text.toPlainText().strip():
             docs.append(backend.parse_text(self.free_text.toPlainText(), backend.FREITEXT))
         if errors:
@@ -266,7 +271,7 @@ class MainWindow(QMainWindow):
             vals = [self._src_label(d.source), ("* " if g.star else "") + g.name, c.nr,
                     backend.fmt(c.start) + ("~" if c.start_appr else ""), backend.fmt(c.end) + ("~" if c.end_appr else ""),
                     backend.fmt(max(0, c.duration)), "ja" if c.optional else "", c.comment, c.warn, c.line]
-            bg = BG_ERROR if not c.valid else BG_WARN if c.warnings else None
+            bg = BG_ERROR if not c.valid and c.duplicate_of is None else BG_WARN if c.warnings else None
             for col, v in enumerate(vals):
                 it = _item(v, (d.source, c.line))
                 if bg:
@@ -342,7 +347,7 @@ class MainWindow(QMainWindow):
             lines, rejected = backend.apply_fixes(d, fixes)
             rejected_all += rejected
             nd = backend.parse_text("\n".join(lines), d.source)
-            for attr in ("bom", "newline", "trailing_newline"):
+            for attr in ("bom", "newline", "trailing_newline", "encoding", "mtime_ns"):
                 if hasattr(d, attr):
                     setattr(nd, attr, getattr(d, attr))
             if d.is_file:
@@ -364,7 +369,8 @@ class MainWindow(QMainWindow):
                 try:
                     backups.append(backend.save_lines_with_backup(d, d.lines))
                 except OSError as e:
-                    QMessageBox.critical(self, "Speichern fehlgeschlagen", f"{d.source}: {e}")
+                    msg = str(e) if isinstance(e, backend.NotesFileError) else backend.describe_os_error(e, d.source)
+                    QMessageBox.critical(self, "Speichern fehlgeschlagen", msg)
                     return backups
         self.dirty.clear()
         self.save_btn.setEnabled(False)
@@ -432,10 +438,10 @@ class MainWindow(QMainWindow):
             reason = next((c.reason for c in a.candidates if c.group is a.chosen), "")
             if a.chosen is None:
                 reason = "Mehrere Gruppen passen – bitte wählen" if a.ambiguous else "Keine passende Gruppe gefunden"
-            reason = "; ".join([reason] + a.warnings)
+            reason = "; ".join(([f"NICHT SCHNEIDBAR: {a.info.error}"] if a.info.broken else []) + [reason] + a.warnings)
             t.setItem(r, 4, _item(reason, tip=reason))
             t.setItem(r, 5, _item(len(a.chosen.clips) if a.chosen else 0))
-            bg = BG_ERROR if a.chosen is None else BG_WARN if a.ambiguous else None
+            bg = BG_ERROR if a.chosen is None or a.info.broken else BG_WARN if a.ambiguous else None
             for col in (0, 1, 2, 4, 5):
                 if bg:
                     t.item(r, col).setBackground(QBrush(bg))
@@ -560,6 +566,12 @@ class MainWindow(QMainWindow):
         plan = self.current_plan()
         if not plan.jobs:
             return
+        problems = backend.preflight(plan.jobs)
+        if problems and QMessageBox.warning(
+                self, "Vor dem Schneiden",
+                "Beim Prüfen der Zielordner ist aufgefallen:\n\n• " + "\n• ".join(problems)
+                + "\n\nTrotzdem starten?", QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
         self.log.clear()
         for s in plan.skipped:
             self.log.appendPlainText("ausgelassen: " + s)
@@ -585,7 +597,9 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"[{done}/{total}] {text}")
 
     def _cut_job_done(self, status: str, msg: str, job) -> None:
-        if status == "fehler":
+        if status == "fehler" and job is None:
+            self.log.appendPlainText(f"FEHLER: {msg}")
+        elif status == "fehler":
             self.log.appendPlainText(f"FEHLER {job.group.name} Clip {job.clip.nr} (Zeile {job.clip.line}): {msg}")
         elif status == "neu":
             self.log.appendPlainText(f"neu: {msg}")

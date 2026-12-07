@@ -6,6 +6,8 @@ GUI-freier Kern (reines Python, keine Qt-Importe). Die GUI nutzt nur diese API.
 
 ```python
 doc = parse_file(path)            # oder parse_text(text)  -> NotesDoc
+                                  # UTF-8/UTF-16/Windows-1252 werden erkannt und beim Speichern beibehalten.
+                                  # Lesefehler: NotesFileError (OSError) mit deutscher Meldung.
 doc.groups: list[VideoGroup]      # name, raw, note, star, line, clips, notes, duplicate, max_time, key, display_name
 group.clips: list[Clip]           # nr, start, end (Sek.), start_appr/end_appr (~), optional ([ ]), marked (*),
                                   # comment, line, alt_start, alt_end, warnings, valid, duration, bad_time
