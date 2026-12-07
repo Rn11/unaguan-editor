@@ -76,8 +76,13 @@ def make_source(ffmpeg: str | Path, path: Path, *, seconds: int = 40, fps: int =
         wav = tmp / f"_{path.stem}_a{a}.raw"
         wav.write_bytes(_beeps_track(seconds, offset, 1000.0 * (a + 1)))
         wavs.append(wav)
-    cmd = [str(ffmpeg), "-hide_banner", "-loglevel", "error", "-y",
-           "-f", "rawvideo", "-pix_fmt", "gray", "-s", f"{W}x{H}", "-r", str(fps), "-i", "-"]
+    # Bilder erst in eine Datei schreiben: eine stdin-Pipe zu ffmpeg blieb unter Windows hängen.
+    raw = tmp / f"_{path.stem}_v.raw"
+    with open(raw, "wb") as f:
+        for n in range(seconds * fps):
+            f.write(_frame(n))
+    cmd = [str(ffmpeg), "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
+           "-f", "rawvideo", "-pix_fmt", "gray", "-s", f"{W}x{H}", "-r", str(fps), "-i", str(raw)]
     for w in wavs:
         cmd += ["-f", "s16le", "-ar", str(RATE), "-ac", "1", "-i", str(w)]
     cmd += ["-map", "0:v"] + sum((["-map", f"{i + 1}:a"] for i in range(len(wavs))), [])
@@ -88,14 +93,11 @@ def make_source(ffmpeg: str | Path, path: Path, *, seconds: int = 40, fps: int =
         cmd += ["-c:v", "libx264", "-preset", "ultrafast", "-g", str(gop), "-keyint_min", str(gop),
                 "-sc_threshold", "0", "-bf", str(bframes)]
     cmd += ["-pix_fmt", "yuv420p", "-crf", "20", "-c:a", "aac", "-b:a", "128k", "-ar", str(RATE), str(path)]
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
-    for n in range(seconds * fps):
-        proc.stdin.write(_frame(n))
-    proc.stdin.close()
-    if proc.wait() != 0:
-        raise RuntimeError(f"Quellvideo konnte nicht erzeugt werden: {path}")
-    for w in wavs:
+    r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=300)
+    for w in wavs + [raw]:
         w.unlink(missing_ok=True)
+    if r.returncode != 0:
+        raise RuntimeError(f"Quellvideo konnte nicht erzeugt werden: {path}: {r.stderr.decode(errors='replace')[-500:]}")
     return path
 
 
@@ -104,13 +106,13 @@ def make_source(ffmpeg: str | Path, path: Path, *, seconds: int = 40, fps: int =
 
 def _probe_json(ffprobe, path, *args) -> dict:
     out = subprocess.run([str(ffprobe), "-v", "error", "-of", "json", *args, str(path)],
-                         check=True, capture_output=True).stdout
+                         check=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=300).stdout
     return json.loads(out)
 
 
 def _decode_frame_numbers(ffmpeg, path) -> list[int | None]:
-    raw = subprocess.run([str(ffmpeg), "-v", "error", "-i", str(path), "-map", "0:v:0", "-fps_mode", "passthrough",
-                          "-f", "rawvideo", "-pix_fmt", "gray", "-"], check=True, capture_output=True).stdout
+    raw = subprocess.run([str(ffmpeg), "-nostdin", "-v", "error", "-i", str(path), "-map", "0:v:0", "-fps_mode", "passthrough",
+                          "-f", "rawvideo", "-pix_fmt", "gray", "-"], check=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=300).stdout
     size = W * H
     nums = []
     for f in range(len(raw) // size):
@@ -188,8 +190,8 @@ def measure(ffmpeg, ffprobe, path: Path, fps: float, track_offsets: list[float] 
         af = _probe_json(ffprobe, path, "-select_streams", f"a:{ai}", "-show_entries", "frame=pts_time",
                          "-read_intervals", "%+#1")["frames"]
         a0 = float(af[0]["pts_time"]) if af else 0.0
-        pcm = subprocess.run([str(ffmpeg), "-v", "error", "-i", str(path), "-map", f"0:a:{ai}", "-ac", "1",
-                              "-ar", str(RATE), "-f", "s16le", "-"], check=True, capture_output=True).stdout
+        pcm = subprocess.run([str(ffmpeg), "-nostdin", "-v", "error", "-i", str(path), "-map", f"0:a:{ai}", "-ac", "1",
+                              "-ar", str(RATE), "-f", "s16le", "-"], check=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=300).stdout
         dur = len(pcm) / 2 / RATE
         m.audio_cover.append((a0, a0 + dur))
         worst = 0.0
