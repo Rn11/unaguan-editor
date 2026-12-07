@@ -89,6 +89,14 @@ So gehst du vor:
 3. **Stern-Videos**: Die Checkbox **Videos mit Stern (* = schon in Vegas) einbeziehen** ist standardmäßig aus. Setze den Haken nur, wenn du diese Videos trotzdem schneiden willst.
 4. Klicke auf **Einlesen und zuordnen →**. Die App wechselt zu Tab 2.
 
+**Notizdatei weiter bearbeiten, während die App offen ist:** Die Checkbox **Notizdateien bei Änderungen automatisch neu einlesen** ist standardmäßig an. Speicherst du die Notizdatei in Notepad, Notepad++ oder einem anderen Programm, liest die App sie nach etwa einer halben Sekunde von selbst neu ein. Unten in der Statusleiste steht dann **Notizen neu eingelesen: …**.
+
+- Was du gerade ausgewählt hast, bleibt ausgewählt. Der Player läuft weiter und zeigt die geänderten Clips sofort auf der Zeitleiste.
+- Neue Clips werden gleich grün markiert.
+- Speichern ohne echte Änderung löst nichts aus. Wenn die App selbst speichert (Korrekturen), liest sie die Datei nicht unnötig nochmal ein.
+- Hast du in der App Korrekturen übernommen, aber noch nicht gespeichert, liest sie die Datei **nicht** neu ein, damit nichts verloren geht. Die Statusleiste sagt dir das. Speichern verweigert die App dann, damit deine Änderungen aus dem anderen Programm nicht überschrieben werden. Lies in dem Fall neu ein.
+- Auch eine große Datei (über 20.000 Zeilen) ist in rund einer Sekunde neu eingelesen, die App bleibt dabei bedienbar.
+
 ## 5. Tab 2: Timestamps
 
 ![Tab Timestamps](images/03_timestamps.png)
@@ -194,7 +202,13 @@ Setze den Haken bei **Videos mit Stern einbeziehen** in Tab 1 oder Tab 5 und lie
 - Im Menü **Hilfe** kannst du **Beim Start nach Updates suchen** abschalten oder mit **Jetzt nach Updates suchen** selbst nachsehen.
 - Unter **Hilfe** steht auch, welche Version du gerade hast.
 
-**Wo die App Dinge speichert:** Einstellungen, die Liste der bekannten Clips und ein Protokoll (`cs2clipper.log`) liegen in `%APPDATA%\CS2Clipper` (in die Adresszeile des Explorers eingeben). Löschst du den Ordner, fängt die App wie beim ersten Start an. Deine Notizen und Videos sind davon nicht betroffen.
+**Letzte Sitzung:** Beim Beenden merkt sich die App, womit du gearbeitet hast: Videos, Notizdateien, Freitext, Zielordner, alle Optionen, deine Auswahl in Tab 3, die offene Seite sowie Größe und Position des Fensters. Beim nächsten Start ist alles wieder da und schon eingelesen.
+
+- Gibt es eine Datei nicht mehr (verschoben, umbenannt, gelöscht), sagt dir die App das beim Start und lässt sie einfach weg. Den Rest lädt sie trotzdem.
+- **Datei → Neue Sitzung (alles leeren)** fängt mit einer leeren App an.
+- **Datei → Sitzung beim Beenden merken** schaltet das Merken aus.
+
+**Wo die App Dinge speichert:** Einstellungen, die letzte Sitzung (`session.json`), die Liste der bekannten Clips und ein Protokoll (`cs2clipper.log`) liegen in `%APPDATA%\CS2Clipper` (in die Adresszeile des Explorers eingeben). Löschst du den Ordner, fängt die App wie beim ersten Start an. Deine Notizen und Videos sind davon nicht betroffen.
 
 ---
 

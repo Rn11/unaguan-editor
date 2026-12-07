@@ -1,9 +1,10 @@
 """Hauptfenster: Eingabe → Timestamps prüfen → Zuordnung → Player → Schneiden."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, QUrl
+from PySide6.QtCore import QByteArray, Qt, QThread, QUrl
 from PySide6.QtGui import QAction, QBrush, QColor, QDesktopServices, QFont, QKeySequence, QShortcut
 from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import (
@@ -14,8 +15,10 @@ from PySide6.QtWidgets import (
 )
 
 from cs2clipper import __version__
+from cs2clipper.core import state
 
-from . import backend, update_check
+from . import backend, session, update_check
+from .notes_watch import NotesWatcher, ParseWorker
 from .player import PlayerWidget
 from .worker import CutWorker, ProbeWorker, start_in_thread
 
@@ -23,6 +26,7 @@ BG_ERROR = QColor(255, 205, 205)
 BG_WARN = QColor(255, 240, 190)
 BG_HINT = QColor(225, 235, 255)
 BG_NEW = QColor(215, 245, 215)
+_CLIPS_RE = re.compile(r"\(\d+ Clips\)")
 SEV_BG = {backend.FEHLER: BG_ERROR, backend.WARNUNG: BG_WARN, backend.HINWEIS: BG_HINT}
 
 
@@ -62,6 +66,14 @@ class MainWindow(QMainWindow):
         self.cut_worker: CutWorker | None = None
         self.known = backend.KnownClips.load()           # Clips vom letzten Lauf
         self.new_ids: set[int] = set()                    # id(clip) der neuen Clips
+        self._clip_cache: list[tuple] | None = None       # Inhalt der Clip-Tabelle (für schnelles Neu-Einlesen)
+        self._group_sig: list[tuple] = []                  # Gruppen-Stand der letzten Zuordnung
+        self._group_objs: list = []
+        self._parse_gen = 0                                # verwirft veraltete Hintergrund-Ergebnisse
+        self._reload_pending: set[str] = set()
+        self.notes_watcher = NotesWatcher(self)
+        self.notes_watcher.changed.connect(self._notes_changed_on_disk)
+        self.notes_watcher.missing.connect(self._notes_missing_on_disk)
 
         self.tabs = QTabWidget()
         self.setCentralWidget(self.tabs)
@@ -76,6 +88,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Videos und Notizen hinzufügen (oder ins Fenster ziehen), dann „Einlesen“.")
         if not backend.find_tool("ffmpeg") or not backend.find_tool("ffprobe"):
             self.statusBar().showMessage("Achtung: ffmpeg/ffprobe nicht gefunden – Länge und Schneiden gehen nicht.")
+        self._build_file_menu()
         self._build_update_ui()
 
     # =================================================================== 1 Eingabe
@@ -112,6 +125,11 @@ class MainWindow(QMainWindow):
         n.addWidget(self.free_text, 2)
 
         self.include_starred = QCheckBox("Videos mit Stern (* = schon in Vegas) einbeziehen")
+        self.auto_reload = QCheckBox("Notizdateien bei Änderungen automatisch neu einlesen")
+        self.auto_reload.setChecked(True)
+        self.auto_reload.setToolTip("Speicherst du die Notizdatei in einem anderen Programm, liest die App sie "
+                                    "von selbst neu ein. Auswahl und Player bleiben, wo sie sind.")
+        self.auto_reload.toggled.connect(self._auto_reload_toggled)
         go = QPushButton("Einlesen und zuordnen  →")
         go.setDefault(True)
         go.clicked.connect(self.parse_and_assign)
@@ -123,6 +141,7 @@ class MainWindow(QMainWindow):
         lay.addWidget(split, 1)
         bottom = QHBoxLayout()
         bottom.addWidget(self.include_starred)
+        bottom.addWidget(self.auto_reload)
         bottom.addStretch()
         bottom.addWidget(go)
         lay.addLayout(bottom)
@@ -202,6 +221,11 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Keine Notizen", "Bitte eine Notizdatei hinzufügen oder Freitext eingeben.")
             return
         self.docs = docs
+        self._parse_gen += 1
+        self._reload_pending.clear()
+        self.notes_watcher.known = {}
+        self.notes_watcher.set_files([d.source for d in docs if d.is_file])
+        self._clip_cache = None
         self._refresh_all()
         self.tabs.setCurrentIndex(1)
 
@@ -290,35 +314,108 @@ class MainWindow(QMainWindow):
                else f"  –  {len(self.new_ids)} neu seit dem letzten Start")
         self.summary.setText(f"{groups} Videoabschnitte, {clips} Clips ({maybe} vielleicht), "
                              f"{len(issues)} Hinweise, davon {errs} Fehler" + (new if self.docs else ""))
-        self._fill_clip_table()
+        self._fill_clip_table(incremental=True)
         self._fill_issue_table()
 
-    def _fill_clip_table(self) -> None:
-        t = self.clip_table
-        t.setRowCount(0)
+    def _clip_rows(self) -> list[tuple]:
+        """Inhalt der Clip-Tabelle als Liste (Werte, Hintergrund, neu?) pro Zeile."""
         only = self.only_problems.isChecked()
         only_new = self.only_new.isChecked()
-        rows = [(d, g, c) for d in self.docs for g in d.groups for c in g.clips
-                if (not only or not c.valid or c.warnings) and (not only_new or id(c) in self.new_ids)]
-        t.setRowCount(len(rows))
-        for r, (d, g, c) in enumerate(rows):
-            vals = [self._src_label(d.source), ("* " if g.star else "") + g.name, c.nr,
-                    backend.fmt(c.start) + ("~" if c.start_appr else ""), backend.fmt(c.end) + ("~" if c.end_appr else ""),
-                    backend.fmt(max(0, c.duration)), "ja" if c.optional else "", c.comment, c.warn, c.line]
-            is_new = id(c) in self.new_ids
-            vals.append("neu" if is_new else "")
-            bg = (BG_ERROR if not c.valid and c.duplicate_of is None else BG_WARN if c.warnings
-                  else BG_NEW if is_new else None)
-            for col, v in enumerate(vals):
-                it = _item(v, (d.source, c.line))
-                if bg:
-                    it.setBackground(QBrush(bg))
-                if is_new and col == len(vals) - 1:
-                    f = QFont(it.font())
-                    f.setBold(True)
-                    it.setFont(f)
-                t.setItem(r, col, it)
-        t.resizeColumnsToContents()
+        rows = []
+        for d in self.docs:
+            src = self._src_label(d.source)
+            for g in d.groups:
+                gname = ("* " if g.star else "") + g.name
+                for c in g.clips:
+                    is_new = id(c) in self.new_ids
+                    if (only and c.valid and not c.warnings) or (only_new and not is_new):
+                        continue
+                    vals = (src, gname, str(c.nr),
+                            backend.fmt(c.start) + ("~" if c.start_appr else ""),
+                            backend.fmt(c.end) + ("~" if c.end_appr else ""),
+                            backend.fmt(max(0, c.duration)), "ja" if c.optional else "", c.comment, c.warn,
+                            str(c.line), "neu" if is_new else "")
+                    bg = (BG_ERROR if not c.valid and c.duplicate_of is None else BG_WARN if c.warnings
+                          else BG_NEW if is_new else None)
+                    rows.append((vals, bg, is_new, (d.source, c.line)))
+        return rows
+
+    def _set_clip_row(self, r: int, row: tuple) -> None:
+        vals, bg, is_new, target = row
+        brush = QBrush(bg) if bg else None
+        t = self.clip_table
+        for col, v in enumerate(vals):
+            it = _item(v, target if col == 0 else None)   # (Quelle, Zeile) für Bearbeiten/Player
+            if brush:
+                it.setBackground(brush)
+            if is_new and col == len(vals) - 1:
+                f = QFont(it.font())
+                f.setBold(True)
+                it.setFont(f)
+            t.setItem(r, col, it)
+
+    def _fill_clip_table(self, *_, incremental: bool = False) -> None:
+        """Clip-Tabelle füllen. ``incremental``: nur geänderte Zeilen anfassen.
+
+        Beim automatischen Neu-Einlesen ändert sich meist nur wenig. Gleiche
+        Zeilen am Anfang und Ende bleiben stehen (am Ende wird höchstens die
+        Zeilennummer angepasst), nur der Teil dazwischen wird neu erzeugt.
+        Auswahl und Scroll-Position bleiben so erhalten, und 20.000 Clips
+        brauchen statt Sekunden nur Millisekunden.
+        """
+        t = self.clip_table
+        new = self._clip_rows()
+        old = self._clip_cache if incremental else None
+        self._clip_cache = new
+        if old is None:
+            t.setUpdatesEnabled(False)
+            t.setRowCount(0)
+            t.setRowCount(len(new))
+            for r, row in enumerate(new):
+                self._set_clip_row(r, row)
+            t.resizeColumnsToContents()
+            t.setUpdatesEnabled(True)
+            return
+        n_old, n_new = len(old), len(new)
+        p = 0
+        while p < n_old and p < n_new and old[p] == new[p]:
+            p += 1
+
+        def same_but_line(a, b) -> bool:
+            return a[1:3] == b[1:3] and a[3][0] == b[3][0] and a[0][:9] == b[0][:9] and a[0][10:] == b[0][10:]
+
+        s = 0
+        while s < n_old - p and s < n_new - p and same_but_line(old[n_old - 1 - s], new[n_new - 1 - s]):
+            s += 1
+        mid_old, mid_new = n_old - p - s, n_new - p - s
+        t.setUpdatesEnabled(False)
+        if mid_new > mid_old:
+            for _ in range(mid_new - mid_old):
+                t.insertRow(p + mid_old)
+        elif mid_old > mid_new:
+            for _ in range(mid_old - mid_new):
+                t.removeRow(p + mid_new)
+        for r in range(p, p + mid_new):
+            self._set_clip_row(r, new[r])
+        # Ende: nur die Zeilennummer kann sich verschoben haben. Neue Zellen statt setText:
+        # nach insertRow/removeRow sucht Qt die alten Zellen sonst linear (sehr langsam).
+        # Ohne Model-Signale, danach einmal neu zeichnen.
+        model = t.model()
+        model.blockSignals(True)
+        try:
+            for k in range(s):
+                r_old, r_new = n_old - s + k, n_new - s + k
+                if old[r_old][0][9] != new[r_new][0][9]:
+                    vals, bg, _new, target = new[r_new]
+                    for col, data in ((0, target), (9, None)):
+                        it = _item(vals[col], data)
+                        if bg:
+                            it.setBackground(QBrush(bg))
+                        t.setItem(r_new, col, it)
+        finally:
+            model.blockSignals(False)
+        t.setUpdatesEnabled(True)
+        t.viewport().update()
 
     def _update_known(self) -> None:
         """Neue Clips bestimmen und aktuellen Stand für den nächsten Start merken."""
@@ -528,6 +625,7 @@ class MainWindow(QMainWindow):
                     msg = str(e) if isinstance(e, backend.NotesFileError) else backend.describe_os_error(e, d.source)
                     QMessageBox.critical(self, "Speichern fehlgeschlagen", msg)
                     return backups
+                self.notes_watcher.remember(d.source)
         self.dirty.clear()
         self.save_btn.setEnabled(False)
         if backups:
@@ -550,8 +648,48 @@ class MainWindow(QMainWindow):
     def all_groups(self) -> list[backend.VideoGroup]:
         return [g for d in self.docs for g in d.groups]
 
+    @staticmethod
+    def _signature(groups) -> list[tuple]:
+        """Alles an den Gruppen, wovon die automatische Zuordnung abhängt."""
+        return [(g.source, g.name, g.star, g.max_time, bool(g.clips)) for g in groups]
+
+    def _reassign_keep(self) -> None:
+        """Nach dem Neu-Einlesen: Zuordnung nur neu berechnen, wenn sie sich ändern kann.
+
+        Sind Namen, Sterne, Clip-Anzahl und Längen der Gruppen gleich geblieben (typisch:
+        Kommentar oder Zeit geändert), werden nur die Gruppen-Objekte ausgetauscht.
+        Gewählte Zuordnungen und Auswahllisten bleiben stehen.
+        """
+        groups = self.all_groups()
+        old = self._group_objs
+        if self._signature(groups) != self._group_sig or len(old) != len(groups) or not self.assignments:
+            self._reassign()
+            return
+        remap = {id(o): n for o, n in zip(old, groups)}
+        for a in self.assignments:
+            a.chosen = remap.get(id(a.chosen)) if a.chosen is not None else None
+            for c in a.candidates:
+                c.group = remap.get(id(c.group), c.group)
+        for r in range(self.assign_table.rowCount()):
+            box = self.assign_table.cellWidget(r, 3)
+            if isinstance(box, QComboBox):
+                for i in range(box.count()):
+                    g = box.itemData(i)
+                    if g is not None and id(g) in remap:
+                        ng = remap[id(g)]
+                        box.setItemData(i, ng)
+                        if len(ng.clips) != len(g.clips):
+                            box.setItemText(i, _CLIPS_RE.sub(f"({len(ng.clips)} Clips)", box.itemText(i), count=1))
+            if r < len(self.assignments):
+                self.assign_table.setItem(r, 5, self._clips_item(self.assignments[r].chosen))
+        self._group_objs = groups
+        self._fill_player_videos()
+        self._update_plan()
+
     def _reassign(self) -> None:
         groups = self.all_groups()
+        self._group_sig = self._signature(groups)
+        self._group_objs = groups
         self.assignments = backend.assign(self.videos, self.infos, groups)
         by_key = {(g.source, g.name): g for g in groups}
         for a in self.assignments:
@@ -827,6 +965,183 @@ class MainWindow(QMainWindow):
                 else f"Du hast die neueste Version ({__version__}).")
             self.statusBar().clearMessage()
 
+    # =================================================================== Live neu einlesen
+    def _auto_reload_toggled(self, on: bool) -> None:
+        self.notes_watcher.enabled = on
+        if on:
+            self.notes_watcher.check_now()      # was in der Zwischenzeit geändert wurde, jetzt holen
+
+    def _notes_changed_on_disk(self, paths: list[str]) -> None:
+        if not self.auto_reload.isChecked():
+            return
+        by_src = {d.source: d for d in self.docs}
+        todo, skipped = [], []
+        for p in paths:
+            d = by_src.get(p)
+            if d is None:
+                continue
+            if self._matches_memory(d):
+                continue                        # die App hat selbst geschrieben
+            if p in self.dirty:
+                skipped.append(Path(p).name)
+                continue
+            todo.append(p)
+        if skipped:
+            self.statusBar().showMessage(
+                "Außerhalb geändert, aber nicht neu eingelesen, weil hier ungespeicherte Korrekturen offen sind: "
+                + ", ".join(skipped))
+        if not todo:
+            return
+        self._reload_pending |= set(todo)
+        self._parse_gen += 1
+        w = ParseWorker(sorted(self._reload_pending), self._parse_gen)
+        w.finished.connect(self._notes_reparsed)
+        self._threads.append(start_in_thread(w, self))
+
+    @staticmethod
+    def _matches_memory(doc) -> bool:
+        """True, wenn die Datei genau dem eingelesenen Stand entspricht."""
+        try:
+            data = Path(doc.source).read_bytes()
+        except OSError:
+            return False
+        enc = getattr(doc, "encoding", None) or "utf-8"
+        try:
+            mine = doc.text().encode(enc)
+        except (UnicodeEncodeError, LookupError):
+            return False
+        if getattr(doc, "bom", False) and enc == "utf-8":
+            mine = b"\xef\xbb\xbf" + mine
+        return data == mine
+
+    def _notes_reparsed(self, gen: int, docs: list, errors: list) -> None:
+        if gen != self._parse_gen:
+            return                              # inzwischen gab es eine neuere Änderung
+        self._reload_pending.clear()
+        by_src = {d.source: d for d in docs}
+        known = {d.source for d in self.docs}
+        if not any(s in known for s in by_src):
+            return
+        self.docs = [by_src.get(d.source, d) if d.source not in self.dirty else d for d in self.docs]
+        self._refresh_after_reload()
+        names = ", ".join(Path(s).name for s in by_src if s in known)
+        msg = f"Notizen neu eingelesen: {names}"
+        if errors:
+            msg += "  –  nicht lesbar: " + "; ".join(errors)
+        self.statusBar().showMessage(msg, 8000)
+
+    def _refresh_after_reload(self) -> None:
+        """Wie _refresh_all, aber Tabellen, Auswahl und Player bleiben stehen."""
+        self._update_known()
+        self._fill_timestamps()
+        self._reassign_keep()
+        idx = self.player.video_box.currentIndex()
+        if 0 <= idx < len(self.assignments) and self.player.source == self.assignments[idx].video:
+            self.player.refresh_group(self.assignments[idx].chosen)
+
+    def _notes_missing_on_disk(self, paths: list[str]) -> None:
+        self.statusBar().showMessage("Notizdatei gerade nicht lesbar (verschoben oder gelöscht?): "
+                                     + ", ".join(Path(p).name for p in paths), 8000)
+
+    # =================================================================== Sitzung
+    def _build_file_menu(self) -> None:
+        menu = self.menuBar().addMenu("&Datei")
+        act = QAction("Neue Sitzung (alles leeren)", self)
+        act.triggered.connect(self.new_session)
+        menu.addAction(act)
+        self.remember_action = QAction("Sitzung beim Beenden merken", self, checkable=True)
+        self.remember_action.setChecked(state.get_setting("remember_session", True) is not False)
+        self.remember_action.toggled.connect(lambda on: state.set_setting("remember_session", bool(on)))
+        menu.addAction(self.remember_action)
+
+    def capture_session(self) -> session.Session:
+        manual = {str(v): (list(m) if m else None) for v, m in self.manual.items()}
+        geo = bytes(self.saveGeometry().toBase64()).decode("ascii")
+        return session.Session(
+            videos=[str(v) for v in self.videos],
+            notes=[self.notes_list.item(i).text() for i in range(self.notes_list.count())],
+            free_text=self.free_text.toPlainText(), out_dir=self.out_dir.text(),
+            options={"buffer": self.opt_buffer.value(), "buffer_approx": self.opt_buffer_appr.value(),
+                     "exact": self.opt_exact.isChecked(), "maybe": self.opt_maybe.isChecked(),
+                     "starred": self.include_starred.isChecked(), "auto_reload": self.auto_reload.isChecked()},
+            manual=manual, geometry=geo, tab=self.tabs.currentIndex(), parsed=bool(self.docs))
+
+    def save_session(self) -> bool:
+        if not self.remember_action.isChecked():
+            return session.clear()
+        return session.save(self.capture_session())
+
+    def restore_session(self, s: session.Session | None = None) -> list[str]:
+        """Letzte Sitzung laden. Gibt die nicht mehr vorhandenen Dateien zurück."""
+        if s is None:
+            if not self.remember_action.isChecked():
+                return []
+            s = session.load()
+        if s is None:
+            return []
+        if s.geometry:
+            self.restoreGeometry(QByteArray.fromBase64(s.geometry.encode("ascii")))
+        o = s.options
+        for spin, key in ((self.opt_buffer, "buffer"), (self.opt_buffer_appr, "buffer_approx")):
+            if isinstance(o.get(key), (int, float)):
+                spin.setValue(float(o[key]))
+        for box, key in ((self.opt_exact, "exact"), (self.opt_maybe, "maybe"),
+                         (self.include_starred, "starred"), (self.auto_reload, "auto_reload")):
+            if isinstance(o.get(key), bool):
+                box.setChecked(o[key])
+        missing = s.missing_files()
+        if s.out_dir and not Path(s.out_dir).is_dir():
+            missing.append(f"Zielordner {s.out_dir}")
+        s = s.without_missing()
+        self.out_dir.setText(s.out_dir)
+        self.free_text.setPlainText(s.free_text)
+        self.manual = {Path(k): (tuple(v) if v else None) for k, v in s.manual.items()}
+        self.add_notes([Path(n) for n in s.notes])
+        self.add_videos([Path(v) for v in s.videos])
+        if s.parsed and not s.empty and (s.notes or s.free_text.strip()):
+            self.parse_and_assign()
+        self.tabs.setCurrentIndex(max(0, min(s.tab, self.tabs.count() - 1)))
+        if missing:
+            self._report_missing(missing)
+        elif not s.empty:
+            self.statusBar().showMessage("Letzte Sitzung wiederhergestellt.", 6000)
+        return missing
+
+    def _report_missing(self, missing: list[str]) -> None:
+        shown = missing[:15]
+        more = f"\n… und {len(missing) - len(shown)} weitere" if len(missing) > len(shown) else ""
+        QMessageBox.information(
+            self, "Willkommen zurück",
+            "Die letzte Sitzung ist wieder da. Ein paar Dateien von damals gibt es nicht mehr "
+            "(verschoben, umbenannt oder gelöscht) und wurden weggelassen:\n\n"
+            + "\n".join(shown) + more
+            + "\n\nDu kannst sie einfach neu hinzufügen oder ins Fenster ziehen.")
+
+    def new_session(self) -> None:
+        if self.dirty and QMessageBox.question(
+                self, "Ungespeicherte Korrekturen", "Korrekturen sind noch nicht gespeichert. Trotzdem alles leeren?"
+        ) != QMessageBox.Yes:
+            return
+        self.dirty.clear()
+        self.save_btn.setEnabled(False)
+        self.videos.clear()
+        self.infos.clear()
+        self.manual.clear()
+        self.video_list.clear()
+        self.notes_list.clear()
+        self.free_text.clear()
+        self.out_dir.clear()
+        self.docs = []
+        self._parse_gen += 1
+        self.notes_watcher.set_files([])
+        self._clip_cache = None
+        self.player.player.stop()
+        self._refresh_all()
+        self.summary.setText("")
+        self.tabs.setCurrentIndex(0)
+        session.clear()
+        self.statusBar().showMessage("Neue Sitzung. Videos und Notizen hinzufügen.")
+
     # =================================================================== Drag & Drop
     def dragEnterEvent(self, ev) -> None:
         if ev.mimeData().hasUrls():
@@ -861,6 +1176,7 @@ class MainWindow(QMainWindow):
         ) != QMessageBox.Yes:
             ev.ignore()
             return
+        self.save_session()
         if self.cut_worker:
             self.cut_worker.cancel()
         for th in list(self._threads):

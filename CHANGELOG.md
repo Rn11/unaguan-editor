@@ -5,6 +5,20 @@ automatisch als Release-Notiz auf GitHub übernommen. Bitte beim Erhöhen der
 Version in `pyproject.toml` hier einen Abschnitt ergänzen (für Nutzer verständlich,
 auf Deutsch). Fehlt er, erzeugt CI die Notiz aus den Commit-Titeln.
 
+## 0.3.0
+
+**Neu**
+- Die App merkt sich die letzte Sitzung: Videos, Notizdateien, Freitext, Zielordner,
+  alle Optionen, deine Auswahl in Tab 3, die offene Seite sowie Größe und Position des
+  Fensters. Beim nächsten Start ist alles wieder da und eingelesen. Fehlt inzwischen eine
+  Datei, sagt die App freundlich welche und lädt den Rest trotzdem.
+- Neues Menü „Datei“ mit „Neue Sitzung (alles leeren)“ und „Sitzung beim Beenden merken“.
+- Notizdateien werden automatisch neu eingelesen, sobald du sie in einem anderen
+  Programm speicherst (abschaltbar in Tab 1). Auswahl, Scroll-Position und Player bleiben
+  dabei, wo sie sind, und die App bleibt bedienbar. Bei rund 20.000 Zeilen dauert das
+  etwa eine Sekunde. Speichern ohne Änderung oder Speichern durch die App selbst löst
+  nichts aus. Ungespeicherte Korrekturen werden nie überschrieben.
+
 ## 0.2.1
 
 Robuster bei kaputten Eingaben: Die App stürzt nicht mehr ab und verschluckt nichts still,
