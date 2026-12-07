@@ -95,7 +95,7 @@ class CutJob:
             # Klassisch (Rückfall): genaues Vorspulen ohne -copyts. Bildgenau, Ton bei
             # MKV-Quellen ca. 13 ms versetzt (unhörbar).
             return base + ["-ss", f"{self.start:.3f}", "-i", str(self.source), "-t", f"{self.duration:.3f}",
-                           "-map", "0:v:0", "-map", "0:a?", *encoder_args(encoder or "libx264", opts),
+                           "-map", "0:v:0", "-map", "0:a?", "-fps_mode", "passthrough", *encoder_args(encoder or "libx264", opts),
                            "-c:a", "aac", "-b:a", "192k", out]
         if accurate:
             # Grob vorspulen, dann per trim/atrim auf absolute Zeitstempel schneiden
@@ -108,7 +108,7 @@ class CutJob:
                            "-map", "0:v:0", "-map", "0:a?",
                            "-vf", f"trim=start={a:.6f}:end={b:.6f},setpts=PTS-STARTPTS",
                            "-af", f"atrim=start={a:.6f}:end={b:.6f},asetpts=PTS-STARTPTS",
-                           *encoder_args(encoder or "libx264", opts),
+                           "-fps_mode", "passthrough", *encoder_args(encoder or "libx264", opts),
                            # -t nur als Sicherheitsnetz, das genaue Ende setzt trim
                            "-c:a", "aac", "-b:a", "192k", "-t", f"{self.duration + 0.5:.3f}", out]
         # Stream-Copy: ffmpeg beginnt am Keyframe vor dem Sprungziel. ``copy_seek`` (aus
