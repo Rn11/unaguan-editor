@@ -206,6 +206,22 @@ class PlayerWidget(QWidget):
         self.player.setSource(QUrl.fromLocalFile(str(path)))
         if duration:
             self.timeline.set_duration(duration)
+        self._show_group(group)
+
+    def refresh_group(self, group) -> None:
+        """Clips neu anzeigen (z. B. nach Neu-Einlesen), ohne das Video neu zu laden.
+
+        Position, Wiedergabe und der ausgewählte Clip bleiben erhalten.
+        """
+        row = self.clip_list.currentRow()
+        self.group = group
+        self._show_group(group)
+        if 0 <= row < self.clip_list.count():
+            self.clip_list.setCurrentRow(row)
+            self.timeline.selected = row
+            self.timeline.update()
+
+    def _show_group(self, group) -> None:
         self.timeline.set_markers(markers_for(group) if group else [])
         self.clip_list.clear()
         if group:
