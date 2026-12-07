@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from cs2clipper.core import cutting, matching, tools
+from cs2clipper.core.known import KnownClips  # noqa: F401
 from cs2clipper.core.cutting import SKIP_EXISTS, CutJob, CutOptions, CutPlan  # noqa: F401
 from cs2clipper.core.matching import VIDEO_EXT, VideoFile  # noqa: F401
 from cs2clipper.core.notes import (  # noqa: F401
@@ -20,6 +21,7 @@ from cs2clipper.core.notes import (  # noqa: F401
 
 VIDEO_FILTER = "Videos (" + " ".join(f"*{e}" for e in sorted(VIDEO_EXT)) + ");;Alle Dateien (*)"
 find_tool = tools.find_tool
+WIKI_URL = "https://github.com/Rn11/unaguan-editor/wiki/Bedienungsanleitung"
 
 
 def scan_folder(folder: str | Path) -> list[Path]:

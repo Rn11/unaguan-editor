@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread
-from PySide6.QtGui import QBrush, QColor
+from PySide6.QtCore import Qt, QThread, QUrl
+from PySide6.QtGui import QAction, QBrush, QColor, QDesktopServices, QFont
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QMainWindow, QMessageBox,
@@ -12,13 +12,16 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from . import backend
+from cs2clipper import __version__
+
+from . import backend, update_check
 from .player import PlayerWidget
 from .worker import CutWorker, ProbeWorker, start_in_thread
 
 BG_ERROR = QColor(255, 205, 205)
 BG_WARN = QColor(255, 240, 190)
 BG_HINT = QColor(225, 235, 255)
+BG_NEW = QColor(215, 245, 215)
 SEV_BG = {backend.FEHLER: BG_ERROR, backend.WARNUNG: BG_WARN, backend.HINWEIS: BG_HINT}
 
 
@@ -56,6 +59,8 @@ class MainWindow(QMainWindow):
         self.manual: dict[Path, tuple[str, str] | None] = {}  # Video -> (Quelle, Gruppenname) vom Nutzer
         self._threads: list[QThread] = []
         self.cut_worker: CutWorker | None = None
+        self.known = backend.KnownClips.load()           # Clips vom letzten Lauf
+        self.new_ids: set[int] = set()                    # id(clip) der neuen Clips
 
         self.tabs = QTabWidget()
         self.setCentralWidget(self.tabs)
@@ -70,6 +75,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Videos und Notizen hinzufügen (oder ins Fenster ziehen), dann „Einlesen“.")
         if not backend.find_tool("ffmpeg") or not backend.find_tool("ffprobe"):
             self.statusBar().showMessage("Achtung: ffmpeg/ffprobe nicht gefunden – Länge und Schneiden gehen nicht.")
+        self._build_update_ui()
 
     # =================================================================== 1 Eingabe
     def _build_input(self) -> QWidget:
@@ -194,6 +200,7 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentIndex(1)
 
     def _refresh_all(self) -> None:
+        self._update_known()
         self._fill_timestamps()
         self._reassign()
 
@@ -203,7 +210,15 @@ class MainWindow(QMainWindow):
         self.summary = QLabel("")
         self.only_problems = QCheckBox("Nur Clips mit Problemen zeigen")
         self.only_problems.toggled.connect(self._fill_clip_table)
-        self.clip_table = _table(["Quelle", "Video", "Nr", "Start", "Ende", "Dauer", "Vielleicht", "Kommentar", "Hinweis", "Zeile"])
+        self.only_new = QCheckBox("Nur neue Clips zeigen")
+        self.only_new.setToolTip("Neu = seit dem letzten Start der App in die Notizen gekommen (grün)")
+        self.only_new.toggled.connect(self._fill_clip_table)
+        self.seen_btn = QPushButton("Alle als gesehen markieren")
+        self.seen_btn.setToolTip("Die grüne Markierung für alle aktuellen Clips entfernen")
+        self.seen_btn.clicked.connect(self.mark_all_seen)
+        self.seen_btn.setEnabled(False)
+        self.clip_table = _table(["Quelle", "Video", "Nr", "Start", "Ende", "Dauer", "Vielleicht", "Kommentar", "Hinweis",
+                                  "Zeile", "Neu"])
         self.issue_table = _table(["Art", "Quelle", "Zeile", "Video", "Problem", "Vorschlag"])
         self.issue_table.itemSelectionChanged.connect(self._issue_selected)
         self.apply_btn = QPushButton("Vorschlag übernehmen")
@@ -219,6 +234,8 @@ class MainWindow(QMainWindow):
         t.setContentsMargins(0, 0, 0, 0)
         row = QHBoxLayout()
         row.addWidget(self.summary, 1)
+        row.addWidget(self.only_new)
+        row.addWidget(self.seen_btn)
         row.addWidget(self.only_problems)
         t.addLayout(row)
         t.addWidget(self.clip_table)
@@ -250,8 +267,10 @@ class MainWindow(QMainWindow):
         maybe = sum(c.optional for d in self.docs for g in d.groups for c in g.clips)
         issues = [i for d in self.docs for i in d.issues]
         errs = sum(i.severity == backend.FEHLER for i in issues)
+        new = ("  –  erster Start, ab jetzt werden neue Clips grün markiert" if self.known.first_run
+               else f"  –  {len(self.new_ids)} neu seit dem letzten Start")
         self.summary.setText(f"{groups} Videoabschnitte, {clips} Clips ({maybe} vielleicht), "
-                             f"{len(issues)} Hinweise, davon {errs} Fehler")
+                             f"{len(issues)} Hinweise, davon {errs} Fehler" + (new if self.docs else ""))
         self._fill_clip_table()
         self._fill_issue_table()
 
@@ -259,20 +278,45 @@ class MainWindow(QMainWindow):
         t = self.clip_table
         t.setRowCount(0)
         only = self.only_problems.isChecked()
+        only_new = self.only_new.isChecked()
         rows = [(d, g, c) for d in self.docs for g in d.groups for c in g.clips
-                if not only or not c.valid or c.warnings]
+                if (not only or not c.valid or c.warnings) and (not only_new or id(c) in self.new_ids)]
         t.setRowCount(len(rows))
         for r, (d, g, c) in enumerate(rows):
             vals = [self._src_label(d.source), ("* " if g.star else "") + g.name, c.nr,
                     backend.fmt(c.start) + ("~" if c.start_appr else ""), backend.fmt(c.end) + ("~" if c.end_appr else ""),
                     backend.fmt(max(0, c.duration)), "ja" if c.optional else "", c.comment, c.warn, c.line]
-            bg = BG_ERROR if not c.valid else BG_WARN if c.warnings else None
+            is_new = id(c) in self.new_ids
+            vals.append("neu" if is_new else "")
+            bg = BG_ERROR if not c.valid else BG_WARN if c.warnings else BG_NEW if is_new else None
             for col, v in enumerate(vals):
                 it = _item(v, (d.source, c.line))
                 if bg:
                     it.setBackground(QBrush(bg))
+                if is_new and col == len(vals) - 1:
+                    f = QFont(it.font())
+                    f.setBold(True)
+                    it.setFont(f)
                 t.setItem(r, col, it)
         t.resizeColumnsToContents()
+
+    def _update_known(self) -> None:
+        """Neue Clips bestimmen und aktuellen Stand für den nächsten Start merken."""
+        groups = self.all_groups()
+        self.new_ids = self.known.new_clips(groups)
+        if groups:
+            self.known.remember(groups)
+        self.seen_btn.setEnabled(bool(self.new_ids))
+        if not self.new_ids and self.only_new.isChecked():
+            self.only_new.setChecked(False)
+
+    def mark_all_seen(self) -> None:
+        self.known.mark_all_seen(self.all_groups())
+        self._refresh_all()
+        self.statusBar().showMessage("Alle Clips als gesehen markiert.")
+
+    def new_count(self, group) -> int:
+        return sum(id(c) in self.new_ids for c in group.clips) if group else 0
 
     def _fill_issue_table(self) -> None:
         t = self.issue_table
@@ -434,12 +478,20 @@ class MainWindow(QMainWindow):
                 reason = "Mehrere Gruppen passen – bitte wählen" if a.ambiguous else "Keine passende Gruppe gefunden"
             reason = "; ".join([reason] + a.warnings)
             t.setItem(r, 4, _item(reason, tip=reason))
-            t.setItem(r, 5, _item(len(a.chosen.clips) if a.chosen else 0))
+            t.setItem(r, 5, self._clips_item(a.chosen))
             bg = BG_ERROR if a.chosen is None else BG_WARN if a.ambiguous else None
             for col in (0, 1, 2, 4, 5):
                 if bg:
                     t.item(r, col).setBackground(QBrush(bg))
         t.resizeColumnsToContents()
+
+    def _clips_item(self, group) -> QTableWidgetItem:
+        n = len(group.clips) if group else 0
+        new = self.new_count(group)
+        it = _item(f"{n}  ({new} neu)" if new else n, tip="Davon neu seit dem letzten Start" if new else "")
+        if new:
+            it.setBackground(QBrush(BG_NEW))
+        return it
 
     def _choose(self, row: int, group) -> None:
         a = self.assignments[row]
@@ -447,7 +499,7 @@ class MainWindow(QMainWindow):
         a.ambiguous = False
         a.warnings = []
         self.manual[a.video] = (group.source, group.name) if group else None
-        self.assign_table.setItem(row, 5, _item(len(group.clips) if group else 0))
+        self.assign_table.setItem(row, 5, self._clips_item(group))
         self._fill_player_videos()
         self._update_plan()
 
@@ -599,6 +651,55 @@ class MainWindow(QMainWindow):
         self.log.appendPlainText(summary)
         self.statusBar().showMessage(summary)
         self._update_plan()
+
+    # =================================================================== Updates
+    def _build_update_ui(self) -> None:
+        self.update_info = None
+        self.update_label = QLabel()
+        self.update_label.setTextFormat(Qt.RichText)
+        self.update_label.setOpenExternalLinks(True)
+        self.update_label.setVisible(False)
+        self.statusBar().addPermanentWidget(self.update_label)
+        self.update_checker = update_check.UpdateChecker(self)
+        self.update_checker.done.connect(self._update_result)
+
+        menu = self.menuBar().addMenu("&Hilfe")
+        self.auto_update_action = QAction("Beim Start nach Updates suchen", self, checkable=True)
+        self.auto_update_action.setChecked(update_check.enabled())
+        self.auto_update_action.toggled.connect(update_check.set_enabled)
+        menu.addAction(self.auto_update_action)
+        act = QAction("Jetzt nach Updates suchen", self)
+        act.triggered.connect(lambda: self.check_updates(manual=True))
+        menu.addAction(act)
+        menu.addSeparator()
+        act = QAction("Bedienungsanleitung", self)
+        act.triggered.connect(lambda: QDesktopServices.openUrl(QUrl(backend.WIKI_URL)))
+        menu.addAction(act)
+        act = QAction(f"Version {__version__}", self)
+        act.setEnabled(False)
+        menu.addAction(act)
+        if update_check.enabled():
+            self.check_updates(manual=False)
+
+    def check_updates(self, manual: bool = False) -> None:
+        if self.update_checker.start(manual) and manual:
+            self.statusBar().showMessage("Suche nach Updates …")
+
+    def _update_result(self, info, manual: bool, error: str) -> None:
+        self.update_info = info
+        if info:
+            self.update_label.setText(
+                f'Neue Version {info.version} verfügbar: <a href="{info.url}">Setup herunterladen</a>'
+                f' · <a href="{info.page}">Was ist neu?</a>')
+            self.update_label.setVisible(True)
+            if manual:
+                self.statusBar().showMessage(f"Neue Version {info.version} verfügbar (Link unten rechts).")
+        elif manual:
+            QMessageBox.information(
+                self, "Updates",
+                f"Konnte nicht nach Updates suchen:\n{error}" if error
+                else f"Du hast die neueste Version ({__version__}).")
+            self.statusBar().clearMessage()
 
     # =================================================================== Drag & Drop
     def dragEnterEvent(self, ev) -> None:

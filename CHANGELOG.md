@@ -5,6 +5,18 @@ automatisch als Release-Notiz auf GitHub übernommen. Bitte beim Erhöhen der
 Version in `pyproject.toml` hier einen Abschnitt ergänzen (für Nutzer verständlich,
 auf Deutsch). Fehlt er, erzeugt CI die Notiz aus den Commit-Titeln.
 
+## 0.2.0
+
+**Neu**
+- Neue Clips seit dem letzten Start werden in Tab 2 grün markiert, mit Filter
+  „Nur neue Clips zeigen“ und Knopf „Alle als gesehen markieren“. In Tab 3 steht pro
+  Video, wie viele Clips neu sind. Verschobene Zeilen oder geänderte Kommentare
+  zählen nicht als neu.
+- Die App sucht beim Start im Hintergrund nach einer neuen Version und zeigt dann unten
+  rechts einen Link zur neuen Setup.exe. Abschaltbar im neuen Menü „Hilfe“, dort auch
+  „Jetzt nach Updates suchen“. Ohne Internet passiert einfach nichts.
+- Protokolldatei `cs2clipper.log` in `%APPDATA%\CS2Clipper` für die Fehlersuche.
+
 ## 0.1.0
 
 Erste richtig nutzbare Version, nach einem kompletten Testdurchlauf mit echten
