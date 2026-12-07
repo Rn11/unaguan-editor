@@ -23,6 +23,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass, field
@@ -347,6 +348,25 @@ def plan(matches: Iterable[GroupMatch], opts: CutOptions | None = None) -> CutPl
 TIMEOUT = "zeitlimit"
 
 
+def _kill_tree(proc: subprocess.Popen) -> None:
+    """Beendet ffmpeg samt Kindprozessen (unter Windows kann ffmpeg.exe ein Starter sein,
+    z. B. von Chocolatey, dessen Kind sonst weiterläuft und die Pipe offen hält)."""
+    if sys.platform == "win32":
+        try:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True,
+                           timeout=15, **subprocess_kwargs())
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+    try:
+        proc.communicate(timeout=10)
+    except subprocess.TimeoutExpired:
+        pass
+
+
 def _run_ffmpeg(cmd: list[str], tmp: Path, cancel: threading.Event | None,
                 timeout: float | None = None) -> tuple[bool, str]:
     try:
@@ -361,16 +381,11 @@ def _run_ffmpeg(cmd: list[str], tmp: Path, cancel: threading.Event | None,
             _, err = proc.communicate(timeout=0.25)
             break
         except subprocess.TimeoutExpired:
-            if timeout is not None and time.monotonic() - t0 > timeout:
-                proc.kill()
-                proc.communicate()
+            timed_out = timeout is not None and time.monotonic() - t0 > timeout
+            if timed_out or (cancel is not None and cancel.is_set()):
+                _kill_tree(proc)
                 tmp.unlink(missing_ok=True)
-                return False, TIMEOUT
-            if cancel is not None and cancel.is_set():
-                proc.kill()
-                proc.communicate()
-                tmp.unlink(missing_ok=True)
-                return False, "abgebrochen"
+                return False, TIMEOUT if timed_out else "abgebrochen"
     if proc.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
         return True, ""
     tmp.unlink(missing_ok=True)
