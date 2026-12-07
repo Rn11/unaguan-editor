@@ -109,7 +109,8 @@ class CutJob:
                            "-vf", f"trim=start={a:.6f}:end={b:.6f},setpts=PTS-STARTPTS",
                            "-af", f"atrim=start={a:.6f}:end={b:.6f},asetpts=PTS-STARTPTS",
                            *encoder_args(encoder or "libx264", opts),
-                           "-c:a", "aac", "-b:a", "192k", "-t", f"{self.duration:.6f}", out]
+                           # -t nur als Sicherheitsnetz, das genaue Ende setzt trim
+                           "-c:a", "aac", "-b:a", "192k", "-t", f"{self.duration + 0.5:.3f}", out]
         # Stream-Copy: ffmpeg beginnt am Keyframe vor dem Sprungziel. ``copy_seek`` (aus
         # run_job) zielt knapp hinter den gewünschten Keyframe, weil ffmpeg bei MKV
         # sonst oft einen ganzen Keyframe-Abstand zu früh landet. -t zählt ab Sprungziel.
