@@ -29,7 +29,7 @@ def test_plan_without_ffmpeg(tmp_path):
     assert (j1.start, j1.duration) == (4.0, 7.0)
     assert (j2.start, j2.duration) == (19.0, 9.0)  # Ende ~ -> 3 s Puffer
     assert j2.output.parent.name == "vielleicht"
-    assert j1.output == tmp_path / "clips" / "cs2_001" / "01_0-05_erster_clip.mkv"
+    assert j1.output == tmp_path / "clips" / "cs2_001" / "cs2_001_00-00-05_erster_clip.mkv"
     assert j4.duration == 40.0 - 37.0 and j4.warnings
     assert [s.reason for s in p.skipped] == [C.SKIP_INVALID]
     cmd = j1.command("ffmpeg")
@@ -94,7 +94,7 @@ def test_end_to_end(video_dir, tmp_path):
     res = C.run_jobs(plan.jobs, opts=opts, progress=lambda i, n, x: seen.append((i, n, x.ok)))
     assert all(x.ok for x in res), [x.error for x in res if not x.ok]
     assert len(seen) == len(plan.jobs)
-    out = tmp_path / "clips" / "cs2_001" / "01_0-05_erster_clip.mkv"
+    out = tmp_path / "clips" / "cs2_001" / "cs2_001_00-00-05_erster_clip.mkv"
     assert out.exists()
     info = T.probe(out)
     assert info.audio_streams == 2  # alle Tonspuren behalten

@@ -15,7 +15,9 @@ Gemessen (tests/core/test_cut_accuracy.py): framegenau trifft Start und Ende
 auf das Bild genau, Ton zu Bild < 2 ms, auch bei MKV-Quellen.
 Puffer vor/nach dem Clip, größer bei ungefähren Zeiten (~). Vorhandene Clips
 werden übersprungen.
-Export: ``<ausgabe>/<Videoname>/[vielleicht/]NN_m-ss_kommentar.ext``.
+Export: ``<ausgabe>/<Videoname>/[vielleicht/]<Videoname>_hh-mm-ss_kommentar.ext`` – nach Name
+sortiert liegen die Clips in zeitlicher Reihenfolge (auch in Vegas), und ein neu eingetragener
+Clip ändert die Namen der anderen nicht.
 """
 from __future__ import annotations
 
@@ -38,6 +40,7 @@ from .tools import require_tool, subprocess_kwargs
 SKIP_EXISTS = "vorhanden"
 SKIP_STARRED = "stern"
 SKIP_OPTIONAL = "vielleicht"
+SKIP_REJECTED = "aussortiert"
 SKIP_INVALID = "ungueltig"
 SKIP_DUPLICATE = "doppelt"
 SKIP_NO_VIDEO = "kein_video"
@@ -279,11 +282,19 @@ def safe_name(s: str, maxlen: int = 40) -> str:
     return s[:maxlen].strip("_")
 
 
-def clip_filename(clip: Clip) -> str:
-    """``03_12-30_kommentar`` (ohne Endung) – wie im bisherigen Skript."""
+def clip_filename(clip: Clip, group: VideoGroup | None = None) -> str:
+    """``cs2_045_00-12-30_kommentar`` (ohne Endung): Videoname, Startzeit hh-mm-ss, Kommentar.
+
+    Sortiert nach Name = sortiert nach Video und Zeit. Ohne ``group`` fehlt der Videoname.
+    """
+    h, r = divmod(int(clip.start), 3600)
+    m, sec = divmod(r, 60)
+    parts = [safe_name(group.name, 60)] if group is not None and group.name else []
+    parts.append(f"{h:02d}-{m:02d}-{sec:02d}")
     label = safe_name(clip.comment)
-    base = f"{clip.nr:02d}_{fmt(clip.start).replace(':', '-')}"
-    return f"{base}_{label}" if label else base
+    if label:
+        parts.append(label)
+    return "_".join(p for p in parts if p)
 
 
 def output_dir(group: VideoGroup, video: VideoFile | Path, opts: CutOptions) -> Path:
@@ -315,7 +326,11 @@ def plan_group(group: VideoGroup, video: VideoFile | Path | None, opts: CutOptio
         return CutPlan(jobs, skipped)
     vf = video if isinstance(video, VideoFile) else VideoFile(Path(video))
     folder = output_dir(group, vf, opts)
+    used: set[str] = set()
     for c in clips:
+        if c.rejected:
+            skipped.append(Skipped(group, c, SKIP_REJECTED, "beim Sichten aussortiert (x)"))
+            continue
         if not c.valid:
             skipped.append(Skipped(group, c, SKIP_INVALID, "; ".join(c.warnings) or "ungültige Zeiten"))
             continue
@@ -325,7 +340,12 @@ def plan_group(group: VideoGroup, video: VideoFile | Path | None, opts: CutOptio
         sub = folder / opts.optional_subdir if c.optional else folder
         mode = opts.effective_mode
         ext = ".mp4" if mode == MODE_ACCURATE else (vf.path.suffix or ".mkv")
-        out = sub / (clip_filename(c) + ext)
+        base = clip_filename(c, group)
+        name, n = base, 2
+        while name.lower() in used:  # zwei Clips mit gleicher Startzeit und gleichem Kommentar
+            name, n = f"{base}_{n}", n + 1
+        used.add(name.lower())
+        out = sub / (name + ext)
         if out.exists() and not opts.overwrite:
             skipped.append(Skipped(group, c, SKIP_EXISTS, "Clip existiert schon", out))
             continue
