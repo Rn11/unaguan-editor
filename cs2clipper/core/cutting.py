@@ -24,6 +24,7 @@ import os
 import re
 import subprocess
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable
@@ -82,12 +83,19 @@ class CutJob:
 
     def command(self, ffmpeg: str | Path, tmp_output: Path | None = None, opts: CutOptions | None = None,
                 *, accurate: bool | None = None, encoder: str | None = None,
-                src: "SourceInfo | None" = None, copy_seek: float | None = None) -> list[str]:
+                src: "SourceInfo | None" = None, copy_seek: float | None = None,
+                precise: bool = True) -> list[str]:
         opts = opts or CutOptions()
         accurate = self.accurate if accurate is None else accurate
         src = src or SourceInfo()
         out = str(tmp_output or self.output)
         base = [str(ffmpeg), "-hide_banner", "-nostdin", "-loglevel", "error", "-y"]
+        if accurate and not precise:
+            # Klassisch (Rückfall): genaues Vorspulen ohne -copyts. Bildgenau, Ton bei
+            # MKV-Quellen ca. 13 ms versetzt (unhörbar).
+            return base + ["-ss", f"{self.start:.3f}", "-i", str(self.source), "-t", f"{self.duration:.3f}",
+                           "-map", "0:v:0", "-map", "0:a?", *encoder_args(encoder or "libx264", opts),
+                           "-c:a", "aac", "-b:a", "192k", out]
         if accurate:
             # Grob vorspulen, dann per trim/atrim auf absolute Zeitstempel schneiden
             # (-copyts). So bleiben Bild und alle Tonspuren auf die Millisekunde
@@ -100,7 +108,7 @@ class CutJob:
                            "-vf", f"trim=start={a:.6f}:end={b:.6f},setpts=PTS-STARTPTS",
                            "-af", f"atrim=start={a:.6f}:end={b:.6f},asetpts=PTS-STARTPTS",
                            *encoder_args(encoder or "libx264", opts),
-                           "-c:a", "aac", "-b:a", "192k", out]
+                           "-c:a", "aac", "-b:a", "192k", "-t", f"{self.duration:.6f}", out]
         # Stream-Copy: ffmpeg beginnt am Keyframe vor dem Sprungziel. ``copy_seek`` (aus
         # run_job) zielt knapp hinter den gewünschten Keyframe, weil ffmpeg bei MKV
         # sonst oft einen ganzen Keyframe-Abstand zu früh landet. -t zählt ab Sprungziel.
@@ -336,18 +344,28 @@ def plan(matches: Iterable[GroupMatch], opts: CutOptions | None = None) -> CutPl
     return CutPlan(jobs, skipped)
 
 
-def _run_ffmpeg(cmd: list[str], tmp: Path, cancel: threading.Event | None) -> tuple[bool, str]:
+TIMEOUT = "zeitlimit"
+
+
+def _run_ffmpeg(cmd: list[str], tmp: Path, cancel: threading.Event | None,
+                timeout: float | None = None) -> tuple[bool, str]:
     try:
         proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                                 stdin=subprocess.DEVNULL, **subprocess_kwargs())
     except OSError as e:
         return False, f"ffmpeg konnte nicht gestartet werden: {e}"
     err = b""
+    t0 = time.monotonic()
     while True:
         try:
             _, err = proc.communicate(timeout=0.25)
             break
         except subprocess.TimeoutExpired:
+            if timeout is not None and time.monotonic() - t0 > timeout:
+                proc.kill()
+                proc.communicate()
+                tmp.unlink(missing_ok=True)
+                return False, TIMEOUT
             if cancel is not None and cancel.is_set():
                 proc.kill()
                 proc.communicate()
@@ -396,12 +414,27 @@ def run_job(job: CutJob, ffmpeg: str | Path | None = None, opts: CutOptions | No
     job.output.parent.mkdir(parents=True, exist_ok=True)
     tmp = job.output.with_name(job.output.stem + ".teil" + job.output.suffix)
     encoder = pick_encoder(ff, opts.encoder) if accurate else None
-    ok, err = _run_ffmpeg(job.command(ff, tmp, opts, accurate=accurate, encoder=encoder, src=src,
-                                       copy_seek=None if accurate else seek), tmp, cancel)
+    # Sicherheitsnetz: framegenau darf höchstens 30x so lange dauern wie der Clip (min. 2 min)
+    limit = max(120.0, job.duration * 30) if accurate else None
+
+    def attempt(enc, precise=True):
+        return _run_ffmpeg(job.command(ff, tmp, opts, accurate=accurate, encoder=enc, src=src,
+                                       copy_seek=None if accurate else seek, precise=precise),
+                           tmp, cancel, limit)
+
+    ok, err = attempt(encoder)
     if not ok and accurate and encoder != "libx264" and err != "abgebrochen":
         # GPU-Encoder hat versagt (Treiber, Auflösung, Sitzungen): mit CPU wiederholen
         _encoder_cache[str(ff)] = "libx264"
-        ok, err = _run_ffmpeg(job.command(ff, tmp, opts, accurate=True, encoder="libx264", src=src), tmp, cancel)
+        encoder = "libx264"
+        ok, err = attempt(encoder)
+    if not ok and accurate and err != "abgebrochen":
+        # manche ffmpeg-Versionen kommen mit -copyts + trim nicht klar: klassisch wiederholen
+        ok, err = attempt(encoder, precise=False)
+        if ok:
+            note = (note + "; " if note else "") + "klassisch kodiert (Ton evtl. bis 15 ms versetzt)"
+    if err == TIMEOUT:
+        err = "ffmpeg hat sich aufgehängt (Zeitlimit überschritten) und wurde beendet."
     if ok:
         tmp.replace(job.output)
         return CutResult(job, True, accurate=accurate, note=note, preroll=None if accurate else preroll)
