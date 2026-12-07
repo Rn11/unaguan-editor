@@ -23,6 +23,7 @@ import json
 import math
 import struct
 import subprocess
+import wave
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -73,8 +74,12 @@ def make_source(ffmpeg: str | Path, path: Path, *, seconds: int = 40, fps: int =
     wavs = []
     for a in range(audio_tracks):
         offset = 0.0 if a == 0 else 0.25 + 0.25 * a
-        wav = tmp / f"_{path.stem}_a{a}.raw"
-        wav.write_bytes(_beeps_track(seconds, offset, 1000.0 * (a + 1)))
+        wav = tmp / f"_{path.stem}_a{a}.wav"
+        with wave.open(str(wav), "wb") as w:   # WAV statt Roh-PCM: keine versionsabhängigen Optionen
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(RATE)
+            w.writeframes(_beeps_track(seconds, offset, 1000.0 * (a + 1)))
         wavs.append(wav)
     # Bilder erst in eine Datei schreiben: eine stdin-Pipe zu ffmpeg blieb unter Windows hängen.
     raw = tmp / f"_{path.stem}_v.raw"
@@ -84,7 +89,7 @@ def make_source(ffmpeg: str | Path, path: Path, *, seconds: int = 40, fps: int =
     cmd = [str(ffmpeg), "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
            "-f", "rawvideo", "-pix_fmt", "gray", "-s", f"{W}x{H}", "-r", str(fps), "-i", str(raw)]
     for w in wavs:
-        cmd += ["-f", "s16le", "-ar", str(RATE), "-ac", "1", "-i", str(w)]
+        cmd += ["-i", str(w)]
     cmd += ["-map", "0:v"] + sum((["-map", f"{i + 1}:a"] for i in range(len(wavs))), [])
     if vcodec == "libx265":
         cmd += ["-c:v", "libx265", "-preset", "ultrafast", "-x265-params",
@@ -93,7 +98,7 @@ def make_source(ffmpeg: str | Path, path: Path, *, seconds: int = 40, fps: int =
         cmd += ["-c:v", "libx264", "-preset", "ultrafast", "-g", str(gop), "-keyint_min", str(gop),
                 "-sc_threshold", "0", "-bf", str(bframes)]
     cmd += ["-pix_fmt", "yuv420p", "-crf", "20", "-c:a", "aac", "-b:a", "128k", "-ar", str(RATE), str(path)]
-    r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=300)
+    r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=120)
     for w in wavs + [raw]:
         w.unlink(missing_ok=True)
     if r.returncode != 0:
