@@ -2,9 +2,9 @@ name: Core-Tests
 on:
   push:
     branches: [main]
-    paths: ["cs2clipper/core/**", "tests/core/**", ".github/workflows/core-tests.yml"]
+    paths: ["cs2clipper/core/**", "tests/core/**", ".github/workflows/core-tests.yml", "scripts/fetch_ffmpeg.py"]
   pull_request:
-    paths: ["cs2clipper/core/**", "tests/core/**", ".github/workflows/core-tests.yml"]
+    paths: ["cs2clipper/core/**", "tests/core/**", ".github/workflows/core-tests.yml", "scripts/fetch_ffmpeg.py"]
   workflow_dispatch:
 jobs:
   test:
@@ -22,14 +22,12 @@ jobs:
       - name: ffmpeg (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
-      - name: ffmpeg (Windows)
+      - name: ffmpeg (Windows, dieselbe Version wie im Release)
         if: runner.os == 'Windows'
-        # echte ffmpeg.exe statt Chocolatey-Shim (wie im Release gebündelt); mit dem Shim
-        # hing der framegenaue Schnitt, weil ein Abbruch nur den Shim beendet
         run: |
-          choco install ffmpeg -y --no-progress
-          $d = (Get-ChildItem C:\ProgramData\chocolatey\lib\ffmpeg\tools -Recurse -Filter ffmpeg.exe | Select-Object -First 1).DirectoryName
-          "CS2CLIPPER_TOOL_DIR=$d" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          python scripts/fetch_ffmpeg.py ffmpeg-bin
+          "CS2CLIPPER_TOOL_DIR=$pwd\ffmpeg-bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "$pwd\ffmpeg-bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - run: python -m pip install pytest hypothesis
       - run: ffmpeg -version
       - name: Tests (ffmpeg-Tests dürfen nicht übersprungen werden)
