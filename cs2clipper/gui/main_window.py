@@ -66,7 +66,8 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.player, "4  Player")
         self.tabs.addTab(self._build_cut(), "5  Schneiden")
         self.player.video_box.currentIndexChanged.connect(self._player_video_changed)
-        self.statusBar().showMessage("Videos und Notizen hinzufügen, dann „Einlesen“.")
+        self.setAcceptDrops(True)
+        self.statusBar().showMessage("Videos und Notizen hinzufügen (oder ins Fenster ziehen), dann „Einlesen“.")
         if not backend.find_tool("ffmpeg") or not backend.find_tool("ffprobe"):
             self.statusBar().showMessage("Achtung: ffmpeg/ffprobe nicht gefunden – Länge und Schneiden gehen nicht.")
 
@@ -598,6 +599,33 @@ class MainWindow(QMainWindow):
         self.log.appendPlainText(summary)
         self.statusBar().showMessage(summary)
         self._update_plan()
+
+    # =================================================================== Drag & Drop
+    def dragEnterEvent(self, ev) -> None:
+        if ev.mimeData().hasUrls():
+            ev.acceptProposedAction()
+
+    def dropEvent(self, ev) -> None:
+        self.add_dropped([Path(u.toLocalFile()) for u in ev.mimeData().urls() if u.isLocalFile()])
+        ev.acceptProposedAction()
+
+    def add_dropped(self, paths: list[Path]) -> None:
+        """Ordner und Videos -> Videoliste, Textdateien -> Notizen. Unbekanntes wird gemeldet."""
+        videos, notes, unknown = [], [], []
+        for p in paths:
+            if p.is_dir():
+                videos += backend.scan_folder(p)
+            elif p.suffix.lower() in backend.VIDEO_EXT:
+                videos.append(p)
+            elif p.suffix.lower() in (".txt", ".md", ".log", ""):
+                notes.append(p)
+            else:
+                unknown.append(p.name)
+        self.add_videos(videos)
+        self.add_notes(notes)
+        self.tabs.setCurrentIndex(0)
+        if unknown:
+            self.statusBar().showMessage("Nicht erkannt (weder Video noch Textdatei): " + ", ".join(unknown))
 
     # =================================================================== Ende
     def closeEvent(self, ev) -> None:

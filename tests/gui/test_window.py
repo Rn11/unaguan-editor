@@ -128,3 +128,13 @@ def test_batch_cut_in_background(win, qtbot, video_dir, notes_file, tmp_path):
     assert win.progress.value() == 3
     # zweiter Lauf überspringt vorhandene
     assert "3 schon vorhanden" in win.plan_lbl.text()
+
+
+def test_drop_adds_videos_folders_and_notes(win, qtbot, video_dir, notes_file, tmp_path):
+    other = tmp_path / "bild.png"
+    other.write_bytes(b"x")
+    win.add_dropped([video_dir, notes_file, other])
+    assert win.notes_list.count() == 1
+    assert win.video_list.count() == 4
+    assert "bild.png" in win.statusBar().currentMessage()
+    qtbot.waitUntil(lambda: len(win.infos) == 4, timeout=20000)

@@ -27,6 +27,7 @@ TIME_RE = re.compile(r"(?<![\d:.])(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?(?![\d])\s
 # Zeile beginnt mit etwas Zeitähnlichem, das TIME_RE nicht erkennt (z.B. "12;30", "12,30", "1230")
 UNREADABLE_TIME_RE = re.compile(r"^\d{1,2}\s?[;,'´`]\s?\d{2}|^\d{3,6}\s")
 HEADER_START_RE = re.compile(r"^[a-z]{2,3}\d?[_:]", re.I)
+GENERIC_HEADER_RE = re.compile(r"^\s*(\*)?\s*([^\W\d][\w\-.]{2,}):\s*$")
 NAME_NUM_RE = re.compile(r"^(.*?)(\d+)(\D*)$")
 
 LONG_CLIP_SECONDS = 600
@@ -247,6 +248,12 @@ def _is_header(line: str) -> tuple[str, str, bool] | None:
     h = _is_header_raw(line)
     if h and not re.search(r"\d", h[0]):
         return None
+    if h is None:
+        # Freie Videonamen wie "aufnahme_abend:" – nur wenn die Zeile allein aus dem
+        # Namen besteht und dieser _ oder - enthält (Notizen wie "ok:" bleiben Notizen).
+        m = GENERIC_HEADER_RE.match(line)
+        if m and re.search(r"[_\-]", m.group(2)):
+            return m.group(2), "", bool(m.group(1))
     return h
 
 
