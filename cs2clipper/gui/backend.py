@@ -6,6 +6,9 @@ Notiz-Gruppe → Video zu; die GUI zeigt die Zuordnung pro Video. Diese Datei
 """
 from __future__ import annotations
 
+import os
+import re
+import shutil
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,8 +18,8 @@ from cs2clipper.core.known import KnownClips  # noqa: F401
 from cs2clipper.core.cutting import SKIP_EXISTS, CutJob, CutOptions, CutPlan  # noqa: F401
 from cs2clipper.core.matching import VIDEO_EXT, VideoFile  # noqa: F401
 from cs2clipper.core.notes import (  # noqa: F401
-    FEHLER, FREITEXT, HINWEIS, WARNUNG, Clip, Fix, Issue, NotesDoc, VideoGroup,
-    apply_fixes, fmt, parse_file, parse_text, save_lines_with_backup, star_fix, vkey,
+    FEHLER, FREITEXT, HINWEIS, WARNUNG, Clip, Fix, Issue, NotesDoc, NotesFileError, VideoGroup,
+    apply_fixes, describe_os_error, fmt, parse_file, parse_text, save_lines_with_backup, star_fix, vkey,
 )
 
 VIDEO_FILTER = "Videos (" + " ".join(f"*{e}" for e in sorted(VIDEO_EXT)) + ");;Alle Dateien (*)"
@@ -38,17 +41,44 @@ class MediaInfo:
     duration: float | None = None
     audio_streams: int = 0
     error: str = ""
+    has_video: bool = True
+    broken: bool = False   # Datei nicht verwendbar (leer, kaputt, keine Videospur) -> wird nicht geschnitten
 
 
 def probe(path: str | Path) -> MediaInfo:
-    """Länge und Anzahl Tonspuren. Fehler stehen in ``error``, nie still."""
+    """Länge und Anzahl Tonspuren. Fehler stehen verständlich in ``error``, nie still.
+
+    Läuft im Hintergrund-Thread und wirft deshalb nie eine Ausnahme.
+    """
     p = Path(path)
+    try:
+        return _probe(p)
+    except Exception as e:  # noqa: BLE001 - nie den Worker abstürzen lassen
+        return MediaInfo(p, error=f"Unerwarteter Fehler beim Prüfen: {e}", broken=True)
+
+
+def _probe(p: Path) -> MediaInfo:
+    try:
+        size = p.stat().st_size
+        if p.is_dir():
+            return MediaInfo(p, error="ist ein Ordner, kein Video", broken=True)
+        with open(p, "rb") as f:
+            f.read(1)
+    except OSError as e:
+        return MediaInfo(p, error=describe_os_error(e, p), broken=True)
+    if size == 0:
+        return MediaInfo(p, error="Datei ist leer (0 Byte) – Aufnahme fehlgeschlagen?", broken=True)
     if not tools.find_tool("ffprobe"):
-        return MediaInfo(p, error="ffprobe nicht gefunden")
+        return MediaInfo(p, error="ffprobe nicht gefunden – Länge unbekannt")
     info = tools.probe(p)
     if info is None:
-        return MediaInfo(p, error="Datei nicht lesbar (ffprobe)")
-    return MediaInfo(p, info.duration, info.audio_streams, "" if info.duration else "Videolänge unbekannt")
+        return MediaInfo(p, error="Datei ist beschädigt oder kein Video (z. B. Aufnahme abgebrochen). "
+                                  "Tipp: in OBS über Datei → Aufnahmen remuxen reparieren", broken=True)
+    if not info.video_codec:
+        return MediaInfo(p, info.duration, info.audio_streams, "enthält keine Videospur (nur Ton?)",
+                         has_video=False, broken=True)
+    return MediaInfo(p, info.duration, info.audio_streams,
+                     "" if info.duration else "Videolänge unbekannt – Zeiten hinter dem Ende werden nicht erkannt")
 
 
 # --------------------------------------------------------------------------- Zuordnung
@@ -125,6 +155,11 @@ def plan_cuts(assignments: list[Assignment], opts: CutOptions) -> Plan:
         if a.chosen is None:
             skipped.append(f"{a.video.name}: keine Notiz-Gruppe zugeordnet")
             continue
+        if a.info.broken:
+            skipped.append(f"{a.video.name}: {a.info.error} – {len(a.chosen.clips)} Clips nicht geschnitten")
+            continue
+        if a.info.duration:
+            _durations[a.video] = a.info.duration
         p = cutting.plan_group(a.chosen, a.video_file, opts)
         jobs += p.jobs
         existing += len(p.existing)
@@ -141,13 +176,119 @@ def plan_cuts(assignments: list[Assignment], opts: CutOptions) -> Plan:
 
 
 def run_job(job: CutJob, opts: CutOptions, cancel: threading.Event | None = None) -> tuple[str, str]:
-    """Schneidet einen Clip. Ergebnis: ("neu"|"vorhanden"|"fehler"|"abgebrochen", Meldung)."""
-    if job.output.exists() and not opts.overwrite:
-        return "vorhanden", str(job.output)
+    """Schneidet einen Clip. Ergebnis: ("neu"|"vorhanden"|"fehler"|"abgebrochen", Meldung).
+
+    Wirft nie: jeder Fehler kommt als deutsche Meldung mit Lösungsvorschlag zurück.
+    """
     try:
+        if job.output.exists() and not opts.overwrite:
+            return "vorhanden", str(job.output)
+        if not job.source.exists():
+            return "fehler", f"Video {job.source.name} nicht mehr vorhanden (verschoben oder gelöscht?)"
         r = cutting.run_job(job, opts=opts, cancel=cancel)
     except tools.ToolNotFound as e:
         return "fehler", str(e)
+    except OSError as e:
+        return "fehler", describe_os_error(e, getattr(e, "filename", None) or job.output)
+    except Exception as e:  # noqa: BLE001
+        return "fehler", f"Unerwarteter Fehler: {e}"
     if r.ok:
         return "neu", str(job.output)
-    return ("abgebrochen" if r.error == "abgebrochen" else "fehler"), r.error
+    if r.error == "abgebrochen":
+        return "abgebrochen", r.error
+    return "fehler", explain_ffmpeg_error(r.error, job)
+
+
+#: (Muster in der ffmpeg-Ausgabe, deutsche Erklärung mit Lösungsvorschlag)
+_FFMPEG_ERRORS = [
+    (r"No space left on device|ENOSPC",
+     "Kein Speicherplatz mehr frei im Zielordner. Bitte Platz schaffen oder einen anderen Zielordner wählen."),
+    (r"Permission denied|Access is denied|EACCES",
+     "Keine Schreibrechte oder Datei gesperrt. Ist der Clip in einem anderen Programm geöffnet? "
+     "Sonst einen anderen Zielordner wählen."),
+    (r"moov atom not found|Invalid data found when processing input|could not find codec parameters|"
+     r"End of file|Truncating packet|partial file",
+     "Das Video ist beschädigt oder unvollständig (z. B. Aufnahme abgebrochen). "
+     "Tipp: in OBS über Datei → Aufnahmen remuxen reparieren."),
+    (r"Stream map '0:v:0' matches no streams|matches no streams",
+     "Das Video enthält keine Videospur (nur Ton?)."),
+    (r"No such file or directory",
+     "Datei oder Ordner nicht gefunden – wurde das Video verschoben oder das Laufwerk getrennt?"),
+    (r"Could not write header|Invalid argument.*\.(mp4|mkv)|codec not currently supported in container",
+     "Dieses Videoformat passt nicht in die Zieldatei. Tipp: „Framegenau schneiden“ aktivieren "
+     "(kodiert als MP4 neu)."),
+]
+
+
+def explain_ffmpeg_error(raw: str, job: CutJob | None = None) -> str:
+    """Englische ffmpeg-Meldung -> deutsche Erklärung (Original gekürzt in Klammern)."""
+    raw = raw or ""
+    short = raw.strip().splitlines()[-1][:200] if raw.strip() else ""
+    for pat, text in _FFMPEG_ERRORS:
+        if re.search(pat, raw, re.I):
+            return f"{text} (ffmpeg: {short})" if short else text
+    return f"ffmpeg-Fehler: {short or 'unbekannt'}"
+
+
+def fmt_eta(sec: float) -> str:
+    sec = int(sec)
+    if sec < 60:
+        return f"{sec} s"
+    if sec < 3600:
+        return f"{sec // 60} min {sec % 60:02d} s"
+    return f"{sec // 3600} h {sec % 3600 // 60:02d} min"
+
+
+# --------------------------------------------------------------------------- Vorab-Prüfung
+
+
+def _existing_parent(p: Path) -> Path | None:
+    for q in [p, *p.parents]:
+        if q.exists():
+            return q
+    return None
+
+
+def preflight(jobs: list[CutJob]) -> list[str]:
+    """Prüft vor dem Schneiden Zielordner (beschreibbar, genug Platz). Liefert deutsche Probleme."""
+    problems: list[str] = []
+    need: dict[Path, float] = {}
+    dirs: dict[Path, Path] = {}
+    for j in jobs:
+        root = _existing_parent(j.output.parent)
+        if root is None:
+            problems.append(f"Zielordner {j.output.parent} liegt auf keinem vorhandenen Laufwerk.")
+            continue
+        if root.is_file():
+            problems.append(f"{root} ist eine Datei, kein Ordner – bitte einen anderen Zielordner wählen.")
+            continue
+        dirs.setdefault(root, j.output.parent)
+        try:
+            size, dur = j.source.stat().st_size, None
+            dur = _durations.get(j.source)
+            rate = size / dur if dur else 0
+        except OSError:
+            rate = 0
+        need[root] = need.get(root, 0.0) + rate * j.duration
+        if len(str(j.output)) > 250 and os.name == "nt":
+            problems.append(f"Pfad zu lang für Windows: {j.output} – bitte einen kürzeren Zielordner wählen.")
+    for root, target in dirs.items():
+        test = root / f".cs2clipper-schreibtest-{os.getpid()}"
+        try:
+            test.write_bytes(b"x")
+            test.unlink()
+        except OSError as e:
+            problems.append(f"In {root} kann nicht geschrieben werden: {describe_os_error(e, root)}")
+            continue
+        try:
+            free = shutil.disk_usage(root).free
+        except OSError:
+            continue
+        if need.get(root, 0) * 1.1 > free:
+            problems.append(f"Vermutlich zu wenig Platz in {root}: frei {free / 1e9:.1f} GB, "
+                            f"benötigt etwa {need[root] / 1e9:.1f} GB.")
+    return list(dict.fromkeys(problems))
+
+
+#: Videolängen für die Platzschätzung (wird von plan_cuts gefüllt)
+_durations: dict[Path, float] = {}

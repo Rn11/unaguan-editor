@@ -179,6 +179,8 @@ def test_incremental_table_matches_full_fill(make_win, notes, qtbot):
     w._fill_clip_table()                                    # komplett neu zum Vergleich
     assert live == cells(w.clip_table)
     assert [r[9] for r in live] == ["2", "3", "4", "6"]
+    from PySide6.QtCore import Qt
+    assert w.clip_table.item(3, 0).data(Qt.UserRole) == (str(notes), 6)   # Ziel für Bearbeiten/Player stimmt
 
 
 def test_own_save_and_same_content_do_not_reload(make_win, tmp_path, qtbot):

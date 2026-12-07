@@ -5,9 +5,10 @@ import re
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, Qt, QThread, QUrl
-from PySide6.QtGui import QAction, QBrush, QColor, QDesktopServices, QFont
+from PySide6.QtGui import QAction, QBrush, QColor, QDesktopServices, QFont, QKeySequence, QShortcut
+from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox,
+    QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QInputDialog,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QMainWindow, QMessageBox,
     QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget,
     QVBoxLayout, QWidget,
@@ -171,6 +172,11 @@ class MainWindow(QMainWindow):
         self.infos[info.path] = info
         if info.error:
             self.statusBar().showMessage(f"{info.path.name}: {info.error}")
+            for i in range(self.video_list.count()):
+                it = self.video_list.item(i)
+                if it.text() == str(info.path):
+                    it.setToolTip(info.error)
+                    it.setBackground(QBrush(BG_ERROR if info.broken else BG_WARN))
 
     def remove_videos(self):
         for it in self.video_list.selectedItems():
@@ -206,7 +212,7 @@ class MainWindow(QMainWindow):
             try:
                 docs.append(backend.parse_file(path))
             except OSError as e:
-                errors.append(f"{path}: {e}")
+                errors.append(str(e) if isinstance(e, backend.NotesFileError) else backend.describe_os_error(e, path))
         if self.free_text.toPlainText().strip():
             docs.append(backend.parse_text(self.free_text.toPlainText(), backend.FREITEXT))
         if errors:
@@ -249,6 +255,17 @@ class MainWindow(QMainWindow):
         self.apply_btn.clicked.connect(self.apply_selected_fix)
         self.apply_all_btn = QPushButton("Alle Vorschläge übernehmen")
         self.apply_all_btn.clicked.connect(self.apply_all_fixes)
+        self.edit_btn = QPushButton("Zeile bearbeiten …")
+        self.edit_btn.setToolTip("Die Notizzeile direkt hier ändern (F2)")
+        self.edit_btn.clicked.connect(self.edit_selected_line)
+        self.jump_btn = QPushButton("Im Player zeigen")
+        self.jump_btn.setToolTip("Video an dieser Stelle im Player öffnen (Doppelklick)")
+        self.jump_btn.clicked.connect(self.show_selected_in_player)
+        for t in (self.clip_table, self.issue_table):
+            t.cellDoubleClicked.connect(lambda r, _c, tbl=t: self.show_in_player_row(tbl, r))
+            t.itemSelectionChanged.connect(lambda tbl=t: setattr(self, "_last_table", tbl))
+        self._last_table = self.issue_table
+        QShortcut(QKeySequence("F2"), self, activated=self.edit_selected_line)
         self.save_btn = QPushButton("Korrekturen in Notizdatei speichern (mit Sicherungskopie)")
         self.save_btn.clicked.connect(self.save_fixes)
         self.save_btn.setEnabled(False)
@@ -271,6 +288,8 @@ class MainWindow(QMainWindow):
         row = QHBoxLayout()
         row.addWidget(self.apply_btn)
         row.addWidget(self.apply_all_btn)
+        row.addWidget(self.edit_btn)
+        row.addWidget(self.jump_btn)
         row.addStretch()
         row.addWidget(self.save_btn)
         b.addLayout(row)
@@ -316,16 +335,17 @@ class MainWindow(QMainWindow):
                             backend.fmt(c.end) + ("~" if c.end_appr else ""),
                             backend.fmt(max(0, c.duration)), "ja" if c.optional else "", c.comment, c.warn,
                             str(c.line), "neu" if is_new else "")
-                    bg = BG_ERROR if not c.valid else BG_WARN if c.warnings else BG_NEW if is_new else None
-                    rows.append((vals, bg, is_new))
+                    bg = (BG_ERROR if not c.valid and c.duplicate_of is None else BG_WARN if c.warnings
+                          else BG_NEW if is_new else None)
+                    rows.append((vals, bg, is_new, (d.source, c.line)))
         return rows
 
     def _set_clip_row(self, r: int, row: tuple) -> None:
-        vals, bg, is_new = row
+        vals, bg, is_new, target = row
         brush = QBrush(bg) if bg else None
         t = self.clip_table
         for col, v in enumerate(vals):
-            it = _item(v)
+            it = _item(v, target if col == 0 else None)   # (Quelle, Zeile) für Bearbeiten/Player
             if brush:
                 it.setBackground(brush)
             if is_new and col == len(vals) - 1:
@@ -362,7 +382,7 @@ class MainWindow(QMainWindow):
             p += 1
 
         def same_but_line(a, b) -> bool:
-            return a[1:] == b[1:] and a[0][:9] == b[0][:9] and a[0][10:] == b[0][10:]
+            return a[1:3] == b[1:3] and a[3][0] == b[3][0] and a[0][:9] == b[0][:9] and a[0][10:] == b[0][10:]
 
         s = 0
         while s < n_old - p and s < n_new - p and same_but_line(old[n_old - 1 - s], new[n_new - 1 - s]):
@@ -386,10 +406,12 @@ class MainWindow(QMainWindow):
             for k in range(s):
                 r_old, r_new = n_old - s + k, n_new - s + k
                 if old[r_old][0][9] != new[r_new][0][9]:
-                    it = _item(new[r_new][0][9])
-                    if new[r_new][1]:
-                        it.setBackground(QBrush(new[r_new][1]))
-                    t.setItem(r_new, 9, it)
+                    vals, bg, _new, target = new[r_new]
+                    for col, data in ((0, target), (9, None)):
+                        it = _item(vals[col], data)
+                        if bg:
+                            it.setBackground(QBrush(bg))
+                        t.setItem(r_new, col, it)
         finally:
             model.blockSignals(False)
         t.setUpdatesEnabled(True)
@@ -448,6 +470,103 @@ class MainWindow(QMainWindow):
         issue = self.issue_table.item(r, 0).data(Qt.UserRole)
         return issue.fix
 
+    # ---------------------------------------------- Zeile bearbeiten / im Player zeigen
+    def _row_target(self, table, r: int) -> tuple[backend.NotesDoc, int] | None:
+        """(Dokument, Zeilennummer) zur Tabellenzeile."""
+        if r < 0 or table.item(r, 0) is None:
+            return None
+        data = table.item(r, 0).data(Qt.UserRole)
+        if isinstance(data, tuple):  # Clip-Tabelle: (Quelle, Zeile)
+            src, line = data
+            doc = next((d for d in self.docs if d.source == src), None)
+            return (doc, line) if doc else None
+        if data is not None:  # Problem-Tabelle: Issue
+            doc = self._doc_for(data)
+            return (doc, data.line) if doc else None
+        return None
+
+    def _selected_target(self):
+        t = self._last_table
+        return self._row_target(t, t.currentRow())
+
+    def edit_selected_line(self) -> None:
+        tgt = self._selected_target()
+        if tgt is None:
+            self.statusBar().showMessage("Bitte erst einen Clip oder ein Problem auswählen.")
+            return
+        self.edit_line(*tgt)
+
+    def edit_line(self, doc: backend.NotesDoc, line: int, new_text: str | None = None) -> bool:
+        """Eine Notizzeile ändern (wie ein Korrekturvorschlag: erst beim Speichern in die Datei)."""
+        if not (1 <= line <= len(doc.lines)):
+            return False
+        old = doc.lines[line - 1]
+        if new_text is None:
+            new_text, ok = QInputDialog.getText(
+                self, "Zeile bearbeiten", f"{self._src_label(doc.source)}, Zeile {line}:", text=old)
+            if not ok:
+                return False
+        new_text = new_text.replace("\r", " ").replace("\n", " ")
+        if new_text == old:
+            return False
+        self._apply({id(doc): [backend.Fix(line, old, new_text, f"Zeile {line} von Hand geändert")]})
+        self.statusBar().showMessage(f"Zeile {line} geändert – "
+                                     + ("„Speichern“ schreibt sie in die Datei." if doc.is_file else "im Freitext."))
+        return True
+
+    def _clip_at(self, doc: backend.NotesDoc, line: int):
+        for g in doc.groups:
+            for c in g.clips:
+                if c.line == line:
+                    return g, c
+        # Problem an einer Überschrift oder Notizzeile -> Gruppe davor
+        prev = None
+        for g in doc.groups:
+            if g.line <= line:
+                prev = g
+        return prev, None
+
+    def show_selected_in_player(self) -> None:
+        t = self._last_table
+        self.show_in_player_row(t, t.currentRow())
+
+    def show_in_player_row(self, table, r: int) -> bool:
+        tgt = self._row_target(table, r)
+        if tgt is None:
+            return False
+        group, clip = self._clip_at(*tgt)
+        if group is None:
+            self.statusBar().showMessage("Diese Zeile gehört zu keinem Video.")
+            return False
+        row = next((i for i, a in enumerate(self.assignments) if a.chosen is group), None)
+        if row is None:
+            self.statusBar().showMessage(f"Für {group.display_name} ist kein Video zugeordnet – "
+                                         "bitte im Tab „Zuordnung“ eins wählen.")
+            return False
+        self.open_in_player(row)
+        if clip is not None:
+            self._seek_when_loaded(max(0.0, float(min(clip.start, clip.end)) - 1.0))
+            idx = group.clips.index(clip)
+            self.player.clip_list.setCurrentRow(idx)
+            self.player.timeline.selected = idx
+            self.player.timeline.update()
+        return True
+
+    def _seek_when_loaded(self, seconds: float) -> None:
+        """Springen, sobald das Video geladen ist (vorher ignoriert QMediaPlayer die Position)."""
+        mp = self.player.player
+        self.player.seek(seconds)
+        if mp.mediaStatus() in (QMediaPlayer.LoadedMedia, QMediaPlayer.BufferedMedia):
+            return
+
+        def once(st):
+            if st in (QMediaPlayer.LoadedMedia, QMediaPlayer.BufferedMedia):
+                mp.mediaStatusChanged.disconnect(once)
+                self.player.seek(seconds)
+            elif st in (QMediaPlayer.InvalidMedia, QMediaPlayer.NoMedia):
+                mp.mediaStatusChanged.disconnect(once)
+        mp.mediaStatusChanged.connect(once)
+
     def _doc_for(self, issue) -> backend.NotesDoc | None:
         for d in self.docs:
             if issue in d.issues:
@@ -481,7 +600,7 @@ class MainWindow(QMainWindow):
             lines, rejected = backend.apply_fixes(d, fixes)
             rejected_all += rejected
             nd = backend.parse_text("\n".join(lines), d.source)
-            for attr in ("bom", "newline", "trailing_newline"):
+            for attr in ("bom", "newline", "trailing_newline", "encoding", "mtime_ns"):
                 if hasattr(d, attr):
                     setattr(nd, attr, getattr(d, attr))
             if d.is_file:
@@ -500,16 +619,11 @@ class MainWindow(QMainWindow):
         backups = []
         for d in self.docs:
             if d.source in self.dirty:
-                if self.notes_watcher.changed_since_load(d.source) and QMessageBox.question(
-                        self, "Datei wurde geändert",
-                        f"{Path(d.source).name} wurde inzwischen außerhalb der App geändert. Beim Speichern "
-                        "werden diese Änderungen überschrieben (die Sicherungskopie enthält sie). Trotzdem speichern?"
-                ) != QMessageBox.Yes:
-                    continue
                 try:
                     backups.append(backend.save_lines_with_backup(d, d.lines))
                 except OSError as e:
-                    QMessageBox.critical(self, "Speichern fehlgeschlagen", f"{d.source}: {e}")
+                    msg = str(e) if isinstance(e, backend.NotesFileError) else backend.describe_os_error(e, d.source)
+                    QMessageBox.critical(self, "Speichern fehlgeschlagen", msg)
                     return backups
                 self.notes_watcher.remember(d.source)
         self.dirty.clear()
@@ -618,10 +732,10 @@ class MainWindow(QMainWindow):
             reason = next((c.reason for c in a.candidates if c.group is a.chosen), "")
             if a.chosen is None:
                 reason = "Mehrere Gruppen passen – bitte wählen" if a.ambiguous else "Keine passende Gruppe gefunden"
-            reason = "; ".join([reason] + a.warnings)
+            reason = "; ".join(([f"NICHT SCHNEIDBAR: {a.info.error}"] if a.info.broken else []) + [reason] + a.warnings)
             t.setItem(r, 4, _item(reason, tip=reason))
             t.setItem(r, 5, self._clips_item(a.chosen))
-            bg = BG_ERROR if a.chosen is None else BG_WARN if a.ambiguous else None
+            bg = BG_ERROR if a.chosen is None or a.info.broken else BG_WARN if a.ambiguous else None
             for col in (0, 1, 2, 4, 5):
                 if bg:
                     t.item(r, col).setBackground(QBrush(bg))
@@ -754,6 +868,12 @@ class MainWindow(QMainWindow):
         plan = self.current_plan()
         if not plan.jobs:
             return
+        problems = backend.preflight(plan.jobs)
+        if problems and QMessageBox.warning(
+                self, "Vor dem Schneiden",
+                "Beim Prüfen der Zielordner ist aufgefallen:\n\n• " + "\n• ".join(problems)
+                + "\n\nTrotzdem starten?", QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
+            return
         self.log.clear()
         for s in plan.skipped:
             self.log.appendPlainText("ausgelassen: " + s)
@@ -779,7 +899,9 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"[{done}/{total}] {text}")
 
     def _cut_job_done(self, status: str, msg: str, job) -> None:
-        if status == "fehler":
+        if status == "fehler" and job is None:
+            self.log.appendPlainText(f"FEHLER: {msg}")
+        elif status == "fehler":
             self.log.appendPlainText(f"FEHLER {job.group.name} Clip {job.clip.nr} (Zeile {job.clip.line}): {msg}")
         elif status == "neu":
             self.log.appendPlainText(f"neu: {msg}")
@@ -883,8 +1005,12 @@ class MainWindow(QMainWindow):
             data = Path(doc.source).read_bytes()
         except OSError:
             return False
-        mine = doc.text().encode("utf-8")
-        if getattr(doc, "bom", False):
+        enc = getattr(doc, "encoding", None) or "utf-8"
+        try:
+            mine = doc.text().encode(enc)
+        except (UnicodeEncodeError, LookupError):
+            return False
+        if getattr(doc, "bom", False) and enc == "utf-8":
             mine = b"\xef\xbb\xbf" + mine
         return data == mine
 

@@ -17,6 +17,6 @@ jobs:
       - name: ffmpeg installieren
         run: choco install ffmpeg -y --no-progress
       - name: Abhängigkeiten
-        run: python -m pip install pyside6 pytest pytest-qt
+        run: python -m pip install pyside6 pytest pytest-qt hypothesis
       - name: Tests
         run: python -m pytest -q tests/gui

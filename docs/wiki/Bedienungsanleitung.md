@@ -94,7 +94,7 @@ So gehst du vor:
 - Was du gerade ausgewählt hast, bleibt ausgewählt. Der Player läuft weiter und zeigt die geänderten Clips sofort auf der Zeitleiste.
 - Neue Clips werden gleich grün markiert.
 - Speichern ohne echte Änderung löst nichts aus. Wenn die App selbst speichert (Korrekturen), liest sie die Datei nicht unnötig nochmal ein.
-- Hast du in der App Korrekturen übernommen, aber noch nicht gespeichert, liest sie die Datei **nicht** neu ein, damit nichts verloren geht. Die Statusleiste sagt dir das. Beim Speichern fragt die App nach, bevor sie fremde Änderungen überschreibt (die Sicherungskopie enthält sie trotzdem).
+- Hast du in der App Korrekturen übernommen, aber noch nicht gespeichert, liest sie die Datei **nicht** neu ein, damit nichts verloren geht. Die Statusleiste sagt dir das. Speichern verweigert die App dann, damit deine Änderungen aus dem anderen Programm nicht überschrieben werden. Lies in dem Fall neu ein.
 - Auch eine große Datei (über 20.000 Zeilen) ist in rund einer Sekunde neu eingelesen, die App bleibt dabei bedienbar.
 
 ## 5. Tab 2: Timestamps
