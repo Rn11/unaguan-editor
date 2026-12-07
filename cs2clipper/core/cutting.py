@@ -106,7 +106,10 @@ class CutJob:
             seek = max(0.0, self.start - 1.0)
             return base + ["-ss", f"{seek:.3f}", "-copyts", "-i", str(self.source),
                            "-map", "0:v:0", "-map", "0:a?",
-                           "-vf", f"trim=start={a:.6f}:end={b:.6f},setpts=PTS-STARTPTS",
+                           # fps: Zeitstempel auf das Bildraster der Quelle legen (MKV speichert nur
+                           # Millisekunden); sonst verwirft ffmpeg 7 bei MP4 das letzte Bild
+                           "-vf", f"trim=start={a:.6f}:end={b:.6f},setpts=PTS-STARTPTS"
+                                  + (f",fps=fps={src.frame_rate}:round=near" if src.frame_rate else ""),
                            "-af", f"atrim=start={a:.6f}:end={b:.6f},asetpts=PTS-STARTPTS",
                            "-fps_mode", "passthrough", *encoder_args(encoder or "libx264", opts),
                            # -t nur als Sicherheitsnetz, das genaue Ende setzt trim
@@ -156,6 +159,12 @@ class CutResult:
 class SourceInfo:
     video_start: float = 0.0    # start_time des Videostroms
     format_start: float = 0.0   # start_time der Datei (frühester Strom)
+    frame_rate: str = ""        # r_frame_rate des Videos, z.B. "60/1" ("" = unbekannt)
+
+
+def eval_fraction(fr: str) -> float:
+    a, b = fr.split("/")
+    return int(a) / int(b)
 
 
 _source_cache: dict[tuple[str, float], SourceInfo] = {}
@@ -179,12 +188,15 @@ def source_info(path: Path, ffprobe: str | Path) -> SourceInfo:
     info = SourceInfo()
     try:
         r = subprocess.run([str(ffprobe), "-v", "error", "-of", "json", "-show_entries",
-                            "format=start_time:stream=codec_type,start_time", str(path)],
+                            "format=start_time:stream=codec_type,start_time,r_frame_rate", str(path)],
                            capture_output=True, text=True, timeout=60, **subprocess_kwargs())
         data = json.loads(r.stdout or "{}")
         info.format_start = float(data.get("format", {}).get("start_time") or 0.0)
         v = next((st for st in data.get("streams", []) if st.get("codec_type") == "video"), {})
         info.video_start = float(v.get("start_time") or info.format_start)
+        fr = str(v.get("r_frame_rate") or "")
+        if re.fullmatch(r"[1-9]\d*/[1-9]\d*", fr) and eval_fraction(fr) <= 1000:
+            info.frame_rate = fr
     except (OSError, subprocess.TimeoutExpired, ValueError, TypeError):
         pass
     _source_cache[key] = info
