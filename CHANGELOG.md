@@ -5,6 +5,26 @@ automatisch als Release-Notiz auf GitHub übernommen. Bitte beim Erhöhen der
 Version in `pyproject.toml` hier einen Abschnitt ergänzen (für Nutzer verständlich,
 auf Deutsch). Fehlt er, erzeugt CI die Notiz aus den Commit-Titeln.
 
+## UNRELEASED
+
+**Neu**
+- Clip-Zeiten im Player korrigieren: Rand des Clips in der Zeitleiste ziehen, mit
+  Shift/Strg+Pfeiltasten um je eine Sekunde verschieben oder die Abspielposition übernehmen.
+  Die Änderung steht sofort in der Notizdatei (Sicherungskopie beim ersten Ändern, Rückgängig mit Strg+Z).
+- Neue Clips direkt beim Anschauen eintragen: I am Anfang, O am Ende drücken, Kommentar eingeben.
+  Die Zeile landet zeitlich passend im Abschnitt des Videos.
+- „Vielleicht“-Clips schnell sichten: Die App springt von Clip zu Clip, J behält ihn
+  (Klammern weg), N sortiert ihn aus (`x` davor, wird nie geschnitten), S hebt ihn für später auf.
+- VEGAS-Importliste: Nach dem Schneiden liegt je Video eine Liste im Clip-Ordner, die in VEGAS
+  über „Datei > Importieren > EDL-Textdatei“ alle Clips der Reihe nach auf die Zeitleiste legt.
+  Auf Wunsch auch ohne Schneiden direkt mit den Originalaufnahmen.
+- Zeitleiste im Player lässt sich zoomen (Mausrad, Z für den ausgewählten Clip).
+
+**Geändert**
+- Clips heißen jetzt `<Video>_<hh-mm-ss>_<Kommentar>`, z. B. `cs2_045_00-04-02_ace_auf_B.mkv`.
+  Nach Name sortiert stimmen sie mit der Reihenfolge der Aufnahme überein. Schon geschnittene
+  Clips mit altem Namen werden beim nächsten Lauf einmal unter dem neuen Namen erzeugt.
+
 ## 0.3.0
 
 **Neu**
