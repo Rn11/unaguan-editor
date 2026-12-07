@@ -1,13 +1,26 @@
 """Clips per ffmpeg schneiden.
 
-Standard: Stream-Copy (``-c copy``, ``-map 0:v:0 -map 0:a?`` = alle Tonspuren),
-blitzschnell, Clip beginnt evtl. 1-2 s früher (Keyframe). Optional ``accurate``:
-framegenau mit Neukodierung (H.264/AAC, alle Tonspuren). Puffer vor/nach dem
-Clip, größer bei ungefähren Zeiten (~). Vorhandene Clips werden übersprungen.
+Modi (``CutOptions.mode``):
+
+* ``auto`` (Standard): Stream-Copy (``-c copy``, alle Tonspuren), wenn der letzte
+  Keyframe höchstens ``max_preroll`` Sekunden vor dem Start liegt, sonst
+  framegenau neu kodieren. Bei Stream-Copy beginnt ein Clip immer am Keyframe
+  davor, bei OBS-Standardeinstellungen (Keyframe-Intervall "0" = auto) kann das
+  bis zu 8 s zu früh sein, darum entscheidet ``auto`` pro Clip.
+* ``copy``: immer Stream-Copy (schnell, Start bis zu einem Keyframe-Abstand früher).
+* ``accurate``: immer framegenau neu kodieren (H.264/AAC, alle Tonspuren),
+  mit Grafikkarte (NVENC/QSV/AMF), wenn vorhanden, sonst libx264.
+
+Gemessen (tests/core/test_cut_accuracy.py): framegenau trifft Start und Ende
+auf das Bild genau, Ton zu Bild < 2 ms, auch bei MKV-Quellen.
+Puffer vor/nach dem Clip, größer bei ungefähren Zeiten (~). Vorhandene Clips
+werden übersprungen.
 Export: ``<ausgabe>/<Videoname>/[vielleicht/]NN_m-ss_kommentar.ext``.
 """
 from __future__ import annotations
 
+import json
+import os
 import re
 import subprocess
 import threading
@@ -29,9 +42,18 @@ SKIP_NO_VIDEO = "kein_video"
 SKIP_BEYOND_END = "nach_videoende"
 
 
+MODE_AUTO = "auto"
+MODE_COPY = "copy"
+MODE_ACCURATE = "accurate"
+REENCODE_EXT = (".mp4", ".mkv", ".mov", ".m4v")
+
+
 @dataclass
 class CutOptions:
-    accurate: bool = False            # framegenau (neu kodieren), langsamer
+    accurate: bool = False            # True = immer framegenau (überschreibt mode)
+    mode: str = MODE_AUTO             # auto | copy | accurate
+    max_preroll: float = 1.0          # auto: so viel früher darf ein kopierter Clip beginnen
+    encoder: str = "auto"             # auto (GPU wenn möglich) | libx264 | h264_nvenc | h264_qsv | h264_amf
     buffer: float = 1.0               # Sekunden Puffer vor/nach dem Clip
     buffer_approx: float = 3.0        # Puffer bei ~-Zeiten
     include_optional: bool = True     # [ ]-Clips schneiden (in Unterordner)
@@ -41,6 +63,10 @@ class CutOptions:
     output_root: Path | None = None   # Standard: <Ordner des Videos>/clips
     crf: int = 18
     preset: str = "veryfast"
+
+    @property
+    def effective_mode(self) -> str:
+        return MODE_ACCURATE if self.accurate else self.mode
 
 
 @dataclass
@@ -54,18 +80,34 @@ class CutJob:
     accurate: bool
     warnings: list[str] = field(default_factory=list)
 
-    def command(self, ffmpeg: str | Path, tmp_output: Path | None = None, opts: CutOptions | None = None) -> list[str]:
+    def command(self, ffmpeg: str | Path, tmp_output: Path | None = None, opts: CutOptions | None = None,
+                *, accurate: bool | None = None, encoder: str | None = None,
+                src: "SourceInfo | None" = None, copy_seek: float | None = None) -> list[str]:
         opts = opts or CutOptions()
-        cmd = [str(ffmpeg), "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
-               "-ss", f"{self.start:.3f}", "-i", str(self.source), "-t", f"{self.duration:.3f}",
-               "-map", "0:v:0", "-map", "0:a?"]
-        if self.accurate:
-            cmd += ["-c:v", "libx264", "-crf", str(opts.crf), "-preset", opts.preset,
-                    "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k"]
-        else:
-            cmd += ["-c", "copy", "-avoid_negative_ts", "make_zero"]
-        cmd.append(str(tmp_output or self.output))
-        return cmd
+        accurate = self.accurate if accurate is None else accurate
+        src = src or SourceInfo()
+        out = str(tmp_output or self.output)
+        base = [str(ffmpeg), "-hide_banner", "-nostdin", "-loglevel", "error", "-y"]
+        if accurate:
+            # Grob vorspulen, dann per trim/atrim auf absolute Zeitstempel schneiden
+            # (-copyts). So bleiben Bild und alle Tonspuren auf die Millisekunde
+            # synchron, auch wenn der Ton in der Quelle früher beginnt (MKV/AAC).
+            a = src.video_start + self.start
+            b = a + self.duration
+            seek = max(0.0, self.start - 1.0)
+            return base + ["-ss", f"{seek:.3f}", "-copyts", "-i", str(self.source),
+                           "-map", "0:v:0", "-map", "0:a?",
+                           "-vf", f"trim=start={a:.6f}:end={b:.6f},setpts=PTS-STARTPTS",
+                           "-af", f"atrim=start={a:.6f}:end={b:.6f},asetpts=PTS-STARTPTS",
+                           *encoder_args(encoder or "libx264", opts),
+                           "-c:a", "aac", "-b:a", "192k", out]
+        # Stream-Copy: ffmpeg beginnt am Keyframe vor dem Sprungziel. ``copy_seek`` (aus
+        # run_job) zielt knapp hinter den gewünschten Keyframe, weil ffmpeg bei MKV
+        # sonst oft einen ganzen Keyframe-Abstand zu früh landet. -t zählt ab Sprungziel.
+        seek = self.start if copy_seek is None else copy_seek
+        dur = self.start + self.duration - seek
+        return base + ["-ss", f"{seek:.4f}", "-i", str(self.source), "-t", f"{dur:.3f}",
+                       "-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-avoid_negative_ts", "make_zero", out]
 
 
 @dataclass
@@ -92,6 +134,118 @@ class CutResult:
     job: CutJob
     ok: bool
     error: str = ""
+    accurate: bool = False   # wurde neu kodiert?
+    note: str = ""           # z.B. warum neu kodiert wurde
+    preroll: float | None = None  # auto/copy: so viel früher beginnt der kopierte Clip
+
+
+# --------------------------------------------------------------------------- Quelle, Keyframes, Encoder
+
+
+@dataclass
+class SourceInfo:
+    video_start: float = 0.0    # start_time des Videostroms
+    format_start: float = 0.0   # start_time der Datei (frühester Strom)
+
+
+_source_cache: dict[tuple[str, float], SourceInfo] = {}
+
+
+def _ffprobe_for(ffmpeg: str | Path) -> str:
+    p = Path(str(ffmpeg))
+    cand = p.with_name(p.name.replace("ffmpeg", "ffprobe"))
+    if p.parent != Path(".") and cand.exists():
+        return str(cand)
+    return str(require_tool("ffprobe"))
+
+
+def source_info(path: Path, ffprobe: str | Path) -> SourceInfo:
+    try:
+        key = (str(path), path.stat().st_mtime)
+    except OSError:
+        return SourceInfo()
+    if key in _source_cache:
+        return _source_cache[key]
+    info = SourceInfo()
+    try:
+        r = subprocess.run([str(ffprobe), "-v", "error", "-of", "json", "-show_entries",
+                            "format=start_time:stream=codec_type,start_time", str(path)],
+                           capture_output=True, text=True, timeout=60, **subprocess_kwargs())
+        data = json.loads(r.stdout or "{}")
+        info.format_start = float(data.get("format", {}).get("start_time") or 0.0)
+        v = next((st for st in data.get("streams", []) if st.get("codec_type") == "video"), {})
+        info.video_start = float(v.get("start_time") or info.format_start)
+    except (OSError, subprocess.TimeoutExpired, ValueError, TypeError):
+        pass
+    _source_cache[key] = info
+    return info
+
+
+def keyframes_around(path: Path, t: float, ffprobe: str | Path, before: float = 30.0,
+                     after: float = 10.0) -> tuple[float | None, float | None]:
+    """Letzter Keyframe <= ``t`` und erster danach (Quell-Zeitstempel), je None wenn unbekannt."""
+    lo = max(0.0, t - before)
+    try:
+        r = subprocess.run([str(ffprobe), "-v", "error", "-select_streams", "v:0",
+                            "-read_intervals", f"{lo:.3f}%{t + after:.3f}",
+                            "-show_entries", "packet=pts_time,flags", "-of", "csv=p=0", str(path)],
+                           capture_output=True, text=True, timeout=60, **subprocess_kwargs())
+    except (OSError, subprocess.TimeoutExpired):
+        return None, None
+    prev = nxt = None
+    for line in r.stdout.splitlines():
+        parts = line.strip().split(",")
+        if len(parts) < 2 or "K" not in parts[1]:
+            continue
+        try:
+            pts = float(parts[0])
+        except ValueError:
+            continue
+        if pts <= t + 1e-3:
+            if prev is None or pts > prev:
+                prev = pts
+        elif nxt is None or pts < nxt:
+            nxt = pts
+    return prev, nxt
+
+
+GPU_ENCODERS = ("h264_nvenc", "h264_qsv", "h264_amf")
+_encoder_cache: dict[str, str] = {}
+
+
+def encoder_args(name: str, opts: CutOptions) -> list[str]:
+    if name == "h264_nvenc":
+        return ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", str(opts.crf + 1), "-b:v", "0",
+                "-pix_fmt", "yuv420p"]
+    if name == "h264_qsv":
+        return ["-c:v", "h264_qsv", "-global_quality", str(opts.crf + 2), "-pix_fmt", "nv12"]
+    if name == "h264_amf":
+        return ["-c:v", "h264_amf", "-quality", "quality", "-rc", "cqp", "-qp_i", str(opts.crf),
+                "-qp_p", str(opts.crf + 2), "-qp_b", str(opts.crf + 4), "-pix_fmt", "nv12"]
+    return ["-c:v", "libx264", "-crf", str(opts.crf), "-preset", opts.preset, "-pix_fmt", "yuv420p"]
+
+
+def pick_encoder(ffmpeg: str | Path, wanted: str = "auto") -> str:
+    """Erster funktionierender GPU-Encoder (Probe-Kodierung), sonst libx264.
+    ``CS2CLIPPER_ENCODER`` erzwingt einen Encoder."""
+    wanted = os.environ.get("CS2CLIPPER_ENCODER") or wanted
+    if wanted != "auto":
+        return wanted
+    key = str(ffmpeg)
+    if key not in _encoder_cache:
+        _encoder_cache[key] = "libx264"
+        for enc in GPU_ENCODERS:
+            try:
+                r = subprocess.run([str(ffmpeg), "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+                                    "color=c=gray:s=320x240:r=30:d=0.2", *encoder_args(enc, CutOptions()),
+                                    "-f", "null", "-"], capture_output=True, timeout=20,
+                                   stdin=subprocess.DEVNULL, **subprocess_kwargs())
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+            if r.returncode == 0:
+                _encoder_cache[key] = enc
+                break
+    return _encoder_cache[key]
 
 
 _SAFE_RE = re.compile(r"[^\w\- ]+", re.UNICODE)
@@ -147,7 +301,8 @@ def plan_group(group: VideoGroup, video: VideoFile | Path | None, opts: CutOptio
             skipped.append(Skipped(group, c, SKIP_OPTIONAL, "nur vielleicht ([ ])"))
             continue
         sub = folder / opts.optional_subdir if c.optional else folder
-        ext = ".mp4" if opts.accurate else (vf.path.suffix or ".mkv")
+        mode = opts.effective_mode
+        ext = ".mp4" if mode == MODE_ACCURATE else (vf.path.suffix or ".mkv")
         out = sub / (clip_filename(c) + ext)
         if out.exists() and not opts.overwrite:
             skipped.append(Skipped(group, c, SKIP_EXISTS, "Clip existiert schon", out))
@@ -166,7 +321,7 @@ def plan_group(group: VideoGroup, video: VideoFile | Path | None, opts: CutOptio
                 if c.end > vf.duration + 1:
                     warnings.append(f"Ende {fmt(c.end)} hinter Videoende ({fmt(vf.duration)}), gekürzt")
                 end = vf.duration
-        jobs.append(CutJob(group, c, vf.path, out, start, end - start, opts.accurate, warnings))
+        jobs.append(CutJob(group, c, vf.path, out, start, end - start, mode == MODE_ACCURATE, warnings))
     return CutPlan(jobs, skipped)
 
 
@@ -181,18 +336,12 @@ def plan(matches: Iterable[GroupMatch], opts: CutOptions | None = None) -> CutPl
     return CutPlan(jobs, skipped)
 
 
-def run_job(job: CutJob, ffmpeg: str | Path | None = None, opts: CutOptions | None = None,
-            cancel: threading.Event | None = None) -> CutResult:
-    """Schneidet einen Clip. Schreibt erst ``*.teil.ext`` und benennt bei Erfolg um."""
-    ff = ffmpeg or require_tool("ffmpeg")
-    job.output.parent.mkdir(parents=True, exist_ok=True)
-    tmp = job.output.with_name(job.output.stem + ".teil" + job.output.suffix)
-    cmd = job.command(ff, tmp, opts)
+def _run_ffmpeg(cmd: list[str], tmp: Path, cancel: threading.Event | None) -> tuple[bool, str]:
     try:
         proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                                 stdin=subprocess.DEVNULL, **subprocess_kwargs())
     except OSError as e:
-        return CutResult(job, False, f"ffmpeg konnte nicht gestartet werden: {e}")
+        return False, f"ffmpeg konnte nicht gestartet werden: {e}"
     err = b""
     while True:
         try:
@@ -203,13 +352,60 @@ def run_job(job: CutJob, ffmpeg: str | Path | None = None, opts: CutOptions | No
                 proc.kill()
                 proc.communicate()
                 tmp.unlink(missing_ok=True)
-                return CutResult(job, False, "abgebrochen")
+                return False, "abgebrochen"
     if proc.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
-        tmp.replace(job.output)
-        return CutResult(job, True)
+        return True, ""
     tmp.unlink(missing_ok=True)
     msg = err.decode("utf-8", "replace").strip() or f"ffmpeg Rückgabewert {proc.returncode}"
-    return CutResult(job, False, msg[-2000:])
+    return False, msg[-2000:]
+
+
+def run_job(job: CutJob, ffmpeg: str | Path | None = None, opts: CutOptions | None = None,
+            cancel: threading.Event | None = None) -> CutResult:
+    """Schneidet einen Clip. Schreibt erst ``*.teil.ext`` und benennt bei Erfolg um.
+
+    Im Modus ``auto`` wird pro Clip geprüft, wie weit der Keyframe vor dem Start
+    liegt; liegt er weiter als ``max_preroll`` davor, wird framegenau kodiert.
+    """
+    opts = opts or CutOptions()
+    ff = ffmpeg or require_tool("ffmpeg")
+    try:
+        fp = _ffprobe_for(ff)
+    except Exception:  # ffprobe fehlt: ohne Keyframe-Prüfung weiter
+        fp = None
+    src = source_info(job.source, fp) if fp else SourceInfo()
+    mode = MODE_ACCURATE if job.accurate else opts.effective_mode
+    accurate = mode == MODE_ACCURATE
+    note, preroll, seek = "", None, None
+    if not accurate and fp:
+        want = src.video_start + job.start          # gewünschter Start (Quell-Zeitstempel)
+        kf, nxt = keyframes_around(job.source, want, fp)
+        if kf is not None:
+            preroll = max(0.0, want - kf)
+            gap = (nxt - kf) if nxt is not None else 1.0
+            # knapp hinter den Keyframe zielen (nie bis zum nächsten), in ffmpeg-Zeit umrechnen
+            seek = max(0.0, kf + min(0.25, gap / 2) - src.format_start)
+            if mode == MODE_AUTO and preroll > opts.max_preroll + 1e-3:
+                accurate = True
+                note = (f"framegenau kodiert, weil der letzte Keyframe {preroll:.1f} s vor dem Start liegt "
+                        f"(Kopieren hätte den Clip so viel früher beginnen lassen)")
+            elif preroll > 0.05:
+                note = f"beginnt {preroll:.1f} s früher (Keyframe)"
+    if accurate and job.output.suffix.lower() not in REENCODE_EXT:
+        job.output = job.output.with_suffix(".mkv")
+    job.output.parent.mkdir(parents=True, exist_ok=True)
+    tmp = job.output.with_name(job.output.stem + ".teil" + job.output.suffix)
+    encoder = pick_encoder(ff, opts.encoder) if accurate else None
+    ok, err = _run_ffmpeg(job.command(ff, tmp, opts, accurate=accurate, encoder=encoder, src=src,
+                                       copy_seek=None if accurate else seek), tmp, cancel)
+    if not ok and accurate and encoder != "libx264" and err != "abgebrochen":
+        # GPU-Encoder hat versagt (Treiber, Auflösung, Sitzungen): mit CPU wiederholen
+        _encoder_cache[str(ff)] = "libx264"
+        ok, err = _run_ffmpeg(job.command(ff, tmp, opts, accurate=True, encoder="libx264", src=src), tmp, cancel)
+    if ok:
+        tmp.replace(job.output)
+        return CutResult(job, True, accurate=accurate, note=note, preroll=None if accurate else preroll)
+    return CutResult(job, False, err, accurate=accurate, note=note)
 
 
 def run_jobs(jobs: Iterable[CutJob], *, ffmpeg: str | Path | None = None, opts: CutOptions | None = None,

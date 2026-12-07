@@ -136,7 +136,8 @@ Hier kannst du dir die Stellen ansehen, bevor du schneidest.
 
 - **Puffer vor/nach jedem Clip**: Standard 1 Sekunde. So beginnt und endet der Clip nicht abrupt.
 - **Puffer bei ungefähren Zeiten (~)**: Standard 3 Sekunden.
-- **Framegenau schneiden**: Der Schnitt ist dann genauer, dauert aber deutlich länger. Nur bei Bedarf aktivieren.
+- **Immer framegenau schneiden**: Normalerweise aus lassen. Die App kopiert Clips dann blitzschnell und ohne Qualitätsverlust. Weil ein kopierter Clip nur an einem Keyframe beginnen kann, prüft sie bei jedem Clip, wie weit der letzte Keyframe vor dem Start liegt. Ist das mehr als 1 Sekunde, wird nur dieser Clip framegenau neu kodiert (mit der Grafikkarte, wenn möglich). Mit Haken wird jeder Clip framegenau neu kodiert.
+  - Tipp für OBS: Unter *Einstellungen → Ausgabe → Aufnahme* das **Keyframe-Intervall auf 1 oder 2 s** stellen (statt 0 = automatisch, das sind oft 4 bis 8 Sekunden). Dann kann fast jeder Clip kopiert werden und das Schneiden geht viel schneller.
 - **„Vielleicht“-Clips [ ] mitschneiden**: Standardmäßig an. Sie landen im Unterordner `vielleicht`.
 - **Zielordner**: Leer lassen, dann liegen die Clips im Ordner `clips` neben dem jeweiligen Video. Mit **Wählen …** kannst du einen anderen Ordner nehmen.
 
@@ -164,7 +165,7 @@ Schau in Tab 2 nach. Rote Zeilen werden nicht geschnitten. Die Spalte **Hinweis*
 Die Notiz hat keinen passenden Videonamen. Prüfe, ob der Name in der Notiz (`cs2_004:`) zum Dateinamen passt.
 
 **Ein Clip liegt zu weit vorne oder hinten**
-Erhöhe den Puffer in Tab 5 oder schalte **Framegenau schneiden** ein. Prüfe die Zeit im Player (Tab 4).
+Prüfe die Zeit im Player (Tab 4). Ein kopierter Clip darf höchstens 1 Sekunde früher beginnen (Keyframe), framegenau kodierte Clips treffen Start und Ende auf das Bild genau. Wenn du exakt geschnittene Clips brauchst, setze den Haken bei **Immer framegenau schneiden**.
 
 **Die App hängt beim Einlesen großer Videos**
 Lange Videos brauchen beim Lesen der Länge etwas Zeit. Warte, bis die Statusleiste fertig meldet.

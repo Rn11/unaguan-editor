@@ -147,5 +147,5 @@ def run_job(job: CutJob, opts: CutOptions, cancel: threading.Event | None = None
     except tools.ToolNotFound as e:
         return "fehler", str(e)
     if r.ok:
-        return "neu", str(job.output)
+        return "neu", str(job.output) + (f"  ({r.note})" if r.note else "")
     return ("abgebrochen" if r.error == "abgebrochen" else "fehler"), r.error
