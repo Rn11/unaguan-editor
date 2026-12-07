@@ -28,7 +28,7 @@ jobs:
       - name: Tests
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m pytest -q tests/test_selftest.py
+        run: python -m pytest -q tests/test_selftest.py tests/test_release_notes.py
       - name: Version bestimmen
         id: ver
         # Tag v* -> Version aus dem Tag. Push auf main -> Version aus pyproject.toml;
@@ -82,6 +82,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
           path: out
@@ -93,13 +95,17 @@ jobs:
           ls -la out
           tag="v${{ needs.build.outputs.version }}"
           repo="${{ github.repository }}"
+          prev=$(git tag --list 'v*' --sort=-v:refname | grep -vx "$tag" | head -1 || true)
+          python3 scripts/release_notes.py "${{ needs.build.outputs.version }}" $prev > notes.md
+          cat notes.md
           if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then
             # Release wurde z. B. von Hand in der GitHub-Oberfläche angelegt: nur Dateien anhängen
             gh release upload "$tag" out/* --repo "$repo" --clobber
+            gh release edit "$tag" --repo "$repo" --notes-file notes.md
           else
             gh release create "$tag" out/* --repo "$repo" --target "${{ github.sha }}" \
               --title "CS2 Clipper $tag" \
-              --notes "Windows: **CS2Clipper-Setup-*.exe** herunterladen und ausführen (installiert ohne Adminrechte). Alternativ das ZIP entpacken und CS2Clipper.exe starten. ffmpeg 7.1.1 ist enthalten." \
+              --notes-file notes.md \
               $([[ "$tag" == v0.* ]] && echo --prerelease)
           fi
       - name: Discord benachrichtigen
@@ -110,3 +116,25 @@ jobs:
           base="https://github.com/${{ github.repository }}/releases"
           tag="v${{ needs.build.outputs.version }}"
           scripts/discord_notify.sh "CS2 Clipper ${tag} ist da: ${base}/download/${tag}/${setup} (alle Dateien: ${base}/tag/${tag})"
+
+  # Hält die Release-Notizen aller vorhandenen Releases mit CHANGELOG.md synchron
+  # (füllt auch ältere Releases nach, wenn ihr Abschnitt geändert wird).
+  sync-notes:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Release-Notizen aus CHANGELOG.md übernehmen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for v in $(python3 scripts/release_notes.py --list); do
+            if gh release view "v$v" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+              python3 scripts/release_notes.py "$v" > notes.md
+              gh release edit "v$v" --repo "${{ github.repository }}" --notes-file notes.md
+              echo "v$v aktualisiert"
+            fi
+          done

@@ -1,0 +1,54 @@
+# Änderungen
+
+Jede Version hat hier einen Abschnitt `## <Version>`. Der Text wird beim Release
+automatisch als Release-Notiz auf GitHub übernommen. Bitte beim Erhöhen der
+Version in `pyproject.toml` hier einen Abschnitt ergänzen (für Nutzer verständlich,
+auf Deutsch). Fehlt er, erzeugt CI die Notiz aus den Commit-Titeln.
+
+## 0.1.0
+
+Erste richtig nutzbare Version, nach einem kompletten Testdurchlauf mit echten
+Mengen (über 4.000 Clips in einer Notizdatei).
+
+**Neu**
+- Videos, Ordner und Notizdateien lassen sich per Drag & Drop ins Fenster ziehen.
+- Bedienungsanleitung mit Screenshots (im Repo unter `docs/wiki/`).
+
+**Verbessert**
+- Freitext mit eigenem Videonamen (z. B. `aufnahme_abend:`) wird jetzt als Name erkannt.
+  Kurze Notizen wie `ok:` bleiben Notizen.
+- Steht derselbe Videoname in zwei Notizdateien, wird nicht mehr still überschrieben:
+  Die App zeigt beide zur Auswahl (gelb) und sagt, in welchen Dateien er steht.
+- Vorschläge für ein nicht zugeordnetes Video zeigen keine Gruppen mehr oben an,
+  die schon zu einem anderen Video gehören.
+- Deutlich schneller beim Einlesen und Zuordnen großer Notizdateien
+  (rund 22.000 Zeilen in etwa 2,5 Sekunden).
+
+## 0.0.2
+
+Technisches Update, für Nutzer ändert sich nichts.
+
+- Neue Versionen werden jetzt automatisch veröffentlicht, sobald sie fertig sind,
+  inklusive Installer, ZIP und Discord-Nachricht.
+
+## 0.0.1
+
+Erste Testversion von CS2 Clipper.
+
+**Funktionen**
+- Videos (einzeln oder ganzer Ordner) und Timestamp-Notizen (Dateien oder Freitext) einlesen.
+- Fehler in den Notizen finden, zum Beispiel Tippfehler im Namen, doppelte Namen,
+  Ende vor Start oder Zahlendreher, jeweils mit Korrekturvorschlag. Korrekturen
+  werden nur mit Sicherungskopie in die Notizdatei geschrieben.
+- Videos automatisch den Notiz-Abschnitten zuordnen, über den Dateinamen oder
+  die Videolänge. Unklare Fälle sind gelb markiert, fehlende rot.
+- Eingebauter Player mit Tonspurwahl und einer Zeitleiste, auf der alle Clips
+  markiert sind. Ein Klick springt zum Clip.
+- Clips schneiden: verlustfrei mit allen Tonspuren oder framegenau, mit Puffer
+  vor und nach dem Clip. Läuft im Hintergrund mit Fortschritt und Abbrechen.
+  Schon vorhandene Clips werden übersprungen, Stern-Videos standardmäßig auch
+  (per Schalter einbeziehbar).
+- Übersicht als CSV, Listen für LosslessCut und eine Problemliste.
+
+**Installation**
+- `CS2Clipper-Setup-0.0.1.exe` installiert ohne Adminrechte. ffmpeg ist schon dabei.
