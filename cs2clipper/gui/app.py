@@ -17,6 +17,8 @@ def main(argv: list[str] | None = None) -> int:
     if setup_logging():
         log.info("CS2 Clipper %s gestartet", __version__)
     win = MainWindow()
+    if "--neu" not in (sys.argv if argv is None else argv):
+        win.restore_session()       # letzte Sitzung (Dateien, Optionen, Fenstergröße)
     win.show()
     return app.exec()
 

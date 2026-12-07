@@ -5,7 +5,7 @@ automatisch als Release-Notiz auf GitHub übernommen. Bitte beim Erhöhen der
 Version in `pyproject.toml` hier einen Abschnitt ergänzen (für Nutzer verständlich,
 auf Deutsch). Fehlt er, erzeugt CI die Notiz aus den Commit-Titeln.
 
-## 0.2.2
+## 0.3.1
 
 Schnitte nachgemessen und genauer gemacht: Testvideos mit eingeblendeter Bildnummer und Piepsern
 auf mehreren Tonspuren zeigen jetzt automatisch bei jedem Update, dass der richtige Abschnitt
@@ -22,6 +22,20 @@ geschnitten wird und der Ton passt (H.264 und HEVC, MKV und MP4, wie aus OBS).
 - Framegenau nutzt die Grafikkarte (NVIDIA, Intel, AMD), wenn möglich, und sonst den Prozessor.
 - Nach dem Schneiden gibt es einen Tipp, wenn das Keyframe-Intervall in OBS sehr groß ist
   (Einstellung „1 oder 2 s“ macht das Schneiden viel schneller).
+
+## 0.3.0
+
+**Neu**
+- Die App merkt sich die letzte Sitzung: Videos, Notizdateien, Freitext, Zielordner,
+  alle Optionen, deine Auswahl in Tab 3, die offene Seite sowie Größe und Position des
+  Fensters. Beim nächsten Start ist alles wieder da und eingelesen. Fehlt inzwischen eine
+  Datei, sagt die App freundlich welche und lädt den Rest trotzdem.
+- Neues Menü „Datei“ mit „Neue Sitzung (alles leeren)“ und „Sitzung beim Beenden merken“.
+- Notizdateien werden automatisch neu eingelesen, sobald du sie in einem anderen
+  Programm speicherst (abschaltbar in Tab 1). Auswahl, Scroll-Position und Player bleiben
+  dabei, wo sie sind, und die App bleibt bedienbar. Bei rund 20.000 Zeilen dauert das
+  etwa eine Sekunde. Speichern ohne Änderung oder Speichern durch die App selbst löst
+  nichts aus. Ungespeicherte Korrekturen werden nie überschrieben.
 
 ## 0.2.1
 

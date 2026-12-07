@@ -29,11 +29,20 @@ def fingerprint(group: VideoGroup, clip: Clip) -> str:
     return f"{vkey(group.name)}|{clip.start}|{clip.end}"
 
 
+def _prints(groups: Iterable[VideoGroup]):
+    """(clip, fingerprint) für alle Clips; der Videoname wird nur einmal pro Gruppe normalisiert."""
+    for g in groups:
+        k = vkey(g.name)
+        for c in g.clips:
+            yield c, f"{k}|{c.start}|{c.end}"
+
+
 class KnownClips:
     def __init__(self, baseline: set[str] | None, stored: set[str] | None = None):
         # baseline: Stand beim Start (None = erster Lauf). stored: was auf der Platte steht.
         self.baseline = baseline
         self.stored = set(stored if stored is not None else baseline or ())
+        self._saved = False     # in diesem Lauf schon geschrieben?
 
     @property
     def first_run(self) -> bool:
@@ -52,12 +61,19 @@ class KnownClips:
 
     def new_clips(self, groups: Iterable[VideoGroup]) -> set[int]:
         """ids der neuen Clips (``id(clip)``), damit die GUI schnell nachschlagen kann."""
-        return {id(c) for g in groups for c in g.clips if self.is_new(g, c)}
+        if self.baseline is None:
+            return set()
+        base = self.baseline
+        return {id(c) for c, fp in _prints(groups) if fp not in base}
 
     def remember(self, groups: Iterable[VideoGroup]) -> bool:
         """Aktuelle Clips zum gespeicherten Stand hinzufügen (der Vergleichsstand bleibt)."""
-        self.stored |= {fingerprint(g, c) for g in groups for c in g.clips}
-        return state.write_json(KNOWN_FILE, {"version": VERSION, "clips": sorted(self.stored)})
+        before = len(self.stored)
+        self.stored |= {fp for _c, fp in _prints(groups)}
+        if self._saved and len(self.stored) == before:
+            return True         # nichts Neues, nicht erneut schreiben (wichtig beim Live-Neueinlesen)
+        self._saved = state.write_json(KNOWN_FILE, {"version": VERSION, "clips": sorted(self.stored)})
+        return self._saved
 
     def mark_all_seen(self, groups: Iterable[VideoGroup]) -> bool:
         """Alles Aktuelle als bekannt markieren, auch für den laufenden Vergleich."""
