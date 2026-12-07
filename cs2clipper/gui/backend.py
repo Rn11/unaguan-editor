@@ -194,7 +194,7 @@ def run_job(job: CutJob, opts: CutOptions, cancel: threading.Event | None = None
     except Exception as e:  # noqa: BLE001
         return "fehler", f"Unerwarteter Fehler: {e}"
     if r.ok:
-        return "neu", str(job.output)
+        return "neu", str(job.output) + (f"  ({r.note})" if r.note else "")
     if r.error == "abgebrochen":
         return "abgebrochen", r.error
     return "fehler", explain_ffmpeg_error(r.error, job)
@@ -216,7 +216,7 @@ _FFMPEG_ERRORS = [
     (r"No such file or directory",
      "Datei oder Ordner nicht gefunden – wurde das Video verschoben oder das Laufwerk getrennt?"),
     (r"Could not write header|Invalid argument.*\.(mp4|mkv)|codec not currently supported in container",
-     "Dieses Videoformat passt nicht in die Zieldatei. Tipp: „Framegenau schneiden“ aktivieren "
+     "Dieses Videoformat passt nicht in die Zieldatei. Tipp: „Immer framegenau schneiden“ aktivieren "
      "(kodiert als MP4 neu)."),
 ]
 

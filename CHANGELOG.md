@@ -5,6 +5,26 @@ automatisch als Release-Notiz auf GitHub übernommen. Bitte beim Erhöhen der
 Version in `pyproject.toml` hier einen Abschnitt ergänzen (für Nutzer verständlich,
 auf Deutsch). Fehlt er, erzeugt CI die Notiz aus den Commit-Titeln.
 
+## 0.4.1
+
+Schnitte nachgemessen und genauer gemacht: Testvideos mit eingeblendeter Bildnummer und Piepsern
+auf mehreren Tonspuren zeigen jetzt automatisch bei jedem Update, dass der richtige Abschnitt
+geschnitten wird und der Ton passt (H.264 und HEVC, MKV und MP4, wie aus OBS).
+
+**Verbessert**
+- Neuer Standard beim Schneiden: Clips werden weiter blitzschnell kopiert. Liegt der letzte Keyframe
+  aber mehr als 1 Sekunde vor dem Start, wird nur dieser Clip framegenau neu kodiert. Vorher konnte
+  ein Clip bei OBS-Standardeinstellungen bis zu 8 Sekunden zu früh beginnen.
+- Framegenau trifft Start und Ende jetzt aufs Bild genau, und der Ton liegt auch bei MKV-Aufnahmen
+  exakt auf dem Bild (vorher etwa 13 ms versetzt und ein Bild zu kurz).
+- Bei MKV-Aufnahmen begann ein kopierter Clip manchmal einen ganzen Keyframe-Abstand zu früh,
+  obwohl genau am Start ein Keyframe lag. Behoben.
+- Framegenau nutzt die Grafikkarte (NVIDIA, Intel, AMD), wenn möglich, und sonst den Prozessor.
+- Nach dem Schneiden gibt es einen Tipp, wenn das Keyframe-Intervall in OBS sehr groß ist
+  (Einstellung „1 oder 2 s“ macht das Schneiden viel schneller).
+- VEGAS-Importliste: Kopierte Clips, die etwas früher am Keyframe beginnen, werden in VEGAS
+  genau ab dem gewünschten Start eingesetzt und nicht mehr am Ende abgeschnitten.
+
 ## 0.4.0
 
 **Neu**

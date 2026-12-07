@@ -41,14 +41,15 @@ class VegasEvent:
 def events_from_jobs(jobs: Iterable[CutJob], mode: str = "clips") -> list[VegasEvent]:
     """Ereignisse aus Schnittaufträgen, sortiert nach Video und Startzeit.
 
-    ``mode="clips"``: die Clipdatei ab 0; ``mode="original"``: das Quellvideo ab ``job.start``.
+    ``mode="clips"``: die Clipdatei ab ``job.preroll`` (kopierte Clips beginnen am Keyframe vor
+    dem Start, dieser Vorlauf wird übersprungen); ``mode="original"``: das Quellvideo ab ``job.start``.
     """
     if mode not in ("clips", "original"):
         raise ValueError(f"unbekannter Modus: {mode}")
     out = []
     for j in sorted(jobs, key=lambda j: (str(j.source).lower(), j.start, j.clip.line)):
         if mode == "clips":
-            out.append(VegasEvent(j.output, 0.0, j.duration, j.output.stem))
+            out.append(VegasEvent(j.output, getattr(j, "preroll", 0.0), j.duration, j.output.stem))
         else:
             out.append(VegasEvent(j.source, j.start, j.duration, j.output.stem))
     return out

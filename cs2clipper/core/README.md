@@ -69,16 +69,26 @@ suggest_groups_for_video(video, groups)       # umgekehrt: passende Gruppen zu e
 ## Schneiden (`cutting.py`)
 
 ```python
-opts = CutOptions(accurate=False, buffer=1.0, buffer_approx=3.0, include_optional=True,
+opts = CutOptions(mode="auto", max_preroll=1.0, encoder="auto", buffer=1.0, buffer_approx=3.0, include_optional=True,
                   include_starred=False, overwrite=False, output_root=None)  # None -> <Videoordner>/clips
 plan = plan(result.matches, opts)             # oder plan_group(group, video, opts, clips=None)
 plan.jobs: list[CutJob]                       # source, output, start, duration, warnings
 plan.skipped: list[Skipped]                   # reason: vorhanden/stern/vielleicht/aussortiert/ungueltig/doppelt/kein_video/nach_videoende
 results = run_jobs(plan.jobs, opts=opts, progress=lambda i, n, res: ..., cancel=threading.Event())
 ```
-Ausgabe: `clips/<Videoname>/<Videoname>_hh-mm-ss_kommentar.ext` (sortierbar, gleiche Namen bekommen `_2`), `[ ]`-Clips in `vielleicht/`. Stream-Copy behält
-alle Tonspuren (`-map 0:v:0 -map 0:a?`); `accurate=True` kodiert neu (H.264/AAC, .mp4). Es wird erst
+Ausgabe: `clips/<Videoname>/<Videoname>_hh-mm-ss_kommentar.ext` (sortierbar, gleiche Namen bekommen `_2`), `[ ]`-Clips in `vielleicht/`. Es wird erst
 in `*.teil.ext` geschrieben und bei Erfolg umbenannt, daher sind vorhandene Clips immer vollständig.
+
+Modi: `auto` (Standard) kopiert (Stream-Copy, alle Tonspuren `-map 0:v:0 -map 0:a?`), außer der letzte
+Keyframe liegt mehr als `max_preroll` s vor dem Start, dann wird dieser Clip framegenau kodiert.
+`copy` kopiert immer, `accurate` (oder `accurate=True`, Endung .mp4) kodiert immer neu: H.264/AAC per
+`-copyts` + `trim`/`atrim` auf absolute Zeitstempel, Encoder: erster funktionierender aus
+NVENC/QSV/AMF, sonst libx264 (`CS2CLIPPER_ENCODER` erzwingt einen). `CutResult.accurate/note/preroll`
+sagen, was passiert ist.
+
+Gemessen in `tests/core/test_cut_accuracy.py` (Bilder mit eingebrannter Frame-Nummer, Piepser auf
+mehreren Tonspuren, H.264/HEVC, MKV/MP4, GOP 2 s bis 250 Bilder): framegenau = Start/Ende exakt,
+Ton zu Bild < 2 ms; Kopie = Start genau `preroll` früher (Keyframe), Ende +0..0,15 s, Ton < 2 ms.
 
 ## VEGAS-Importliste (`vegas.py`)
 

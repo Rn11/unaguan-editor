@@ -211,7 +211,8 @@ Videos mit Stern werden beim Sichten übersprungen, außer der Haken **Videos mi
 
 - **Puffer vor/nach jedem Clip**: Standard 1 Sekunde. So beginnt und endet der Clip nicht abrupt.
 - **Puffer bei ungefähren Zeiten (~)**: Standard 3 Sekunden.
-- **Framegenau schneiden**: Der Schnitt ist dann genauer, dauert aber deutlich länger. Nur bei Bedarf aktivieren.
+- **Immer framegenau schneiden**: Normalerweise aus lassen. Die App kopiert Clips dann blitzschnell und ohne Qualitätsverlust. Weil ein kopierter Clip nur an einem Keyframe beginnen kann, prüft sie bei jedem Clip, wie weit der letzte Keyframe vor dem Start liegt. Ist das mehr als 1 Sekunde, wird nur dieser Clip framegenau neu kodiert (mit der Grafikkarte, wenn möglich). Mit Haken wird jeder Clip framegenau neu kodiert.
+  - Tipp für OBS: Unter *Einstellungen → Ausgabe → Aufnahme* das **Keyframe-Intervall auf 1 oder 2 s** stellen (statt 0 = automatisch, das sind oft 4 bis 8 Sekunden). Dann kann fast jeder Clip kopiert werden und das Schneiden geht viel schneller.
 - **„Vielleicht“-Clips [ ] mitschneiden**: Standardmäßig an. Sie landen im Unterordner `vielleicht`.
 - **Zielordner**: Leer lassen, dann liegen die Clips im Ordner `clips` neben dem jeweiligen Video. Mit **Wählen …** kannst du einen anderen Ordner nehmen.
 
@@ -252,7 +253,7 @@ Schau in Tab 2 nach. Rote Zeilen werden nicht geschnitten. Die Spalte **Hinweis*
 Die Notiz hat keinen passenden Videonamen. Prüfe, ob der Name in der Notiz (`cs2_004:`) zum Dateinamen passt.
 
 **Ein Clip liegt zu weit vorne oder hinten**
-Korrigiere die Zeit im Player (Tab 4): Rand in der Zeitleiste ziehen oder Shift/Strg+Pfeiltasten. Alternativ den Puffer in Tab 5 erhöhen oder **Framegenau schneiden** einschalten.
+Korrigiere die Zeit im Player (Tab 4): Rand in der Zeitleiste ziehen oder Shift/Strg+Pfeiltasten. Ein kopierter Clip beginnt höchstens 1 Sekunde früher (Keyframe), framegenau kodierte Clips treffen Start und Ende auf das Bild genau. Wenn du exakt geschnittene Clips brauchst, setze in Tab 5 den Haken bei **Immer framegenau schneiden**.
 
 **„… wurde inzwischen außerhalb der App geändert“**
 Du hast die Notizdatei in einem anderen Programm bearbeitet, während die App offen war. Die App überschreibt dann nichts. Klicke in Tab 1 auf **Einlesen und zuordnen** und mach die Änderung noch einmal.

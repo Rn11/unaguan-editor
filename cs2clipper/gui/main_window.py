@@ -981,7 +981,11 @@ class MainWindow(QMainWindow):
         w = QWidget()
         self.opt_buffer = QDoubleSpinBox(minimum=0, maximum=30, value=1, suffix=" s", decimals=1)
         self.opt_buffer_appr = QDoubleSpinBox(minimum=0, maximum=60, value=3, suffix=" s", decimals=1)
-        self.opt_exact = QCheckBox("Framegenau schneiden (neu kodieren, deutlich langsamer)")
+        self.opt_exact = QCheckBox("Immer framegenau schneiden (neu kodieren, langsamer)")
+        self.opt_exact.setToolTip(
+            "Ohne Haken (Standard): Clips werden blitzschnell kopiert. Liegt der letzte Keyframe mehr als 1 s\n"
+            "vor dem Start, wird nur dieser Clip framegenau neu kodiert (mit Grafikkarte, wenn möglich).\n"
+            "Mit Haken: jeder Clip wird framegenau neu kodiert.")
         self.opt_maybe = QCheckBox("„Vielleicht“-Clips [ ] mitschneiden (Unterordner „vielleicht“)")
         self.opt_maybe.setChecked(True)
         self.opt_starred = self.include_starred  # derselbe Schalter wie auf Seite 1
@@ -1106,6 +1110,8 @@ class MainWindow(QMainWindow):
             self.log.appendPlainText(f"FEHLER {job.group.name} Clip {job.clip.nr} (Zeile {job.clip.line}): {msg}")
         elif status == "neu":
             self.log.appendPlainText(f"neu: {msg}")
+            if "Keyframe" in msg and "framegenau" in msg:
+                self._keyframe_reencodes = getattr(self, "_keyframe_reencodes", 0) + 1
 
     def _cut_finished(self, counts: dict) -> None:
         self.cut_worker = None
@@ -1114,6 +1120,13 @@ class MainWindow(QMainWindow):
         summary = (f"Fertig: {counts['neu']} neu, {existing} schon vorhanden, {counts['fehler']} Fehler"
                    + (f", {counts['abgebrochen']} abgebrochen" if counts["abgebrochen"] else "") + ".")
         self.log.appendPlainText(summary)
+        n_kf = getattr(self, "_keyframe_reencodes", 0)
+        self._keyframe_reencodes = 0
+        if n_kf:
+            self.log.appendPlainText(
+                f"Hinweis: {n_kf} Clip(s) mussten neu kodiert werden, weil die Keyframes im Video weit auseinander "
+                "liegen. Tipp: In OBS unter Einstellungen → Ausgabe → Aufnahme das Keyframe-Intervall auf 1 oder 2 s "
+                "stellen (statt 0 = automatisch). Dann kann fast jeder Clip blitzschnell kopiert werden.")
         self.statusBar().showMessage(summary)
         if self.opt_vegas.isChecked():
             self.write_vegas("clips")
