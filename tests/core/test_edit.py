@@ -109,7 +109,7 @@ def test_rejected_never_cut(tmp_path):
 
 
 def test_clip_filenames_sortable_and_unique(tmp_path):
-    d = notes.parse_text("cs2_007:\n1:02:03 1:02:09 Ace auf B!\n0:05 0:09\n0:05 0:09\n")
+    d = notes.parse_text("cs2_007:\n1:02:03 1:02:09 Ace auf B!\n0:05 0:09\n0:05 0:12\n")
     g = d.groups[0]
     assert clip_filename(g.clips[0], g) == "cs2_007_01-02-03_Ace_auf_B"
     assert clip_filename(g.clips[1]) == "00-00-05"

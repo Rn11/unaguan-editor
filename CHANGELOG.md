@@ -5,7 +5,7 @@ automatisch als Release-Notiz auf GitHub übernommen. Bitte beim Erhöhen der
 Version in `pyproject.toml` hier einen Abschnitt ergänzen (für Nutzer verständlich,
 auf Deutsch). Fehlt er, erzeugt CI die Notiz aus den Commit-Titeln.
 
-## UNRELEASED
+## 0.3.1
 
 **Neu**
 - Clip-Zeiten im Player korrigieren: Rand des Clips in der Zeitleiste ziehen, mit
