@@ -55,3 +55,23 @@ def notes_file(tmp_path):
     p = tmp_path / "CS2_-_Timestamps.txt"
     p.write_text(NOTES, encoding="utf-8")
     return p
+
+
+@pytest.fixture(autouse=True)
+def _no_modal_dialogs(monkeypatch):
+    """Ein unerwarteter modaler Dialog würde den Testlauf (v. a. unter Windows) endlos blockieren.
+
+    Stattdessen schlägt der Test mit dem Dialogtext fehl. Tests, die einen Dialog erwarten,
+    patchen ihn selbst (das überschreibt dieses Fixture).
+    """
+    from PySide6.QtWidgets import QInputDialog, QMessageBox
+
+    def fail(kind):
+        def _f(*a, **k):
+            texts = [str(x) for x in a[1:3]]
+            raise AssertionError(f"Unerwarteter Dialog ({kind}): " + " | ".join(texts))
+        return _f
+
+    for name in ("critical", "warning", "information", "question"):
+        monkeypatch.setattr(QMessageBox, name, fail(name))
+    monkeypatch.setattr(QInputDialog, "getText", fail("getText"))
