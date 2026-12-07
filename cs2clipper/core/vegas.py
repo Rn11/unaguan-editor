@@ -112,7 +112,7 @@ def write_group_edls(jobs: Iterable[CutJob], mode: str = "clips", gap: float = 0
     suffix = "_vegas" if mode == "clips" else "_vegas_original"
     for folder, js in by_folder.items():
         if mode == "clips" and only_existing:
-            js = [j for j in js if j.output.exists()]
+            js = [j for j in (_with_existing_output(j) for j in js) if j is not None]
         if not js:
             continue
         sure = [j for j in js if not j.clip.optional]
@@ -122,3 +122,16 @@ def write_group_edls(jobs: Iterable[CutJob], mode: str = "clips", gap: float = 0
         if len(sure) != len(js):
             written.append(write_edl(events_from_jobs(js, mode), base.with_name(base.name + "_mit_vielleicht.txt"), gap))
     return written
+
+
+def _with_existing_output(job: CutJob) -> CutJob | None:
+    """Job mit der tatsächlich geschriebenen Clipdatei (die Endung kann beim Schneiden
+    wechseln, z. B. .mp4 -> .mkv). ``None``, wenn es keine gibt."""
+    if job.output.exists():
+        return job
+    for ext in (".mkv", ".mp4", ".mov"):
+        alt = job.output.with_suffix(ext)
+        if alt.exists():
+            from dataclasses import replace
+            return replace(job, output=alt)
+    return None

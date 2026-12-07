@@ -167,6 +167,11 @@ def test_vegas_edl(tmp_path):
     (w,) = vegas.write_group_edls(jobs, mode="clips")
     content = w.read_text(encoding="cp1252")
     assert str(jobs[0].output) in content and content.count("VIDEO") == 1
+    # Endung beim Schneiden gewechselt -> die echte Datei wird genommen
+    alt = jobs[3].output.with_suffix(".mp4")
+    alt.write_bytes(b"x")
+    (w,) = vegas.write_group_edls(jobs, mode="clips")
+    assert str(alt) in w.read_text(encoding="cp1252")
 
 
 def test_vegas_umlaut_path_cp1252(tmp_path):
