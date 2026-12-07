@@ -127,9 +127,7 @@ class MainWindow(QMainWindow):
     def add_folder_dialog(self):
         d = QFileDialog.getExistingDirectory(self, "Videoordner wählen")
         if d:
-            found = [p for p in sorted(Path(d).rglob("*"))
-                     if p.suffix.lower() in backend.VIDEO_EXT and "clips" not in p.relative_to(d).parts]
-            self.add_videos(found)
+            self.add_videos(backend.scan_folder(d))
 
     def add_videos(self, paths: list[Path]) -> None:
         new = [Path(p) for p in paths if Path(p) not in self.videos]
@@ -414,7 +412,7 @@ class MainWindow(QMainWindow):
             dur = backend.fmt(a.info.duration) if a.info.duration else (a.info.error or "…")
             t.setItem(r, 0, _item(a.video.name, str(a.video), str(a.video)))
             t.setItem(r, 1, _item(dur))
-            t.setItem(r, 2, _item(", ".join(a.info.audio_tracks) or "–"))
+            t.setItem(r, 2, _item(a.info.audio_streams or "–"))
             box = QComboBox()
             box.addItem("(keine – nicht schneiden)", None)
             cand_ids = set()
@@ -431,7 +429,10 @@ class MainWindow(QMainWindow):
             box.currentIndexChanged.connect(lambda _i, row=r, b=box: self._choose(row, b.currentData()))
             t.setCellWidget(r, 3, box)
             reason = next((c.reason for c in a.candidates if c.group is a.chosen), "")
-            t.setItem(r, 4, _item(reason or ("Kein passender Name gefunden" if not a.chosen else ""), tip=reason))
+            if a.chosen is None:
+                reason = "Mehrere Gruppen passen – bitte wählen" if a.ambiguous else "Keine passende Gruppe gefunden"
+            reason = "; ".join([reason] + a.warnings)
+            t.setItem(r, 4, _item(reason, tip=reason))
             t.setItem(r, 5, _item(len(a.chosen.clips) if a.chosen else 0))
             bg = BG_ERROR if a.chosen is None else BG_WARN if a.ambiguous else None
             for col in (0, 1, 2, 4, 5):
@@ -442,6 +443,8 @@ class MainWindow(QMainWindow):
     def _choose(self, row: int, group) -> None:
         a = self.assignments[row]
         a.chosen = group
+        a.ambiguous = False
+        a.warnings = []
         self.manual[a.video] = (group.source, group.name) if group else None
         self.assign_table.setItem(row, 5, _item(len(group.clips) if group else 0))
         self._fill_player_videos()
@@ -466,7 +469,7 @@ class MainWindow(QMainWindow):
 
     def open_in_player(self, row: int) -> None:
         self.tabs.setCurrentWidget(self.player)
-        if self.player.video_box.currentIndex() == row:
+        if self.player.video_box.currentIndex() == row:  # Signal kommt nicht, also selbst laden
             self._player_video_changed(row)
         else:
             self.player.video_box.setCurrentIndex(row)
@@ -532,22 +535,21 @@ class MainWindow(QMainWindow):
             self.out_dir.setText(d)
 
     def cut_options(self) -> backend.CutOptions:
+        out = Path(self.out_dir.text()) if self.out_dir.text().strip() else None
         return backend.CutOptions(buffer=self.opt_buffer.value(), buffer_approx=self.opt_buffer_appr.value(),
-                                  exact=self.opt_exact.isChecked(), include_maybe=self.opt_maybe.isChecked(),
-                                  include_starred=self.include_starred.isChecked())
+                                  accurate=self.opt_exact.isChecked(), include_optional=self.opt_maybe.isChecked(),
+                                  include_starred=self.include_starred.isChecked(), output_root=out)
 
     def current_plan(self) -> backend.Plan:
-        out = Path(self.out_dir.text()) if self.out_dir.text().strip() else None
-        return backend.plan_cuts(self.assignments, self.cut_options(), out)
+        return backend.plan_cuts(self.assignments, self.cut_options())
 
     def _update_plan(self, *_):
         if not hasattr(self, "plan_lbl"):
             return
         plan = self.current_plan()
-        exist = sum(j.output.exists() for j in plan.jobs)
-        txt = f"{len(plan.jobs)} Clips geplant"
-        if exist:
-            txt += f", davon {exist} schon vorhanden (werden übersprungen)"
+        txt = f"{len(plan.jobs)} Clips zu schneiden"
+        if plan.existing:
+            txt += f", {plan.existing} schon vorhanden (werden übersprungen)"
         if plan.skipped:
             txt += f". Ausgelassen: {len(plan.skipped)} (Details im Protokoll beim Start)"
         self.plan_lbl.setText(txt + ".")
@@ -562,6 +564,7 @@ class MainWindow(QMainWindow):
             self.log.appendPlainText("ausgelassen: " + s)
         self.progress.setRange(0, len(plan.jobs))
         self.progress.setValue(0)
+        self._existing = plan.existing
         self.cut_worker = w = CutWorker(plan.jobs, self.cut_options())
         w.progress.connect(self._cut_progress)
         w.jobDone.connect(self._cut_job_done)
@@ -589,7 +592,8 @@ class MainWindow(QMainWindow):
     def _cut_finished(self, counts: dict) -> None:
         self.cut_worker = None
         self.cancel_btn.setEnabled(False)
-        summary = (f"Fertig: {counts['neu']} neu, {counts['vorhanden']} schon vorhanden, {counts['fehler']} Fehler"
+        existing = counts["vorhanden"] + getattr(self, "_existing", 0)
+        summary = (f"Fertig: {counts['neu']} neu, {existing} schon vorhanden, {counts['fehler']} Fehler"
                    + (f", {counts['abgebrochen']} abgebrochen" if counts["abgebrochen"] else "") + ".")
         self.log.appendPlainText(summary)
         self.statusBar().showMessage(summary)

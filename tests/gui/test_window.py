@@ -114,7 +114,7 @@ def test_timeline_click_on_marker(qtbot):
 def test_batch_cut_in_background(win, qtbot, video_dir, notes_file, tmp_path):
     load(win, qtbot, video_dir, notes_file)
     win.out_dir.setText(str(tmp_path / "out"))
-    assert "Clips geplant" in win.plan_lbl.text()
+    assert "Clips zu schneiden" in win.plan_lbl.text()
     win.include_starred.setChecked(True)
     plan = win.current_plan()
     assert {j.group.name for j in plan.jobs} == {"cs2_001", "cs2_002"}

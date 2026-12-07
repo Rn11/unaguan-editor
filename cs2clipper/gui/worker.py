@@ -1,6 +1,7 @@
 """Hintergrund-Arbeit (ffprobe, Schneiden), damit die Oberfläche flüssig bleibt."""
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QThread, Signal
@@ -31,21 +32,21 @@ class CutWorker(QObject):
         super().__init__()
         self.jobs = list(jobs)
         self.opts = opts
-        self._cancel = False
+        self._cancel = threading.Event()
 
     def cancel(self) -> None:
-        self._cancel = True
+        self._cancel.set()
 
     def run(self) -> None:
         counts = {"neu": 0, "vorhanden": 0, "fehler": 0, "abgebrochen": 0}
         total = len(self.jobs)
         for i, job in enumerate(self.jobs):
-            if self._cancel:
-                counts["abgebrochen"] = total - i
+            if self._cancel.is_set():
+                counts["abgebrochen"] += total - i
                 break
             self.progress.emit(i, total, f"{job.group.name}  {backend.fmt(job.clip.start)}–"
                                          f"{backend.fmt(job.clip.end)}  {job.clip.comment[:50]}")
-            status, msg = backend.run_job(job, self.opts)
+            status, msg = backend.run_job(job, self.opts, self._cancel)
             counts[status] += 1
             self.jobDone.emit(status, msg, job)
         self.progress.emit(total - counts["abgebrochen"], total, "fertig")
