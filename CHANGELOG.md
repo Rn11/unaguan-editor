@@ -5,6 +5,14 @@ automatisch als Release-Notiz auf GitHub übernommen. Bitte beim Erhöhen der
 Version in `pyproject.toml` hier einen Abschnitt ergänzen (für Nutzer verständlich,
 auf Deutsch). Fehlt er, erzeugt CI die Notiz aus den Commit-Titeln.
 
+## 0.4.2
+
+**Behoben**
+- Im dunklen Windows-Design war die Liste „Gefundene Probleme und Korrekturvorschläge“ kaum lesbar:
+  Die gelben, roten und blauen Zeilen hatten weiße Schrift. Eingefärbte Zeilen haben jetzt immer
+  dunkle Schrift, im hellen und im dunklen Design. Das gilt auch für die Clip-Liste, die Zuordnung
+  der Videos und die Videoliste.
+
 ## 0.4.1
 
 Schnitte nachgemessen und genauer gemacht: Testvideos mit eingeblendeter Bildnummer und Piepsern
