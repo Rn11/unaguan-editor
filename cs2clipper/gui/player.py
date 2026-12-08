@@ -9,7 +9,7 @@ from PySide6.QtGui import QColor, QKeySequence, QMouseEvent, QPainter, QPen, QSh
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (
-    QComboBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QSplitter,
+    QCheckBox, QComboBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QSplitter,
     QVBoxLayout, QWidget,
 )
 
@@ -40,8 +40,8 @@ class ClipTimeline(QWidget):
     """Zeitleiste über die ganze Videolänge mit allen Clips als farbige Bereiche.
 
     Klick auf einen Clip springt zu dessen Start, Klick daneben an die Stelle.
-    Anfang/Ende eines Clips lässt sich mit der Maus ziehen (ganze Sekunden),
-    das Mausrad zoomt um die Mausposition.
+    Anfang/Ende eines Clips lässt sich mit der Maus ziehen (ganze Sekunden), aber nur
+    wenn ``editable`` (im Player = Edit-Modus an). Das Mausrad zoomt um die Mausposition.
     """
 
     seekRequested = Signal(float)              # Sekunden
@@ -57,9 +57,18 @@ class ClipTimeline(QWidget):
         self.pending_start: float | None = None   # "Start gesetzt" für einen neuen Clip
         self.view: tuple[float, float] | None = None  # sichtbarer Ausschnitt (Zoom), None = alles
         self._drag: tuple[int, str, float, float] | None = None  # Index, "start"/"end", alter Start, altes Ende
+        self.editable = True
         self.setMinimumHeight(46)
         self.setMouseTracking(True)
-        self.setToolTip("Klick auf einen Clip springt zu dessen Anfang. Ränder ziehen = Zeit ändern, Mausrad = Zoom")
+        self.set_editable(True)
+
+    def set_editable(self, on: bool) -> None:
+        """Ränder ziehen erlauben (Edit-Modus) oder nur ansehen/springen."""
+        self.editable = on
+        self._drag = None
+        self.setCursor(Qt.ArrowCursor)
+        self.setToolTip("Klick auf einen Clip springt zu dessen Anfang. "
+                        + ("Ränder ziehen = Zeit ändern, " if on else "") + "Mausrad = Zoom")
 
     def set_duration(self, seconds: float) -> None:
         self.duration = max(0.0, seconds)
@@ -175,7 +184,7 @@ class ClipTimeline(QWidget):
         if ev.button() != Qt.LeftButton:
             return
         x = ev.position().x()
-        edge = self.edge_at(x)
+        edge = self.edge_at(x) if self.editable else None
         if edge is not None:
             i, which = edge
             m = self.markers[i]
@@ -207,7 +216,7 @@ class ClipTimeline(QWidget):
             self.update()
             self.seekRequested.emit(t)
             return
-        edge = self.edge_at(x)
+        edge = self.edge_at(x) if self.editable else None
         self.setCursor(Qt.SizeHorCursor if edge else Qt.ArrowCursor)
         i = self.marker_at(x)
         if i >= 0:
@@ -244,7 +253,15 @@ class PlayerWidget(QWidget):
 
     Der Player ändert die Notizen nicht selbst, sondern meldet Wünsche per Signal;
     das Hauptfenster schreibt sie in die Notizdatei und ruft :meth:`update_group`.
+
+    Bearbeiten (Zeiten ändern, neue Clips, Rückgängig, beim Sichten J/N) geht nur im
+    Edit-Modus (Schalter „Bearbeiten“, Strg+E, standardmäßig aus). So lässt sich beim
+    Durchsehen nichts versehentlich kürzen oder aussortieren.
     """
+
+    # Tasten, die nur im Edit-Modus wirken
+    EDIT_KEYS = ("Shift+Left", "Shift+Right", "Ctrl+Left", "Ctrl+Right", "Shift+I", "Shift+O", "I", "O",
+                 "Ctrl+Z", "Backspace", "J", "N")
 
     clipTimesRequested = Signal(object, float, float)  # Clip, neuer Start, neues Ende
     clipCreateRequested = Signal(float, float)          # Start, Ende (Sekunden)
@@ -269,6 +286,13 @@ class PlayerWidget(QWidget):
         self.audio_box = QComboBox()
         self.audio_box.setToolTip("Tonspur (falls die Aufnahme mehrere hat)")
         self.play_btn = QPushButton("Abspielen")
+        self.btn_prev_clip = QPushButton("◀ Vorheriger Clip")
+        self.btn_prev_clip.setToolTip("Zum Anfang des vorherigen Clips springen (Bild↑)")
+        self.btn_next_clip = QPushButton("Nächster Clip ▶")
+        self.btn_next_clip.setToolTip("Zum Anfang des nächsten Clips springen (Bild↓)")
+        self.edit_box = QCheckBox("Bearbeiten (Strg+E)")
+        self.edit_box.setToolTip("Edit-Modus: Clip-Zeiten ändern, neue Clips eintragen, beim Sichten behalten/"
+                                 "aussortieren.\nAus (Standard) = nur ansehen, nichts kann versehentlich geändert werden.")
         self.time_lbl = QLabel("0:00 / 0:00")
         self.timeline = ClipTimeline()
         self.clip_list = QListWidget()
@@ -291,7 +315,10 @@ class PlayerWidget(QWidget):
             b = QPushButton(txt)
             b.clicked.connect(lambda _=False, d=delta: self.skip(d))
             ctl.addWidget(b)
+        ctl.addWidget(self.btn_prev_clip)
+        ctl.addWidget(self.btn_next_clip)
         ctl.addStretch()
+        ctl.addWidget(self.edit_box)
         ctl.addWidget(self.time_lbl)
 
         # Bearbeiten: ausgewählten Clip anpassen, neuen Clip eintragen
@@ -310,6 +337,8 @@ class PlayerWidget(QWidget):
         # Sichten der Vielleicht-Clips
         rev = QHBoxLayout()
         self.btn_review = QPushButton("„Vielleicht“-Clips sichten")
+        self.btn_review.setToolTip("Springt von Vielleicht-Clip zu Vielleicht-Clip. Schaltet „Bearbeiten“ ein, "
+                                   "weil J/N die Notizdatei ändern.")
         self.btn_yes = QPushButton("Ja, behalten (J)")
         self.btn_no = QPushButton("Nein, aussortieren (N)")
         self.btn_skip = QPushButton("Später (S)")
@@ -361,7 +390,10 @@ class PlayerWidget(QWidget):
         self.btn_new_start.clicked.connect(self.mark_in)
         self.btn_new_end.clicked.connect(self.mark_out)
         self.btn_zoom.clicked.connect(self.zoom_to_selected)
-        self.btn_undo.clicked.connect(self.undoRequested.emit)
+        self.btn_undo.clicked.connect(self.request_undo)
+        self.btn_prev_clip.clicked.connect(self.prev_clip)
+        self.btn_next_clip.clicked.connect(self.next_clip)
+        self.edit_box.toggled.connect(self.set_edit_mode)
         self.btn_review.clicked.connect(lambda: self.reviewRequested.emit("start"))
         self.btn_yes.clicked.connect(lambda: self.reviewRequested.emit("ja"))
         self.btn_no.clicked.connect(lambda: self.reviewRequested.emit("nein"))
@@ -377,14 +409,18 @@ class PlayerWidget(QWidget):
             ("Shift+I", lambda: self.set_selected_bound("start")), ("Shift+O", lambda: self.set_selected_bound("end")),
             ("I", self.mark_in), ("O", self.mark_out), ("Escape", self.cancel_mark),
             ("Z", self.zoom_to_selected), ("Shift+Z", self.timeline.reset_zoom),
-            ("Ctrl+Z", self.undoRequested.emit), ("Backspace", self.undoRequested.emit),
+            ("Ctrl+Z", self.request_undo), ("Backspace", self.request_undo),
             ("J", lambda: self._review_key("ja")), ("N", lambda: self._review_key("nein")),
             ("S", lambda: self._review_key("weiter")),
+            ("PgDown", self.next_clip), ("PgUp", self.prev_clip),
+            ("Ctrl+E", self.edit_box.toggle),
         ):
             sc = QShortcut(QKeySequence(key), self)
             sc.setContext(Qt.WidgetWithChildrenShortcut)
             sc.activated.connect(fn)
             self.shortcuts[key] = sc
+        self.edit_mode = True
+        self.set_edit_mode(False)
 
     # ---- Laden
     def load(self, path: Path, group=None, duration: float | None = None) -> None:
@@ -517,6 +553,66 @@ class PlayerWidget(QWidget):
         self.timeline.selected = row
         self.timeline.update()
 
+    # ---- Zum nächsten/vorherigen Clip
+    def _clip_starts(self) -> list[tuple[float, int]]:
+        if self.group is None:
+            return []
+        return sorted((float(min(c.start, c.end)), i) for i, c in enumerate(self.group.clips))
+
+    def _jump_to_clip(self, row: int) -> None:
+        self.select_row(row)
+        c = self.group.clips[row]
+        self.seek(float(min(c.start, c.end)))
+        self.status.setText(f"Clip {c.nr}: {backend.fmt(c.start)}–{backend.fmt(c.end)}  {c.comment}")
+
+    def next_clip(self) -> None:
+        """Zum Anfang des nächsten Clips nach der Abspielposition (Bild↓)."""
+        pos = self.position()
+        nxt = next((i for t, i in self._clip_starts() if t > pos + 0.25), None)
+        if nxt is None:
+            self.status.setText("Kein weiterer Clip in diesem Video.")
+            return
+        self._jump_to_clip(nxt)
+
+    def prev_clip(self) -> None:
+        """Zum Anfang des vorherigen Clips (Bild↑): des letzten, der vor der Abspielposition beginnt."""
+        pos = self.position()
+        prv = [i for t, i in self._clip_starts() if t < pos - 0.25]
+        if not prv:
+            self.status.setText("Kein früherer Clip in diesem Video.")
+            return
+        self._jump_to_clip(prv[-1])
+
+    # ---- Edit-Modus
+    def set_edit_mode(self, on: bool) -> None:
+        """Bearbeiten erlauben oder sperren (Knöpfe, Tasten, Ziehen in der Zeitleiste)."""
+        on = bool(on)
+        if self.edit_box.isChecked() != on:
+            self.edit_box.setChecked(on)   # ruft set_edit_mode erneut auf
+            return
+        if on == self.edit_mode:
+            return
+        self.edit_mode = on
+        self.timeline.set_editable(on)
+        for b in (self.btn_set_start, self.btn_set_end, self.btn_new_start, self.btn_new_end, self.btn_undo):
+            b.setVisible(on)
+        for b in (self.btn_yes, self.btn_no):
+            b.setEnabled(on)
+        for key in self.EDIT_KEYS:
+            self.shortcuts[key].setEnabled(on)
+        if not on:
+            self.cancel_mark()
+
+    def _editing(self) -> bool:
+        if not self.edit_mode:
+            self.status.setText("Bearbeiten ist aus. Oben rechts „Bearbeiten“ einschalten (Strg+E), "
+                                "um Clips zu ändern.")
+        return self.edit_mode
+
+    def request_undo(self) -> None:
+        if self._editing():
+            self.undoRequested.emit()
+
     # ---- Bearbeiten
     def _request_times(self, clip, start: float, end: float) -> None:
         start = max(0.0, float(round(start)))
@@ -525,6 +621,8 @@ class PlayerWidget(QWidget):
             self.clipTimesRequested.emit(clip, start, end)
 
     def nudge(self, which: str, delta: float) -> None:
+        if not self._editing():
+            return
         c = self.selected_clip()
         if c is None:
             self.status.setText("Erst einen Clip in der Liste oder Zeitleiste auswählen.")
@@ -537,6 +635,8 @@ class PlayerWidget(QWidget):
             self.seek(max(0.0, c.end + delta))
 
     def set_selected_bound(self, which: str) -> None:
+        if not self._editing():
+            return
         c = self.selected_clip()
         if c is None:
             self.status.setText("Erst einen Clip in der Liste oder Zeitleiste auswählen.")
@@ -552,9 +652,15 @@ class PlayerWidget(QWidget):
             return
         c = self.group.clips[idx]
         self.clip_list.setCurrentRow(idx)
+        if not self._editing():
+            self._fill_clips(keep_selection=True)   # gezogene Kante zurücksetzen
+            self.select_row(idx)
+            return
         self._request_times(c, start, end)
 
     def mark_in(self) -> None:
+        if not self._editing():
+            return
         if self.group is None:
             self.status.setText("Diesem Video ist keine Notiz-Gruppe zugeordnet (Tab 3) – neue Clips gehen nur mit Gruppe.")
             return
@@ -564,6 +670,8 @@ class PlayerWidget(QWidget):
                             "an der Endstelle O drücken (Esc bricht ab).")
 
     def mark_out(self) -> None:
+        if not self._editing():
+            return
         st = self.timeline.pending_start
         if st is None:
             self.status.setText("Erst mit I den Start des neuen Clips setzen.")
@@ -596,5 +704,5 @@ class PlayerWidget(QWidget):
         self.review_lbl.setText(text)
 
     def _review_key(self, what: str) -> None:
-        if self.review_active:
+        if self.review_active and (what not in ("ja", "nein") or self._editing()):
             self.reviewRequested.emit(what)

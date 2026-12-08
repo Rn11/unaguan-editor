@@ -4,7 +4,7 @@ import pytest
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QComboBox, QMessageBox
 
-from cs2clipper.gui import backend
+from cs2clipper.gui import backend, main_window
 from cs2clipper.gui.main_window import BG_ERROR, MainWindow
 from cs2clipper.gui.player import ClipTimeline, Marker
 
@@ -123,7 +123,7 @@ def test_batch_cut_in_background(win, qtbot, video_dir, notes_file, tmp_path):
     qtbot.waitUntil(lambda: win.cut_worker is None, timeout=60000)
     log = win.log.toPlainText()
     assert "Fertig: 3 neu, 0 schon vorhanden, 0 Fehler" in log, log
-    assert (tmp_path / "out" / "cs2_002" / "vielleicht").is_dir()
+    assert any("_vielleicht" in p.name for p in (tmp_path / "out" / "cs2_002").iterdir())
     assert (tmp_path / "out" / "cs2_001").is_dir()
     assert win.progress.value() == 3
     # zweiter Lauf überspringt vorhandene
@@ -160,6 +160,8 @@ def test_problem_jumps_to_player(win, qtbot, video_dir, notes_file):
     assert win.tabs.currentWidget() is win.player
     assert win.player.group.name == "cs2_002" and win.player.clip_list.currentRow() == 0
     # Gruppe ohne Video -> Hinweis statt Absturz
+    assert not any(win.clip_table.item(r, 7).text() == "drei" for r in range(win.clip_table.rowCount()))
+    win.only_loaded.setChecked(False)   # standardmäßig nur Clips zu geladenen Videos
     r = next(r for r in range(win.clip_table.rowCount()) if win.clip_table.item(r, 7).text() == "drei")
     assert not win.show_in_player_row(win.clip_table, r)
     assert "kein Video zugeordnet" in win.statusBar().currentMessage()
@@ -241,6 +243,10 @@ def test_colored_rows_readable_in_dark_theme(win, qtbot, video_dir, notes_file):
                     it = t.item(r, c)
                     if it is None or it.background().style() == Qt.NoBrush:
                         continue
+                    if it.background().color() == win._stripe_colors()[1]:
+                        # Streifen je Video: aus der Palette abgeleitet, normale Schrift des Designs
+                        assert _contrast(QColor(255, 255, 255), it.background().color()) >= 4.5
+                        continue
                     fg = it.foreground()
                     assert fg.style() != Qt.NoBrush, (t, r, c, it.text())
                     assert _contrast(fg.color(), it.background().color()) >= 4.5
@@ -248,3 +254,32 @@ def test_colored_rows_readable_in_dark_theme(win, qtbot, video_dir, notes_file):
         assert checked > 0 and win.issue_table.rowCount() > 0
     finally:
         app.setPalette(old)
+
+
+def test_timestamps_only_loaded_videos_striped_and_columns(win, qtbot, video_dir, notes_file):
+    load(win, qtbot, video_dir, notes_file)
+    t = win.clip_table
+    videos = {t.item(r, 1).text().lstrip("* ") for r in range(t.rowCount())}
+    loaded = {a.chosen.name for a in win.assignments if a.chosen is not None}
+    assert videos == loaded                                     # nur Abschnitte mit Video
+    assert "ausgeblendet" in win.summary.text()
+    win.only_loaded.setChecked(False)
+    assert len({t.item(r, 1).text() for r in range(t.rowCount())}) > len(loaded)
+    # Videos abwechselnd hinterlegt: innerhalb eines Videos gleich, beim Wechsel anders
+    plain = [r for r in range(t.rowCount()) if t.item(r, 2).background().color() not in
+             (main_window.BG_ERROR, main_window.BG_WARN, main_window.BG_NEW, main_window.BG_HINT)]
+    by_video = {}
+    for r in plain:
+        by_video.setdefault(t.item(r, 1).text(), set()).add(t.item(r, 2).background().style() != Qt.NoBrush)
+    assert all(len(v) == 1 for v in by_video.values())
+    assert {next(iter(v)) for v in by_video.values()} == {True, False}
+    # „Quelle“ steht standardmäßig hinten, Spalten verschiebbar und ausblendbar
+    h = t.horizontalHeader()
+    assert h.sectionsMovable() and h.visualIndex(0) == h.count() - 1
+    win.set_clip_column_visible(0, False)
+    assert t.isColumnHidden(0)
+    for i in range(1, h.count()):
+        win.set_clip_column_visible(i, False)
+    assert not t.isColumnHidden(h.count() - 1)                 # eine Spalte bleibt immer
+    win.reset_clip_columns()
+    assert not any(t.isColumnHidden(i) for i in range(h.count()))

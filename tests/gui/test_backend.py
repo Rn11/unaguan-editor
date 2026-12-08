@@ -60,7 +60,7 @@ def test_plan_paths_and_buffers(tmp_path):
     assert first.output.parent == tmp_path / "clips" / "cs2_002"
     assert first.start == 1 and first.duration == (4 + 3) - 1
     maybe = [j for j in jobs if j.clip.optional][0]
-    assert maybe.output.parent.name == "vielleicht"
+    assert maybe.output.parent == first.output.parent and "_vielleicht" in maybe.output.name
 
 
 def test_probe_and_cut(video_dir, tmp_path):

@@ -60,7 +60,7 @@ nix lol                                 <- Zeile ohne Zeit = nur eine Notiz
 | Start und Ende | `12:30   12:55` | Der Clip geht von 12:30 bis 12:55. Start und Ende mit Tab oder Leerzeichen trennen. |
 | Ungefähre Zeit | `3:20~` | Das `~` heißt „ungefähr“. Die App gibt dann etwas mehr Puffer dazu. |
 | Kommentar | `… Ace auf B` | Alles nach den Zeiten ist ein Kommentar. Er steht später im Dateinamen. |
-| Vielleicht | `[23:45   24:02]` | Eckige Klammern = „vielleicht brauchbar“. Solche Clips werden standardmäßig in einen eigenen Unterordner geschnitten. |
+| Vielleicht | `[23:45   24:02]` | Eckige Klammern = „vielleicht brauchbar“. Solche Clips bekommen beim Schneiden „vielleicht“ in den Dateinamen und bleiben zeitlich zwischen den anderen. Auf Wunsch kommen sie in einen eigenen Unterordner. |
 | Aussortiert | `x[23:45   24:02]` | Ein `x` vor der Klammer heißt „beim Sichten aussortiert“. Der Clip bleibt in der Notiz stehen, wird aber nie geschnitten. `x` löschen holt ihn zurück. |
 | Stern | `*cs2_004:` | Der Stern heißt „Video ist schon in Vegas bearbeitet“. Solche Videos werden standardmäßig übersprungen. |
 | Lange Videos | `5:01:50` | Stunden:Minuten:Sekunden. |
@@ -104,7 +104,10 @@ So gehst du vor:
 
 Hier siehst du alle erkannten Clips.
 
-- **Tabelle oben**: jeder Clip mit Quelle, Video, Start, Ende, Dauer und Kommentar. Die Spalte **Zeile** zeigt, in welcher Zeile deiner Notiz der Clip steht.
+- **Tabelle oben**: jeder Clip mit Video, Start, Ende, Dauer, Kommentar und Quelle (Notizdatei). Die Spalte **Zeile** zeigt, in welcher Zeile deiner Notiz der Clip steht.
+- **Nur Clips zu geladenen Videos** (standardmäßig an): Die Tabelle zeigt nur Clips aus Abschnitten, denen in Tab 3 ein Video zugeordnet ist. Oben steht, wie viele ausgeblendet sind. Hast du noch kein Video hinzugefügt, siehst du alle Clips. Haken weg, dann siehst du immer alles.
+- **Videos abwechselnd hinterlegt**: Alle Clips eines Videos haben denselben Hintergrund, das nächste Video ist etwas heller bzw. dunkler. So siehst du sofort, wo ein Video aufhört. Das klappt im hellen und im dunklen Windows-Design.
+- **Spalten anpassen**: Zieh einen Spaltenkopf mit der Maus an eine andere Stelle. **Rechtsklick** auf die Spaltenköpfe blendet Spalten ein oder aus, dort gibt es auch **Standard-Spalten wiederherstellen**. „Quelle“ steht standardmäßig ganz hinten. Die App merkt sich deine Spalten für den nächsten Start.
 - **Rot**: Der Clip ist fehlerhaft und wird nicht geschnitten. Die Spalte **Hinweis** sagt dir warum.
 - **Gelb**: Achte drauf. Der Clip wird geschnitten, aber es gibt eine Warnung.
 - **Tabelle unten**: alle Probleme mit einem **Vorschlag**, z. B. `12:75 → 12:57`.
@@ -146,20 +149,24 @@ Hier sieht man, welches Video zu welcher Notizgruppe gehört.
 
 ![Tab Player](images/05_player.png)
 
-Hier kannst du dir die Stellen ansehen, Zeiten korrigieren, neue Clips eintragen und die „Vielleicht“-Clips durchgehen.
+Hier kannst du dir die Stellen ansehen und prüfen, ob alles stimmt und vollständig ist. Zum Ändern (Zeiten korrigieren, neue Clips eintragen, „Vielleicht“-Clips sortieren) schaltest du erst **Bearbeiten** ein.
+
+**Ansehen ist der Standard.** Solange oben rechts der Haken **Bearbeiten (Strg+E)** fehlt, kannst du nichts versehentlich ändern: Die Bearbeiten-Knöpfe sind ausgeblendet, die Ränder in der Zeitleiste lassen sich nicht ziehen und die Bearbeitungstasten (Shift/Strg+Pfeile, I, O, J, N, Strg+Z) tun nichts. Abspielen, Spulen, Zoomen und Springen gehen immer.
+
+**Von Clip zu Clip springen:** **Nächster Clip ▶** (Taste **Bild↓**) springt an den Start des nächsten Clips, **◀ Vorheriger Clip** (Taste **Bild↑**) zurück. Stehst du mitten in einem Clip, springt „Vorheriger“ zuerst an dessen Anfang.
 
 - **Video**: Wähle oben das Video aus.
 - **Tonspur**: Nur wichtig, falls eine Aufnahme mehrere Tonspuren hat.
 - **Abspielen, −10 s, −2 s, +2 s, +10 s**: Steuerung.
 - **Zeitleiste**: Die Clips der Notiz als farbige Balken. Blau = Clip, gelb = vielleicht, rot = Problem, grau = aussortiert. Der ausgewählte Clip hat einen dunklen Rahmen.
 
-**Alles, was du hier änderst, steht sofort in deiner Notizdatei.** Beim ersten Ändern legt die App eine Sicherungskopie daneben (`…backup-Datum-Uhrzeit.txt`), eine pro Sitzung. Mit **Rückgängig (Strg+Z)** nimmst du Änderungen Schritt für Schritt zurück. Hast du die Notizdatei inzwischen in einem anderen Programm geändert, speichert die App nichts und bittet dich, in Tab 1 neu einzulesen.
+**Alles, was du im Bearbeiten-Modus änderst, steht sofort in deiner Notizdatei.** Beim ersten Ändern legt die App eine Sicherungskopie daneben (`…backup-Datum-Uhrzeit.txt`), eine pro Sitzung. Mit **Rückgängig (Strg+Z)** nimmst du Änderungen Schritt für Schritt zurück. Hast du die Notizdatei inzwischen in einem anderen Programm geändert, speichert die App nichts und bittet dich, in Tab 1 neu einzulesen.
 
 ### Clip-Zeiten korrigieren
 
 ![Clip bearbeiten](images/08_player_bearbeiten.png)
 
-1. Wähle den Clip in der Liste rechts oder in der Zeitleiste aus.
+1. Schalte **Bearbeiten** ein (Strg+E) und wähle den Clip in der Liste rechts oder in der Zeitleiste aus.
 2. Ändere Start oder Ende auf eine dieser Arten:
    - **Ziehen**: Fass den linken oder rechten Rand des Balkens in der Zeitleiste und zieh ihn. Das Video springt beim Ziehen mit, damit du die Stelle siehst.
    - **Tasten**: **Shift+←/→** verschiebt den Start um 1 Sekunde, **Strg+←/→** das Ende.
@@ -170,7 +177,7 @@ Dabei bleibt deine Zeile so, wie du sie geschrieben hast: `~`, Klammern, Tabs un
 
 ### Neuen Clip eintragen
 
-1. Spiel das Video ab. An der Stelle, an der der Clip beginnen soll, drückst du **I**. Die Zeitleiste zeigt den Bereich grün.
+1. Schalte **Bearbeiten** ein (Strg+E) und spiel das Video ab. An der Stelle, an der der Clip beginnen soll, drückst du **I**. Die Zeitleiste zeigt den Bereich grün.
 2. An der Endstelle drückst du **O**.
 3. Gib einen Kommentar ein (darf leer bleiben) und bestätige mit Enter.
 
@@ -180,7 +187,7 @@ Die App schreibt eine neue Zeile in den Abschnitt des Videos, zeitlich passend e
 
 ![Sichten](images/07_sichten.png)
 
-Klicke auf **„Vielleicht“-Clips sichten**. Die App springt nacheinander zu jedem Clip in eckigen Klammern `[ ]`, auch über mehrere Videos, und spielt ihn ab 2 Sekunden davor ab.
+Klicke auf **„Vielleicht“-Clips sichten**. Die App springt nacheinander zu jedem Clip in eckigen Klammern `[ ]`, auch über mehrere Videos, und spielt ihn ab 2 Sekunden davor ab. Weil J und N die Notiz ändern, schaltet das Sichten **Bearbeiten** automatisch ein (steht kurz in der Statuszeile).
 
 | Taste | Bedeutung | Was in der Notiz passiert |
 |---|---|---|
@@ -193,17 +200,21 @@ Videos mit Stern werden beim Sichten übersprungen, außer der Haken **Videos mi
 
 ### Alle Tastenkürzel im Player
 
+Tasten mit ✎ wirken nur, wenn **Bearbeiten** eingeschaltet ist.
+
 | Taste | Funktion |
 |---|---|
 | Leertaste | Abspielen / Pause |
 | ← / → | 2 Sekunden zurück / vor |
-| Shift+← / Shift+→ | Start des ausgewählten Clips −1 / +1 Sekunde |
-| Strg+← / Strg+→ | Ende des ausgewählten Clips −1 / +1 Sekunde |
-| Shift+I / Shift+O | Start / Ende des ausgewählten Clips auf die Abspielposition |
-| I, dann O | Neuen Clip eintragen (Esc bricht ab) |
+| Bild↓ / Bild↑ | Nächster / vorheriger Clip |
+| Strg+E | Bearbeiten ein/aus |
+| ✎ Shift+← / Shift+→ | Start des ausgewählten Clips −1 / +1 Sekunde |
+| ✎ Strg+← / Strg+→ | Ende des ausgewählten Clips −1 / +1 Sekunde |
+| ✎ Shift+I / Shift+O | Start / Ende des ausgewählten Clips auf die Abspielposition |
+| ✎ I, dann O | Neuen Clip eintragen (Esc bricht ab) |
 | Z / Shift+Z | Auf Clip zoomen / ganze Länge zeigen |
-| J / N / S | Beim Sichten: behalten / aussortieren / später |
-| Strg+Z oder Rücktaste | Rückgängig |
+| ✎ J / N, S | Beim Sichten: behalten / aussortieren, später (S geht immer) |
+| ✎ Strg+Z oder Rücktaste | Rückgängig |
 
 ## 8. Tab 5: Schneiden
 
@@ -219,7 +230,8 @@ Videos mit Stern werden beim Sichten übersprungen, außer der Haken **Videos mi
 
   Im Protokoll steht bei jedem Clip, was passiert ist, z. B. „neu kodiert, damit der Clip genau am Start beginnt – beim reinen Kopieren hätte er 2.5 s zu früh angefangen“ oder „verlustfrei kopiert, beginnt 1.7 s später (ab dem nächsten Keyframe)“.
 - Tipp für OBS: Unter *Einstellungen → Ausgabe → Aufnahme* das **Keyframe-Intervall auf 1 oder 2 s** stellen (statt 0 = automatisch, das sind oft 4 bis 8 Sekunden). Dann kann fast jeder Clip kopiert werden und das Schneiden geht viel schneller. Das wirkt nur auf neue Aufnahmen; bei alten Aufnahmen lassen sich keine Keyframes verlustfrei nachträglich einfügen.
-- **„Vielleicht“-Clips [ ] mitschneiden**: Standardmäßig an. Sie landen im Unterordner `vielleicht`.
+- **„Vielleicht“-Clips [ ] mitschneiden**: Standardmäßig an. Sie liegen im selben Ordner wie die anderen Clips, mit `vielleicht` hinter der Startzeit im Namen, z. B. `cs2_045_00-12-30_vielleicht_ace.mkv`. So bleibt die zeitliche Reihenfolge erhalten.
+  - **„Vielleicht“-Clips stattdessen in eigenen Unterordner**: Wer sie lieber getrennt haben will (wie vor Version 0.6.0), setzt diesen Haken. Schon geschnittene Clips erkennt die App in beiden Ablagen und schneidet sie nicht doppelt.
 - **Zielordner**: Leer lassen, dann liegen die Clips im Ordner `clips` neben dem jeweiligen Video. Mit **Wählen …** kannst du einen anderen Ordner nehmen.
 
 Die Zeile darüber sagt dir, wie viele Clips geschnitten werden und wie viele ausgelassen wurden.
