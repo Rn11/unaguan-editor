@@ -1,6 +1,7 @@
 """Hauptfenster: Eingabe → Timestamps prüfen → Zuordnung → Player → Schneiden."""
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -9,7 +10,7 @@ from PySide6.QtGui import QAction, QBrush, QColor, QDesktopServices, QFont, QKey
 from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QInputDialog,
-    QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QMainWindow, QMessageBox,
+    QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QMainWindow, QMenu, QMessageBox,
     QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget,
     QVBoxLayout, QWidget,
 )
@@ -95,6 +96,7 @@ class MainWindow(QMainWindow):
         self.player.clipCreateRequested.connect(self.create_clip)
         self.player.reviewRequested.connect(self.review)
         self.player.undoRequested.connect(self.undo_edit)
+        self.player.discordRequested.connect(self.export_player_discord)
         self.tabs.currentChanged.connect(self._tab_changed)
         self.setAcceptDrops(True)
         self.statusBar().showMessage("Videos und Notizen hinzufügen (oder ins Fenster ziehen), dann „Einlesen“.")
@@ -278,6 +280,12 @@ class MainWindow(QMainWindow):
             t.itemSelectionChanged.connect(lambda tbl=t: setattr(self, "_last_table", tbl))
         self._last_table = self.issue_table
         QShortcut(QKeySequence("F2"), self, activated=self.edit_selected_line)
+        self.discord_btn = QPushButton("Für Discord exportieren")
+        self.discord_btn.setToolTip("Ausgewählte Clips zusätzlich komprimiert exportieren (Ordner „discord“, "
+                                    "Größe unter „Schneiden“ einstellbar). Auch per Rechtsklick.")
+        self.discord_btn.clicked.connect(self.export_selected_discord)
+        self.clip_table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.clip_table.customContextMenuRequested.connect(self._clip_table_menu)
         self.save_btn = QPushButton("Korrekturen in Notizdatei speichern (mit Sicherungskopie)")
         self.save_btn.clicked.connect(self.save_fixes)
         self.save_btn.setEnabled(False)
@@ -287,6 +295,7 @@ class MainWindow(QMainWindow):
         t.setContentsMargins(0, 0, 0, 0)
         row = QHBoxLayout()
         row.addWidget(self.summary, 1)
+        row.addWidget(self.discord_btn)
         row.addWidget(self.only_new)
         row.addWidget(self.seen_btn)
         row.addWidget(self.only_problems)
@@ -991,6 +1000,17 @@ class MainWindow(QMainWindow):
         self.opt_starred = self.include_starred  # derselbe Schalter wie auf Seite 1
         self.opt_vegas = QCheckBox("VEGAS-Importliste je Video anlegen (Datei > Importieren > EDL-Textdatei)")
         self.opt_vegas.setChecked(True)
+        self.opt_discord = QCheckBox("Zusätzlich für Discord komprimieren (Unterordner „discord“)")
+        self.opt_discord.setToolTip("Jeder Clip wird zusätzlich als kleine MP4 gespeichert, die man direkt in Discord\n"
+                                    "teilen kann. Einzelne Clips gehen auch im Tab „Timestamps“ oder im Player.")
+        self.opt_discord_mb = QDoubleSpinBox(minimum=1, maximum=2000, value=backend.discord_mb(), suffix=" MB",
+                                             decimals=0)
+        self.opt_discord_mb.setToolTip("Discord erlaubt ohne Nitro 20 MB pro Datei.")
+        self.opt_discord_mb.valueChanged.connect(backend.set_discord_mb)
+        self.discord_open_btn = QPushButton("Discord-Ordner öffnen")
+        self.discord_open_btn.setEnabled(False)
+        self.discord_open_btn.clicked.connect(self._open_discord_folder)
+        self._discord_folder: Path | None = None
         self.vegas_orig_btn = QPushButton("Nur VEGAS-Liste mit Originalvideos (ohne Schneiden)")
         self.vegas_orig_btn.setToolTip("Legt je Video eine Liste an, die direkt auf die Aufnahme verweist. "
                                        "VEGAS schneidet dann selbst, framegenau.")
@@ -1016,6 +1036,13 @@ class MainWindow(QMainWindow):
         self.include_starred.toggled.connect(starred.setChecked)
         form.addRow(starred)
         form.addRow(self.opt_vegas)
+        drow = QHBoxLayout()
+        drow.addWidget(self.opt_discord)
+        drow.addWidget(QLabel("höchstens"))
+        drow.addWidget(self.opt_discord_mb)
+        drow.addWidget(self.discord_open_btn)
+        drow.addStretch()
+        form.addRow(drow)
         out_row = QHBoxLayout()
         out_row.addWidget(self.out_dir)
         out_row.addWidget(browse)
@@ -1085,6 +1112,7 @@ class MainWindow(QMainWindow):
         self.progress.setRange(0, len(plan.jobs))
         self.progress.setValue(0)
         self._existing = plan.existing
+        self._discord_after = list(plan.jobs) if self.opt_discord.isChecked() else []
         self.cut_worker = w = CutWorker(plan.jobs, self.cut_options())
         w.progress.connect(self._cut_progress)
         w.jobDone.connect(self._cut_job_done)
@@ -1130,7 +1158,114 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(summary)
         if self.opt_vegas.isChecked():
             self.write_vegas("clips")
+        jobs = [j for j in getattr(self, "_discord_after", []) if j.output.exists()]
+        self._discord_after = []
+        if jobs and not counts["abgebrochen"]:
+            self._start_discord(jobs, [], open_folder=False)
+            return
         self._update_plan()
+
+    # =================================================================== Discord-Export
+    def _clip_table_menu(self, pos) -> None:
+        if self.clip_table.itemAt(pos) is None:
+            return
+        menu = QMenu(self)
+        n = len(self._selected_clips())
+        act = menu.addAction("Für Discord exportieren" + (f" ({n} Clips)" if n > 1 else ""))
+        act.triggered.connect(self.export_selected_discord)
+        menu.addAction("Im Player zeigen").triggered.connect(self.show_selected_in_player)
+        menu.addAction("Zeile bearbeiten …").triggered.connect(self.edit_selected_line)
+        menu.popup(self.clip_table.viewport().mapToGlobal(pos))
+
+    def _selected_clips(self) -> list:
+        rows = sorted({i.row() for i in self.clip_table.selectedIndexes()})
+        picks = []
+        for r in rows:
+            tgt = self._row_target(self.clip_table, r)
+            if tgt is None:
+                continue
+            group, clip = self._clip_at(*tgt)
+            if group is not None and clip is not None:
+                picks.append((group, clip))
+        return picks
+
+    def export_selected_discord(self) -> None:
+        picks = self._selected_clips()
+        if not picks:
+            self.statusBar().showMessage("Bitte erst einen oder mehrere Clips in der Tabelle auswählen.")
+            return
+        self.export_discord(picks)
+
+    def export_player_discord(self) -> None:
+        clip = self.player.selected_clip()
+        if clip is None or self.player.group is None:
+            self.statusBar().showMessage("Bitte erst rechts einen Clip auswählen.")
+            return
+        self.export_discord([(self.player.group, clip)])
+
+    def export_discord(self, picks: list) -> bool:
+        """Einzelne Clips komprimiert exportieren (direkt aus der Aufnahme, Ordner „discord“)."""
+        if self.cut_worker is not None:
+            self.statusBar().showMessage("Es läuft schon ein Schnitt/Export – bitte warten.")
+            return False
+        jobs, skipped = backend.discord_jobs(self.assignments, picks, self.cut_options())
+        if not jobs:
+            self.statusBar().showMessage("Nichts zu exportieren: " + ("; ".join(skipped) or "kein Clip"))
+            return False
+        self.log.clear()
+        self._start_discord(jobs, skipped, open_folder=True)
+        return True
+
+    def _start_discord(self, jobs: list, skipped: list[str], open_folder: bool) -> None:
+        mb = self.opt_discord_mb.value()
+        for sk in skipped:
+            self.log.appendPlainText("ausgelassen: " + sk)
+        self.log.appendPlainText(f"Für Discord komprimieren (höchstens {mb:g} MB): {len(jobs)} Clip(s) …")
+        self.progress.setRange(0, len(jobs))
+        self.progress.setValue(0)
+        self._discord_open = open_folder
+        self._discord_folder = backend.discord_output(jobs[0]).parent
+        self.cut_worker = w = CutWorker(jobs, self.cut_options(), label="Discord: ",
+                                        runner=lambda job, cancel: backend.compress_job(job, mb, cancel))
+        w.progress.connect(self._cut_progress)
+        w.jobDone.connect(self._discord_job_done)
+        w.finished.connect(self._discord_finished)
+        self.cut_btn.setEnabled(False)
+        self.discord_btn.setEnabled(False)
+        self.cancel_btn.setEnabled(True)
+        self._threads.append(start_in_thread(w, self))
+
+    def _discord_job_done(self, status: str, msg: str, job) -> None:
+        where = f"{job.group.name} Clip {job.clip.nr}: " if job is not None else ""
+        if status == "fehler":
+            self.log.appendPlainText(f"FEHLER Discord {where}{msg}")
+        elif status == "neu":
+            self.log.appendPlainText(f"Discord: {msg}")
+        elif status == "vorhanden":
+            self.log.appendPlainText(f"Discord: schon vorhanden: {msg}")
+
+    def _discord_finished(self, counts: dict) -> None:
+        self.cut_worker = None
+        self.cancel_btn.setEnabled(False)
+        self.discord_btn.setEnabled(True)
+        ok = counts["neu"] + counts["vorhanden"]
+        summary = (f"Discord-Export fertig: {ok} Clip(s) im Ordner „discord“, {counts['fehler']} Fehler"
+                   + (f", {counts['abgebrochen']} abgebrochen" if counts["abgebrochen"] else "") + ".")
+        if counts["fehler"]:
+            summary += " Details im Tab „Schneiden“."
+        self.log.appendPlainText(summary)
+        self.statusBar().showMessage(summary)
+        self.discord_open_btn.setEnabled(self._discord_folder is not None and self._discord_folder.exists())
+        if ok and getattr(self, "_discord_open", False):
+            self._open_discord_folder()
+        self._update_plan()
+
+    def _open_discord_folder(self) -> None:
+        if self._discord_folder is None or not self._discord_folder.exists():
+            return
+        if os.environ.get("QT_QPA_PLATFORM") == "offscreen":  # Tests: keinen Explorer öffnen
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._discord_folder)))
 
     # =================================================================== Updates
     def _build_update_ui(self) -> None:

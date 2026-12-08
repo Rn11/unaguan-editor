@@ -250,6 +250,7 @@ class PlayerWidget(QWidget):
     clipCreateRequested = Signal(float, float)          # Start, Ende (Sekunden)
     reviewRequested = Signal(str)                       # "start", "ja", "nein", "weiter", "stopp"
     undoRequested = Signal()
+    discordRequested = Signal()                         # ausgewählten Clip für Discord exportieren
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -317,6 +318,10 @@ class PlayerWidget(QWidget):
         for b in (self.btn_review, self.btn_yes, self.btn_no, self.btn_skip, self.btn_stop):
             rev.addWidget(b)
         rev.addWidget(self.review_lbl, 1)
+        self.btn_discord = QPushButton("Clip für Discord exportieren")
+        self.btn_discord.setToolTip("Den ausgewählten Clip zusätzlich komprimiert speichern (Ordner „discord“)")
+        self.btn_discord.clicked.connect(self.discordRequested)
+        rev.addWidget(self.btn_discord)
         self.set_review_mode(False)
 
         left = QWidget()

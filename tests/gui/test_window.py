@@ -181,3 +181,33 @@ def test_broken_notes_file_and_video_shown_in_german(win, qtbot, tmp_path, monke
     assert win.infos[empty].broken
     assert "NICHT SCHNEIDBAR" in win.assign_table.item(0, 4).text()
     assert "0 Clips zu schneiden" in win.plan_lbl.text()
+
+
+def test_export_single_clip_for_discord(win, qtbot, video_dir, notes_file, tmp_path):
+    load(win, qtbot, video_dir, notes_file)
+    win.out_dir.setText(str(tmp_path / "out"))
+    group = next(a.chosen for a in win.assignments if a.chosen and a.chosen.name == "cs2_002")
+    clip = group.clips[1]  # Vielleicht-Clip: landet trotzdem im gemeinsamen discord-Ordner
+    assert win.export_discord([(group, clip)])
+    qtbot.waitUntil(lambda: win.cut_worker is None, timeout=60000)
+    log = win.log.toPlainText()
+    assert "Discord-Export fertig: 1 Clip(s)" in log, log
+    files = list((tmp_path / "out" / "cs2_002" / "discord").glob("*.mp4"))
+    assert len(files) == 1 and files[0].stat().st_size < 20_000_000
+    assert not (tmp_path / "out" / "cs2_002" / "vielleicht").exists()  # nur Discord, kein normaler Schnitt
+    assert win.discord_btn.isEnabled() and win.discord_open_btn.isEnabled()
+    # Tabelle: Auswahl + Knopf
+    win.clip_table.clearSelection()
+    win.export_selected_discord()
+    assert "auswählen" in win.statusBar().currentMessage()
+
+
+def test_cut_with_discord_option(win, qtbot, video_dir, notes_file, tmp_path):
+    load(win, qtbot, video_dir, notes_file)
+    win.out_dir.setText(str(tmp_path / "out"))
+    win.opt_discord.setChecked(True)
+    win.start_cut()
+    qtbot.waitUntil(lambda: win.cut_worker is None and "Discord-Export fertig" in win.log.toPlainText(),
+                    timeout=90000)
+    n = len(win.current_plan().jobs) + win.current_plan().existing
+    assert len(list((tmp_path / "out").rglob("discord/*.mp4"))) == n

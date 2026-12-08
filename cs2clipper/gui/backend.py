@@ -13,9 +13,8 @@ import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from cs2clipper.core import cutting, matching, tools
 from cs2clipper.core.known import KnownClips  # noqa: F401
-from cs2clipper.core import cutting, edit, matching, tools, vegas  # noqa: F401
+from cs2clipper.core import compress, cutting, edit, matching, state, tools, vegas  # noqa: F401
 from cs2clipper.core.cutting import SKIP_EXISTS, CutJob, CutOptions, CutPlan  # noqa: F401
 from cs2clipper.core.matching import VIDEO_EXT, VideoFile  # noqa: F401
 from cs2clipper.core.notes import (  # noqa: F401
@@ -198,6 +197,70 @@ def run_job(job: CutJob, opts: CutOptions, cancel: threading.Event | None = None
     if r.error == "abgebrochen":
         return "abgebrochen", r.error
     return "fehler", explain_ffmpeg_error(r.error, job)
+
+
+# --------------------------------------------------------------------------- Discord
+
+
+def discord_mb() -> float:
+    """Zielgröße für Discord-Exporte (Einstellung, Standard 20 MB = Limit ohne Nitro)."""
+    try:
+        v = float(state.get_setting("discord_mb", compress.DISCORD_MB))
+    except (TypeError, ValueError):
+        v = compress.DISCORD_MB
+    return v if 1 <= v <= 2000 else compress.DISCORD_MB
+
+
+def set_discord_mb(v: float) -> None:
+    state.set_setting("discord_mb", float(v))
+
+
+def discord_output(job: CutJob) -> Path:
+    """``clips/<Video>/discord/<Clipname>.mp4`` (auch für Vielleicht-Clips, alle an einem Ort)."""
+    folder = job.output.parent
+    if folder.name == CutOptions().optional_subdir:
+        folder = folder.parent
+    return folder / compress.SUBDIR / (job.output.stem + ".mp4")
+
+
+def discord_jobs(assignments: list[Assignment], picks: list[tuple[VideoGroup, Clip]],
+                 opts: CutOptions) -> tuple[list[CutJob], list[str]]:
+    """Schnitt-Aufträge für einzelne Clips (für den Discord-Export), egal ob schon geschnitten,
+    vielleicht oder Stern. Zweiter Wert: Gründe für ausgelassene Clips."""
+    o = CutOptions(**{**opts.__dict__, "overwrite": True, "include_optional": True, "include_starred": True})
+    jobs, skipped = [], []
+    for group, clip in picks:
+        a = next((a for a in assignments if a.chosen is group), None)
+        if a is None:
+            skipped.append(f"{group.display_name} Clip {clip.nr}: kein Video zugeordnet")
+            continue
+        p = cutting.plan_group(group, a.video_file, o, clips=[clip])
+        jobs += p.jobs
+        skipped += [f"{group.display_name} Clip {clip.nr}: {sk.message}" for sk in p.skipped]
+    return jobs, skipped
+
+
+def compress_job(job: CutJob, target_mb: float, cancel: threading.Event | None = None,
+                 overwrite: bool = False) -> tuple[str, str]:
+    """Clip direkt aus der Aufnahme auf ``target_mb`` komprimieren. ("neu"|"vorhanden"|"fehler"|"abgebrochen", Text)."""
+    try:
+        if not job.source.exists():
+            return "fehler", f"Video {job.source.name} nicht mehr vorhanden (verschoben oder gelöscht?)"
+        r = compress.compress(job.source, discord_output(job), target_mb, start=job.start, duration=job.duration,
+                              overwrite=overwrite, cancel=cancel)
+    except tools.ToolNotFound as e:
+        return "fehler", str(e)
+    except Exception as e:  # noqa: BLE001
+        return "fehler", f"Unerwarteter Fehler: {e}"
+    if r.skipped:
+        return "vorhanden", str(r.output)
+    if r.ok:
+        return "neu", f"{r.output}  ({r.note})"
+    if r.error == "abgebrochen":
+        return "abgebrochen", r.error
+    if any(re.search(pat, r.error, re.I) for pat, _ in _FFMPEG_ERRORS):
+        return "fehler", explain_ffmpeg_error(r.error, job)
+    return "fehler", r.error
 
 
 #: (Muster in der ffmpeg-Ausgabe, deutsche Erklärung mit Lösungsvorschlag)
