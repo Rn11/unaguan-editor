@@ -42,14 +42,18 @@ def events_from_jobs(jobs: Iterable[CutJob], mode: str = "clips") -> list[VegasE
     """Ereignisse aus Schnittaufträgen, sortiert nach Video und Startzeit.
 
     ``mode="clips"``: die Clipdatei ab ``job.preroll`` (kopierte Clips beginnen am Keyframe vor
-    dem Start, dieser Vorlauf wird übersprungen); ``mode="original"``: das Quellvideo ab ``job.start``.
+    dem Start, dieser Vorlauf wird übersprungen; ab dem nächsten Keyframe kopierte Clips sind
+    kürzer); ``mode="original"``: das Quellvideo ab ``job.start``.
     """
     if mode not in ("clips", "original"):
         raise ValueError(f"unbekannter Modus: {mode}")
     out = []
     for j in sorted(jobs, key=lambda j: (str(j.source).lower(), j.start, j.clip.line)):
         if mode == "clips":
-            out.append(VegasEvent(j.output, getattr(j, "preroll", 0.0), j.duration, j.output.stem))
+            # preroll > 0: Clip beginnt früher (Vorlauf überspringen); < 0: beginnt später
+            # (ab nächstem Keyframe kopiert), das Ereignis ist dann entsprechend kürzer
+            pre = getattr(j, "preroll", 0.0) or 0.0
+            out.append(VegasEvent(j.output, max(0.0, pre), max(0.1, j.duration + min(0.0, pre)), j.output.stem))
         else:
             out.append(VegasEvent(j.source, j.start, j.duration, j.output.stem))
     return out
@@ -99,10 +103,12 @@ def write_edl(events: list[VegasEvent], path: str | Path, gap: float = 0.0, audi
 
 
 def write_group_edls(jobs: Iterable[CutJob], mode: str = "clips", gap: float = 0.0,
-                     only_existing: bool = True) -> list[Path]:
+                     only_existing: bool = True, ffprobe: str | Path | None = None) -> list[Path]:
     """Eine EDL je Video, neben die Clips: ``<clips>/<Video>/<Video>_vegas[_original].txt``.
 
     Im Modus ``clips`` kommen nur Clipdateien hinein, die es wirklich gibt (``only_existing``).
+    Mit ``ffprobe`` wird bei Jobs ohne bekannten Vorlauf (``preroll == 0``, z. B. neu geplant)
+    an der Clipdatei gemessen, wie viel früher oder später sie beginnt.
     „Vielleicht“-Clips (Unterordner) kommen in eine zweite Liste ``…_mit_vielleicht.txt``.
     """
     by_folder: dict[Path, list[CutJob]] = {}
@@ -114,6 +120,8 @@ def write_group_edls(jobs: Iterable[CutJob], mode: str = "clips", gap: float = 0
     for folder, js in by_folder.items():
         if mode == "clips" and only_existing:
             js = [j for j in (_with_existing_output(j) for j in js) if j is not None]
+            if ffprobe is not None:
+                js = [_with_offset(j, ffprobe) for j in js]
         if not js:
             continue
         sure = [j for j in js if not j.clip.optional]
@@ -136,3 +144,12 @@ def _with_existing_output(job: CutJob) -> CutJob | None:
             from dataclasses import replace
             return replace(job, output=alt)
     return None
+
+
+def _with_offset(job: CutJob, ffprobe: str | Path) -> CutJob:
+    if getattr(job, "preroll", 0.0):
+        return job
+    from dataclasses import replace
+
+    from .cutting import clip_offset
+    return replace(job, preroll=clip_offset(job, ffprobe))
