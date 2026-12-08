@@ -5,7 +5,7 @@ automatisch als Release-Notiz auf GitHub übernommen. Bitte beim Erhöhen der
 Version in `pyproject.toml` hier einen Abschnitt ergänzen (für Nutzer verständlich,
 auf Deutsch). Fehlt er, erzeugt CI die Notiz aus den Commit-Titeln.
 
-## 0.5.1
+## 0.7.0
 
 **Neu**
 - Clips für Discord exportieren: Einzelne Clips lassen sich zusätzlich als kleine MP4 speichern, die
