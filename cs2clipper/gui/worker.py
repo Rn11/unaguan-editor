@@ -31,10 +31,13 @@ class CutWorker(QObject):
     jobDone = Signal(str, str, object)   # Status, Meldung, CutJob
     finished = Signal(dict)              # Zähler
 
-    def __init__(self, jobs: list[backend.CutJob], opts: backend.CutOptions):
+    def __init__(self, jobs: list[backend.CutJob], opts: backend.CutOptions, runner=None, label: str = ""):
+        """``runner(job, cancel) -> (Status, Meldung)`` ersetzt das Schneiden (z. B. Discord-Export)."""
         super().__init__()
         self.jobs = list(jobs)
         self.opts = opts
+        self.runner = runner or (lambda job, cancel: backend.run_job(job, self.opts, cancel))
+        self.label = label
         self._cancel = threading.Event()
 
     def cancel(self) -> None:
@@ -55,15 +58,15 @@ class CutWorker(QObject):
                 if done_media > 0:
                     rest = (time.monotonic() - t0) / done_media * (total_media - done_media)
                     eta = f"  (noch ca. {backend.fmt_eta(rest)})"
-                self.progress.emit(i, total, f"{job.group.name}  {backend.fmt(job.clip.start)}–"
+                self.progress.emit(i, total, f"{self.label}{job.group.name}  {backend.fmt(job.clip.start)}–"
                                              f"{backend.fmt(job.clip.end)}  {job.clip.comment[:50]}{eta}")
-                status, msg = backend.run_job(job, self.opts, self._cancel)
+                status, msg = self.runner(job, self._cancel)
                 counts[status] = counts.get(status, 0) + 1
                 done_media += job.duration
                 self.jobDone.emit(status, msg, job)
         except Exception as e:  # noqa: BLE001 - nie hängen bleiben
             counts["fehler"] += 1
-            self.jobDone.emit("fehler", f"Unerwarteter Fehler, Schneiden abgebrochen: {e}", None)
+            self.jobDone.emit("fehler", f"Unerwarteter Fehler, abgebrochen: {e}", None)
         finally:
             self.progress.emit(total - counts["abgebrochen"], total, "fertig")
             self.finished.emit(counts)

@@ -96,6 +96,20 @@ mehreren Tonspuren, H.264/HEVC, MKV/MP4, GOP 2 s bis 250 Bilder): framegenau = S
 Ton zu Bild < 2 ms; Kopie = Start genau `preroll` früher (Keyframe), Ende +0..0,15 s, Ton < 2 ms;
 `next_keyframe` = beginnt genau am nächsten Keyframe, nie früher als der Start.
 
+## Discord-Export (`compress.py`)
+
+```python
+r = compress.compress(src, output=None, target_mb=20, start=None, duration=None, overwrite=False, cancel=None)
+# -> CompressResult(ok, output, size, error, note, skipped); output=None -> <Ordner>/discord/<Name>.mp4
+compress.choose_settings(VideoProps(...), target_mb) -> Settings(video_kbps, audio_kbps, height, fps)
+```
+H.264/AAC-MP4 (+faststart), Bitrate aus Zielgröße (94 % genutzt), Auflösung nach Bitrate (≥4,5 Mbit/s 1080p,
+≥2 Mbit/s 720p, ≥0,9 540p, sonst 360p; nie hochskaliert), über 2 Mbit/s 60 fps, sonst 30. Mehrere Tonspuren
+per `amix` gemischt. GPU-Encoder wie beim Schneiden, Rückfall libx264. Zu groß -> mit kleinerer Bitrate
+wiederholen. Bewusst kein Zwei-Pass: ffmpeg 6.1 brach mit fps-Filter + Tonmischung im 2. Durchgang ab und hing.
+`start`/`duration` komprimiert einen Abschnitt direkt aus der Aufnahme. GUI: `backend.discord_jobs/compress_job`,
+Zielgröße in Einstellung `discord_mb`.
+
 ## VEGAS-Importliste (`vegas.py`)
 
 `write_group_edls(jobs, mode="clips"|"original", gap=0.0)` → je Video `<Video>_vegas[_original].txt`

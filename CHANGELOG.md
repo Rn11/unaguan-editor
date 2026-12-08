@@ -30,6 +30,20 @@ auf Deutsch). Fehlt er, erzeugt CI die Notiz aus den Commit-Titeln.
 
 Hinweis: Das Ein-Klick-Update gibt es ab dieser Version. Für das Update auf 0.8.0 selbst lädt die
 alte App noch die Setup.exe. Einfach starten, sie installiert über die alte Version drüber.
+## 0.7.0
+
+**Neu**
+- Clips für Discord exportieren: Einzelne Clips lassen sich zusätzlich als kleine MP4 speichern, die
+  unter dem Discord-Limit ohne Nitro (20 MB) bleibt und direkt im Chat abspielt. Im Tab
+  „Timestamps“ Clips markieren und „Für Discord exportieren“ klicken (oder Rechtsklick), im Player
+  über „Clip für Discord exportieren“. Der Clip kommt direkt aus der Aufnahme, vorher schneiden ist
+  nicht nötig. Danach öffnet sich der Ordner `clips/<Video>/discord`.
+- In Tab 5 gibt es den Haken „Zusätzlich für Discord komprimieren“ für alle geschnittenen Clips und
+  die Zielgröße (Standard 20 MB, z. B. 10 MB für schnelleres Hochladen).
+- Die Auflösung passt sich der Länge an (kurze Clips in voller Auflösung mit 60 fps, lange in 720p
+  oder kleiner), und mehrere Tonspuren werden zusammengemischt, damit in Discord Spiel und Stimme
+  zu hören sind.
+
 ## 0.6.0
 
 Umsetzung des Nutzer-Feedbacks zu 0.4.1.
