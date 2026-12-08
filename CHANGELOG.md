@@ -10,8 +10,8 @@ auf Deutsch). Fehlt er, erzeugt CI die Notiz aus den Commit-Titeln.
 **Behoben**
 - Im dunklen Windows-Design war die Liste „Gefundene Probleme und Korrekturvorschläge“ kaum lesbar:
   Die gelben, roten und blauen Zeilen hatten weiße Schrift. Eingefärbte Zeilen haben jetzt immer
-  dunkle Schrift, im hellen und im dunklen Design. Das gilt auch für die Clip-Liste, die Zuordnung
-  der Videos und die Videoliste.
+  dunkle Schrift, im hellen und im dunklen Design. Das gilt auch für die grün markierten neuen
+  Clips, die Clip-Liste, die Zuordnung der Videos und die Videoliste.
 
 ## 0.4.1
 
