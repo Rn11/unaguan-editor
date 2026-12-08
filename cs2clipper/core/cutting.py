@@ -20,7 +20,7 @@ sortiert liegen die Clips in zeitlicher Reihenfolge (auch in Vegas), und ein neu
 Clip ändert die Namen der anderen nicht. „Vielleicht“-Clips bekommen standardmäßig die
 Anmerkung ``_vielleicht`` hinter der Zeit (``<Video>_hh-mm-ss_vielleicht_kommentar``) und
 bleiben so chronologisch zwischen den anderen; auf Wunsch (``optional_in_subdir``) liegen sie
-wie vor 0.5.0 im Unterordner ``vielleicht/``.
+wie vor 0.6.0 im Unterordner ``vielleicht/``.
 """
 from __future__ import annotations
 

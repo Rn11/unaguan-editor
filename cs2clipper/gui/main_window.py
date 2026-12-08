@@ -33,7 +33,7 @@ SEV_BG = {backend.FEHLER: BG_ERROR, backend.WARNUNG: BG_WARN, backend.HINWEIS: B
 FG_ON_TINT = QColor(25, 25, 25)
 _TINTS = (BG_ERROR, BG_WARN, BG_HINT, BG_NEW)
 # Spalten der Clip-Tabelle (logische Reihenfolge, auf die sich der Code bezieht) und die
-# angezeigte Standard-Reihenfolge: „Quelle“ ganz hinten (Nutzerwunsch 0.5.0).
+# angezeigte Standard-Reihenfolge: „Quelle“ ganz hinten (Nutzerwunsch 0.6.0).
 CLIP_COLUMNS = ["Quelle", "Video", "Nr", "Start", "Ende", "Dauer", "Vielleicht", "Kommentar", "Hinweis", "Zeile", "Neu"]
 CLIP_DEFAULT_ORDER = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0]
 
@@ -1110,7 +1110,7 @@ class MainWindow(QMainWindow):
         self.opt_maybe.setToolTip("Standard: Die Clips liegen zeitlich sortiert zwischen den anderen,\n"
                                   "z. B. cs2_045_00-12-30_vielleicht_kommentar.mkv")
         self.opt_maybe_subdir = QCheckBox("„Vielleicht“-Clips stattdessen in eigenen Unterordner „vielleicht“")
-        self.opt_maybe_subdir.setToolTip("Wie vor Version 0.5.0. Schon geschnittene Clips werden in beiden Ablagen erkannt.")
+        self.opt_maybe_subdir.setToolTip("Wie vor Version 0.6.0. Schon geschnittene Clips werden in beiden Ablagen erkannt.")
         self.opt_maybe.toggled.connect(self.opt_maybe_subdir.setEnabled)
         self.opt_starred = self.include_starred  # derselbe Schalter wie auf Seite 1
         self.opt_vegas = QCheckBox("VEGAS-Importliste je Video anlegen (Datei > Importieren > EDL-Textdatei)")

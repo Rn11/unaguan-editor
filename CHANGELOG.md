@@ -5,7 +5,7 @@ automatisch als Release-Notiz auf GitHub übernommen. Bitte beim Erhöhen der
 Version in `pyproject.toml` hier einen Abschnitt ergänzen (für Nutzer verständlich,
 auf Deutsch). Fehlt er, erzeugt CI die Notiz aus den Commit-Titeln.
 
-## 0.5.0
+## 0.6.0
 
 Umsetzung des Nutzer-Feedbacks zu 0.4.1.
 

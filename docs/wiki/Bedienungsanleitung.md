@@ -225,7 +225,7 @@ Tasten mit ✎ wirken nur, wenn **Bearbeiten** eingeschaltet ist.
 - **Immer framegenau schneiden**: Normalerweise aus lassen. Die App kopiert Clips dann blitzschnell und ohne Qualitätsverlust. Weil ein kopierter Clip nur an einem Keyframe beginnen kann, prüft sie bei jedem Clip, wie weit der letzte Keyframe vor dem Start liegt. Ist das mehr als 1 Sekunde, wird nur dieser Clip framegenau neu kodiert (mit der Grafikkarte, wenn möglich). Mit Haken wird jeder Clip framegenau neu kodiert.
   - Tipp für OBS: Unter *Einstellungen → Ausgabe → Aufnahme* das **Keyframe-Intervall auf 1 oder 2 s** stellen (statt 0 = automatisch, das sind oft 4 bis 8 Sekunden). Dann kann fast jeder Clip kopiert werden und das Schneiden geht viel schneller.
 - **„Vielleicht“-Clips [ ] mitschneiden**: Standardmäßig an. Sie liegen im selben Ordner wie die anderen Clips, mit `vielleicht` hinter der Startzeit im Namen, z. B. `cs2_045_00-12-30_vielleicht_ace.mkv`. So bleibt die zeitliche Reihenfolge erhalten.
-  - **„Vielleicht“-Clips stattdessen in eigenen Unterordner**: Wer sie lieber getrennt haben will (wie vor Version 0.5.0), setzt diesen Haken. Schon geschnittene Clips erkennt die App in beiden Ablagen und schneidet sie nicht doppelt.
+  - **„Vielleicht“-Clips stattdessen in eigenen Unterordner**: Wer sie lieber getrennt haben will (wie vor Version 0.6.0), setzt diesen Haken. Schon geschnittene Clips erkennt die App in beiden Ablagen und schneidet sie nicht doppelt.
 - **Zielordner**: Leer lassen, dann liegen die Clips im Ordner `clips` neben dem jeweiligen Video. Mit **Wählen …** kannst du einen anderen Ordner nehmen.
 
 Die Zeile darüber sagt dir, wie viele Clips geschnitten werden und wie viele ausgelassen wurden.
