@@ -31,6 +31,32 @@ class UpdateInfo:
     url: str            # Setup.exe, sonst Release-Seite
     page: str           # Release-Seite
     notes: str = ""
+    setup: "Asset | None" = None     # Installer (für Setup-Installationen)
+    zip: "Asset | None" = None       # ZIP (für die portable Variante)
+    sums_url: str = ""               # SHA256SUMS.txt, falls vorhanden (Ersatz für fehlende digest-Felder)
+
+
+@dataclass
+class Asset:
+    name: str
+    url: str
+    sha256: str = ""    # aus dem "digest"-Feld der GitHub-API, sonst leer
+    size: int = 0
+
+
+def _asset(a: dict) -> Asset | None:
+    url = str(a.get("browser_download_url") or "")
+    if not url:
+        return None
+    digest = str(a.get("digest") or "")
+    sha = digest.split(":", 1)[1].lower() if digest.lower().startswith("sha256:") else ""
+    if not re.fullmatch(r"[0-9a-f]{64}", sha):
+        sha = ""
+    try:
+        size = int(a.get("size") or 0)
+    except (TypeError, ValueError):
+        size = 0
+    return Asset(str(a.get("name", "")), url, sha, size)
 
 
 def parse_version(text: str) -> tuple[int, ...] | None:
@@ -62,13 +88,23 @@ def newest(releases: list, current: str = __version__) -> UpdateInfo | None:
         return None
     tag, r = best
     page = str(r.get("html_url") or RELEASES_PAGE)
-    url = page
+    setup = zipa = None
+    sums = ""
     for a in r.get("assets") or []:
-        name = str(a.get("name", "")) if isinstance(a, dict) else ""
-        if name.lower().endswith(".exe") and "setup" in name.lower() and a.get("browser_download_url"):
-            url = str(a["browser_download_url"])
-            break
-    return UpdateInfo(version=tag.lstrip("vV"), url=url, page=page, notes=str(r.get("body") or ""))
+        if not isinstance(a, dict):
+            continue
+        name = str(a.get("name", "")).lower()
+        asset = _asset(a)
+        if asset is None:
+            continue
+        if setup is None and name.endswith(".exe") and "setup" in name:
+            setup = asset
+        elif zipa is None and name.endswith(".zip"):
+            zipa = asset
+        elif name == "sha256sums.txt":
+            sums = asset.url
+    return UpdateInfo(version=tag.lstrip("vV"), url=setup.url if setup else page, page=page,
+                      notes=str(r.get("body") or ""), setup=setup, zip=zipa, sums_url=sums)
 
 
 def fetch_releases(timeout: float = 6.0) -> list:

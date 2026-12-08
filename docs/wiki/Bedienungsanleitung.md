@@ -31,10 +31,12 @@ Die App ändert deine Videos nicht. Die Clips landen in einem eigenen Ordner.
 
 1. Öffne die Seite **Releases** des Projekts auf GitHub.
 2. Lade die neueste Datei `CS2Clipper-Setup-…exe` herunter.
-3. Starte die Datei und folge dem Installer.
+3. Starte die Datei und folge dem Installer. Den vorgeschlagenen Ordner (`%LOCALAPPDATA%\Programs\CS2 Clipper`) einfach so lassen: Dafür braucht es keine Administratorrechte, und spätere Updates gehen mit einem Klick.
 4. Starte **CS2 Clipper** über das Startmenü oder die Desktop-Verknüpfung.
 
 Ffmpeg, das Programm zum Schneiden, ist schon dabei. Du musst nichts extra installieren.
+
+**Lieber ohne Installation?** Lade stattdessen `CS2Clipper-…-win64.zip`, entpacke sie in einen eigenen Ordner (z. B. in Dokumente, nicht nach `C:\Program Files`) und starte `CS2Clipper.exe`. Auch diese Variante aktualisiert sich selbst.
 
 Windows zeigt beim ersten Start manchmal eine Warnung („Windows hat den Computer geschützt“). Dann auf **Weitere Informationen** und **Trotzdem ausführen** klicken.
 
@@ -252,6 +254,9 @@ Hinweise: Die Listen enthalten den vollständigen Pfad zu den Videos. Wenn du Cl
 **„ffmpeg/ffprobe nicht gefunden“ in der Statusleiste**
 Die Installation ist unvollständig. Installiere CS2 Clipper neu über die aktuelle Setup.exe aus den Releases.
 
+**Setup meldet „Ordner … konnte nicht erstellt werden. Fehler 5: Zugriff verweigert“**
+Im Installer war ein Ordner wie `C:\Program Files\CS2 Clipper` gewählt. Dort darf das Setup ohne Administratorrechte nicht schreiben. Ab Version 0.8 schlägt das Setup automatisch den richtigen Ordner vor und warnt, bevor es losgeht. Bei älteren Setups: den Ordner auf `%LOCALAPPDATA%\Programs\CS2 Clipper` lassen.
+
 **Ein Clip fehlt in der Ausgabe**
 Schau in Tab 2 nach. Rote Zeilen werden nicht geschnitten. Die Spalte **Hinweis** sagt, was falsch ist.
 
@@ -272,7 +277,17 @@ Setze den Haken bei **Videos mit Stern einbeziehen** in Tab 1 oder Tab 5 und lie
 
 ## 10. Updates und gespeicherte Einstellungen
 
-**Updates:** Beim Start fragt die App im Hintergrund bei GitHub nach, ob es eine neuere Version gibt. Wenn ja, steht unten rechts in der Statusleiste **Neue Version … verfügbar: Setup herunterladen**. Ein Klick lädt die neue Setup.exe herunter. Installiere sie einfach über die alte Version drüber.
+**Updates:** Beim Start fragt die App im Hintergrund bei GitHub nach, ob es eine neuere Version gibt. Wenn ja, steht unten rechts in der Statusleiste **Neue Version … verfügbar: Jetzt aktualisieren**. Ein Klick genügt:
+
+1. Die App lädt das Update von GitHub herunter (Fortschritt im Fenster, abbrechen geht jederzeit).
+2. Sie prüft die Prüfsumme der Datei. Stimmt sie nicht, wird nichts installiert.
+3. Die App schließt sich, installiert die neue Version und startet von selbst wieder. Ungespeicherte Korrekturen speichert sie vorher.
+
+Die App merkt selbst, wie sie installiert ist: Mit dem Setup installiert, nimmt sie die neue Setup.exe. Aus der ZIP entpackt, ersetzt sie die Dateien in ihrem Ordner. Deine Einstellungen bleiben in beiden Fällen erhalten. Klappt ein Update nicht, sagt die App das beim nächsten Start und läuft mit der alten Version weiter.
+
+Liegt eine alte Installation noch in `C:\Program Files`, zieht das Update sie in deinen Benutzerordner um. Windows fragt dafür **einmal** nach Administratorrechten, danach nie wieder.
+
+Versionen bis 0.7 kennen das Ein-Klick-Update noch nicht. Dort lädt der Link die Setup.exe. Einfach starten, sie installiert über die alte Version drüber.
 
 - Ohne Internet passiert nichts, die App startet ganz normal.
 - Im Menü **Hilfe** kannst du **Beim Start nach Updates suchen** abschalten oder mit **Jetzt nach Updates suchen** selbst nachsehen.

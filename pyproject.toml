@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cs2clipper"
-version = "0.5.0"
+version = "0.8.0"
 description = "Windows-App zum Ausschneiden von CS2-Clips anhand von Timestamp-Notizen"
 requires-python = ">=3.11"
 dependencies = ["PySide6>=6.7"]

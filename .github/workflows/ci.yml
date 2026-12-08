@@ -66,12 +66,31 @@ jobs:
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
           & $iscc "/DAppVersion=${{ steps.ver.outputs.version }}" packaging\installer.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC fehlgeschlagen" }
+      - name: Installer-Test (still installieren, ohne Adminrechte, Selbsttest)
+        run: |
+          $setup = Get-ChildItem dist\CS2Clipper-Setup-*.exe | Select-Object -First 1
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/SP-","/LOG=`"$env:RUNNER_TEMP\setup.log`"" -Wait -PassThru
+          Get-Content "$env:RUNNER_TEMP\setup.log" -Tail 15
+          if ($p.ExitCode -ne 0) { throw "Setup fehlgeschlagen (Exit $($p.ExitCode))" }
+          $dir = Join-Path $env:LOCALAPPDATA "Programs\CS2 Clipper"
+          if (-not (Test-Path "$dir\unins000.exe")) { throw "Nicht in $dir installiert" }
+          $t = Start-Process -FilePath "$dir\CS2Clipper.exe" -ArgumentList "--selftest" -Wait -PassThru
+          if ($t.ExitCode -ne 0) { Get-Content "$dir\selftest.log"; throw "Selbsttest der Installation fehlgeschlagen" }
+          $u = Start-Process -FilePath "$dir\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw "Deinstallation fehlgeschlagen" }
+      - name: Prüfsummen (SHA256SUMS.txt, für das In-App-Update)
+        run: |
+          Get-ChildItem dist\*.zip, dist\*.exe | ForEach-Object {
+            "{0} *{1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
+          } | Set-Content -Encoding ascii dist\SHA256SUMS.txt
+          Get-Content dist\SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: CS2Clipper-${{ steps.ver.outputs.version }}
           path: |
             dist/*.zip
             dist/*.exe
+            dist/SHA256SUMS.txt
           if-no-files-found: error
 
   release:
