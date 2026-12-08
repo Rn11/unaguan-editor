@@ -80,7 +80,12 @@ Ausgabe: `clips/<Videoname>/<Videoname>_hh-mm-ss_kommentar.ext` (sortierbar, gle
 in `*.teil.ext` geschrieben und bei Erfolg umbenannt, daher sind vorhandene Clips immer vollständig.
 
 Modi: `auto` (Standard) kopiert (Stream-Copy, alle Tonspuren `-map 0:v:0 -map 0:a?`), außer der letzte
-Keyframe liegt mehr als `max_preroll` s vor dem Start, dann wird dieser Clip framegenau kodiert.
+Keyframe liegt mehr als `max_preroll` s vor dem Start. Dann gilt `keyframe_fallback`: `reencode`
+(Standard, framegenau kodieren) oder `next_keyframe` (ab dem nächsten Keyframe nach dem Start kopieren,
+`preroll` wird negativ = beginnt so viel später; ohne Keyframe im Clip doch kodieren). Qualität:
+Standard hoch (libx264 CRF 16/medium, NVENC CQ 17/p6, AAC 320k), `fast=True` schneller (CRF 21/superfast).
+`clip_offset(job, ffprobe)` misst an einer fertigen Clipdatei, wie viel früher/später sie beginnt
+(VEGAS-Liste aus neu geplanten Jobs).
 `copy` kopiert immer, `accurate` (oder `accurate=True`, Endung .mp4) kodiert immer neu: H.264/AAC per
 `-copyts` + `trim`/`atrim` auf absolute Zeitstempel, Encoder: erster funktionierender aus
 NVENC/QSV/AMF, sonst libx264 (`CS2CLIPPER_ENCODER` erzwingt einen). `CutResult.accurate/note/preroll`
@@ -88,7 +93,8 @@ sagen, was passiert ist.
 
 Gemessen in `tests/core/test_cut_accuracy.py` (Bilder mit eingebrannter Frame-Nummer, Piepser auf
 mehreren Tonspuren, H.264/HEVC, MKV/MP4, GOP 2 s bis 250 Bilder): framegenau = Start/Ende exakt,
-Ton zu Bild < 2 ms; Kopie = Start genau `preroll` früher (Keyframe), Ende +0..0,15 s, Ton < 2 ms.
+Ton zu Bild < 2 ms; Kopie = Start genau `preroll` früher (Keyframe), Ende +0..0,15 s, Ton < 2 ms;
+`next_keyframe` = beginnt genau am nächsten Keyframe, nie früher als der Start.
 
 ## VEGAS-Importliste (`vegas.py`)
 

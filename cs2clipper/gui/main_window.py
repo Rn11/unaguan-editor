@@ -1102,9 +1102,22 @@ class MainWindow(QMainWindow):
         self.opt_buffer_appr = QDoubleSpinBox(minimum=0, maximum=60, value=3, suffix=" s", decimals=1)
         self.opt_exact = QCheckBox("Immer framegenau schneiden (neu kodieren, langsamer)")
         self.opt_exact.setToolTip(
-            "Ohne Haken (Standard): Clips werden blitzschnell kopiert. Liegt der letzte Keyframe mehr als 1 s\n"
-            "vor dem Start, wird nur dieser Clip framegenau neu kodiert (mit Grafikkarte, wenn möglich).\n"
+            "Ohne Haken (Standard): Clips werden blitzschnell und verlustfrei kopiert. Liegt der letzte\n"
+            "Keyframe mehr als 1 s vor dem Start, entscheidet die Einstellung darunter.\n"
             "Mit Haken: jeder Clip wird framegenau neu kodiert.")
+        self.opt_fallback = QComboBox()
+        self.opt_fallback.addItem("Neu kodieren – beginnt genau am Start (hohe Qualität)", "reencode")
+        self.opt_fallback.addItem("Ab dem nächsten Keyframe kopieren – verlustfrei, beginnt etwas später",
+                                  "next_keyframe")
+        self.opt_fallback.setToolTip(
+            "Kopieren kann nur an Keyframes beginnen. Liegt der letzte Keyframe mehr als 1 s vor dem Start:\n"
+            "• Neu kodieren: dieser Clip wird framegenau neu kodiert (Grafikkarte, wenn vorhanden).\n"
+            "  In hoher Qualität sieht man praktisch keinen Unterschied zum Original.\n"
+            "• Ab dem nächsten Keyframe: Clip wird verlustfrei kopiert, beginnt aber erst am nächsten\n"
+            "  Keyframe nach dem Start (meist 1–8 s später, der Puffer fängt einen Teil davon ab).")
+        self.opt_fast = QCheckBox("Schneller kodieren (etwas schlechtere Bildqualität)")
+        self.opt_fast.setToolTip("Gilt für alle neu kodierten Clips. Ohne Haken: hohe, praktisch verlustfreie "
+                                 "Qualität (größere Dateien, etwas langsamer).")
         self.opt_maybe = QCheckBox("„Vielleicht“-Clips [ ] mitschneiden (mit „vielleicht“ im Dateinamen)")
         self.opt_maybe.setChecked(True)
         self.opt_maybe.setToolTip("Standard: Die Clips liegen zeitlich sortiert zwischen den anderen,\n"
@@ -1127,12 +1140,15 @@ class MainWindow(QMainWindow):
             wdg.valueChanged.connect(self._update_plan)
         for wdg in (self.opt_exact, self.opt_maybe, self.opt_maybe_subdir, self.include_starred):
             wdg.toggled.connect(self._update_plan)
+        self.opt_exact.toggled.connect(lambda on: self.opt_fallback.setEnabled(not on))
         self.out_dir.textChanged.connect(self._update_plan)
 
         form = QFormLayout()
         form.addRow("Puffer vor/nach jedem Clip:", self.opt_buffer)
         form.addRow("Puffer bei ungefähren Zeiten (~):", self.opt_buffer_appr)
         form.addRow(self.opt_exact)
+        form.addRow("Wenn kein Keyframe am Start liegt:", self.opt_fallback)
+        form.addRow(self.opt_fast)
         form.addRow(self.opt_maybe)
         sub_row = QHBoxLayout()
         sub_row.addSpacing(24)
@@ -1181,6 +1197,8 @@ class MainWindow(QMainWindow):
         return backend.CutOptions(buffer=self.opt_buffer.value(), buffer_approx=self.opt_buffer_appr.value(),
                                   accurate=self.opt_exact.isChecked(), include_optional=self.opt_maybe.isChecked(),
                                   optional_in_subdir=self.opt_maybe_subdir.isChecked(),
+                                  keyframe_fallback=self.opt_fallback.currentData() or "reencode",
+                                  fast=self.opt_fast.isChecked(),
                                   include_starred=self.include_starred.isChecked(), output_root=out)
 
     def current_plan(self) -> backend.Plan:
@@ -1408,6 +1426,7 @@ class MainWindow(QMainWindow):
             free_text=self.free_text.toPlainText(), out_dir=self.out_dir.text(),
             options={"buffer": self.opt_buffer.value(), "buffer_approx": self.opt_buffer_appr.value(),
                      "exact": self.opt_exact.isChecked(), "maybe": self.opt_maybe.isChecked(),
+                     "fast": self.opt_fast.isChecked(), "fallback": self.opt_fallback.currentData(),
                      "maybe_subdir": self.opt_maybe_subdir.isChecked(),
                      "starred": self.include_starred.isChecked(), "auto_reload": self.auto_reload.isChecked(),
                      "only_loaded": self.only_loaded.isChecked(), "clip_columns": self.clip_columns_state()},
@@ -1432,7 +1451,10 @@ class MainWindow(QMainWindow):
         for spin, key in ((self.opt_buffer, "buffer"), (self.opt_buffer_appr, "buffer_approx")):
             if isinstance(o.get(key), (int, float)):
                 spin.setValue(float(o[key]))
-        for box, key in ((self.opt_exact, "exact"), (self.opt_maybe, "maybe"),
+        i = self.opt_fallback.findData(o.get("fallback"))
+        if i >= 0:
+            self.opt_fallback.setCurrentIndex(i)
+        for box, key in ((self.opt_exact, "exact"), (self.opt_maybe, "maybe"), (self.opt_fast, "fast"),
                          (self.opt_maybe_subdir, "maybe_subdir"), (self.only_loaded, "only_loaded"),
                          (self.include_starred, "starred"), (self.auto_reload, "auto_reload")):
             if isinstance(o.get(key), bool):

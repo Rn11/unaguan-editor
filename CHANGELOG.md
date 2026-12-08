@@ -27,6 +27,22 @@ Umsetzung des Nutzer-Feedbacks zu 0.4.1.
 - Timestamps: Die Clips jedes Videos sind abwechselnd hell und dunkler hinterlegt, damit man
   sofort sieht, wo ein Video aufhört (im hellen und im dunklen Design).
 
+## 0.5.0
+
+**Neu**
+- Einstellung in Tab 5 „Wenn kein Keyframe am Start liegt“: Entweder wie bisher **neu kodieren**
+  (Clip beginnt genau am Start) oder **ab dem nächsten Keyframe kopieren** (verlustfrei, der Clip
+  beginnt dafür etwas später, nie früher).
+- Neu kodierte Clips haben jetzt standardmäßig hohe Qualität (praktisch kein Unterschied zum
+  Original). Mit dem Haken „Schneller kodieren“ geht es schneller, mit etwas schlechterem Bild.
+
+**Verbessert**
+- Die Meldung zu jedem Clip im Protokoll erklärt verständlicher, was passiert ist und warum
+  (z. B. „neu kodiert, damit der Clip genau am Start beginnt …“).
+- VEGAS-Importliste: Clips, die später beginnen, werden richtig eingesetzt. Außerdem misst die App
+  jetzt an jeder vorhandenen Clipdatei, wie viel früher oder später sie beginnt. Vorher stimmte das
+  nur direkt nach dem Schneiden.
+
 ## 0.4.2
 
 **Behoben**

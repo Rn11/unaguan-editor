@@ -172,3 +172,16 @@ def test_export(tmp_path):
     assert (out / "clips_uebersicht.csv").read_text(encoding="utf-8-sig").count("\n") == 1 + 6
     assert (out / "losslesscut" / "cs2_001.csv").exists()
     assert "Ende" in (out / "probleme.txt").read_text(encoding="utf-8")
+
+
+def test_quality_settings():
+    from cs2clipper.core.cutting import CutOptions, encoder_args
+    hi, fast = CutOptions(), CutOptions(fast=True)
+    assert hi.quality < fast.quality and hi.audio_bitrate == "320k"
+    a = encoder_args("libx264", hi)
+    assert a[a.index("-crf") + 1] == "16" and a[a.index("-preset") + 1] == "medium"
+    b = encoder_args("libx264", fast)
+    assert b[b.index("-preset") + 1] == "superfast"
+    for enc in ("h264_nvenc", "h264_qsv", "h264_amf"):
+        assert encoder_args(enc, hi) != encoder_args(enc, fast)
+    assert encoder_args("libx264", CutOptions(crf=10, preset="slow"))[2:6] == ["-crf", "10", "-preset", "slow"]
