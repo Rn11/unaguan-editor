@@ -246,6 +246,17 @@ Die Zeile darüber sagt dir, wie viele Clips geschnitten werden und wie viele au
 
 Vorhandene Clips werden nicht überschrieben, solange du das nicht ausdrücklich erlaubst. Clips mit `x` (aussortiert) werden nie geschnitten.
 
+### Clips für Discord exportieren (klein zum Teilen)
+
+Discord erlaubt ohne Nitro Dateien bis **20 MB**. Die App kann Clips zusätzlich als kleine MP4 speichern, die genau darunter bleibt und direkt im Chat abspielt.
+
+- **Einzelne Clips:** Im Tab **Timestamps** einen oder mehrere Clips markieren und **Für Discord exportieren** klicken (oder Rechtsklick auf den Clip). Im **Player** gibt es dafür den Knopf **Clip für Discord exportieren** (für den rechts ausgewählten Clip). Der Clip wird direkt aus der Aufnahme komprimiert, vorher schneiden ist nicht nötig. Danach öffnet sich der Ordner, von dort einfach in Discord ziehen.
+- **Alle Clips beim Schneiden:** Haken **Zusätzlich für Discord komprimieren** in Tab 5.
+- **Höchstens … MB:** Standard 20 MB. Für Server mit Boost oder Nitro einfach höher stellen, für schnelleres Hochladen niedriger (z. B. 10 MB). Die Einstellung bleibt gespeichert.
+- **Ablage:** `clips/<Video>/discord/<Clipname>.mp4`, auch für „Vielleicht“-Clips. Ist die Datei schon da, wird sie nicht neu erstellt.
+
+Die App rechnet aus Länge und Zielgröße die Bitrate aus und wählt passend dazu die Auflösung: ein kurzer Clip bleibt in voller Auflösung mit 60 fps, längere werden auf 720p oder kleiner verkleinert, weil das bei wenig Bitrate besser aussieht als verwaschenes 1080p. Mehrere Tonspuren (z. B. Spiel und Mikro getrennt aus OBS) werden zusammengemischt, weil Discord nur eine abspielt. Bei 20 MB: bis etwa 40 s volle Auflösung, bis gut 1 Minute 720p mit 60 fps, danach kleiner; höchstens etwa 11 Minuten. Ist ein Clip zu lang, steht das mit der Höchstlänge im Protokoll.
+
 ### Clips in VEGAS Pro importieren
 
 Mit dem Haken **VEGAS-Importliste je Video anlegen** (Standard: an) legt die App nach dem Schneiden in jeden Clip-Ordner eine Liste:
