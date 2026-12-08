@@ -481,7 +481,8 @@ class MainWindow(QMainWindow):
         new = self._clip_rows()
         hidden = self._hidden_no_video
         self.summary.setText(getattr(self, "_summary_base", "")
-                             + (f"  –  {hidden} Clips ohne geladenes Video ausgeblendet" if hidden else ""))
+                             + (f"  –  {hidden} {'Clip' if hidden == 1 else 'Clips'} ohne geladenes Video ausgeblendet"
+                                if hidden else ""))
         old = self._clip_cache if incremental else None
         self._clip_cache = new
         if old is None:
