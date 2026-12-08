@@ -7,7 +7,7 @@ from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QInputDialog, QMessageBox
 
 from cs2clipper.gui.main_window import MainWindow
-from cs2clipper.gui.player import ClipTimeline, Marker
+from cs2clipper.gui.player import ClipTimeline, Marker, PlayerWidget
 
 from .test_window import load
 
@@ -23,9 +23,10 @@ def win(qtbot, monkeypatch):
     return w
 
 
-def open_video(win, name):
+def open_video(win, name, edit=True):
     row = [a.video.name for a in win.assignments].index(name)
     win.open_in_player(row)
+    win.player.set_edit_mode(edit)
     return win.player
 
 
@@ -175,3 +176,91 @@ def test_keyboard_shortcuts(win, qtbot, video_dir, notes_file):
     win.review("start")
     qtbot.keyClick(p.clip_list, Qt.Key_J)
     assert "\n0:05\t0:07\tvielleicht" in notes_file.read_text(encoding="utf-8")
+
+
+def test_edit_mode_off_by_default_blocks_all_edits(win, qtbot, video_dir, notes_file):
+    load(win, qtbot, video_dir, notes_file)
+    p = open_video(win, "cs2_002.mkv", edit=False)
+    fresh = PlayerWidget()
+    qtbot.addWidget(fresh)
+    assert not fresh.edit_mode and not fresh.edit_box.isChecked()   # Standard: aus
+    assert not p.edit_box.isChecked() and not p.timeline.editable
+    assert not p.btn_set_start.isVisibleTo(p) and not p.btn_undo.isVisibleTo(p)
+    original = notes_file.read_text(encoding="utf-8")
+    win.activateWindow()
+    p.clip_list.setFocus()
+    p.clip_list.setCurrentRow(0)
+    qtbot.keyClick(p.clip_list, Qt.Key_Right, Qt.ShiftModifier)     # Start +1 s – gesperrt
+    qtbot.keyClick(p.clip_list, Qt.Key_I)
+    assert p.timeline.pending_start is None
+    p.nudge("end", 1)
+    p.seek(6)
+    p.set_selected_bound("end")
+    p.mark_in()
+    p.timeline.markerEdited.emit(0, 1.0, 8.0)                       # Ziehen in der Zeitleiste
+    assert p.clip_list.currentRow() == 0 and p.group.clips[0].end == 4
+    assert notes_file.read_text(encoding="utf-8") == original
+    assert "Bearbeiten ist aus" in p.status.text()
+    assert not backups(notes_file)
+    # Kanten lassen sich ohne Edit-Modus nicht greifen
+    p.timeline.resize(408, 50)
+    assert p.timeline.edge_at(p.timeline.x_for(4)) is not None
+    with qtbot.assertNotEmitted(p.timeline.markerEdited):
+        qtbot.mousePress(p.timeline, Qt.LeftButton, pos=QPoint(int(p.timeline.x_for(4)), 25))
+        qtbot.mouseMove(p.timeline, QPoint(int(p.timeline.x_for(8)), 25))
+        qtbot.mouseRelease(p.timeline, Qt.LeftButton, pos=QPoint(int(p.timeline.x_for(8)), 25))
+    # Strg+E schaltet ein, dann wirkt dieselbe Taste
+    qtbot.keyClick(p.clip_list, Qt.Key_E, Qt.ControlModifier)
+    assert p.edit_mode and p.timeline.editable and p.btn_set_start.isVisibleTo(p)
+    p.clip_list.setCurrentRow(0)
+    qtbot.keyClick(p.clip_list, Qt.Key_Right, Qt.ShiftModifier)
+    assert "0:03\t0:04~\tlustig" in notes_file.read_text(encoding="utf-8")
+
+
+def test_review_switches_edit_mode_on_and_jn_need_it(win, qtbot, video_dir, notes_file):
+    load(win, qtbot, video_dir, notes_file)
+    p = open_video(win, "cs2_002.mkv", edit=False)
+    win.review("start")
+    assert p.edit_mode and p.review_active and "Bearbeiten" in win.statusBar().currentMessage()
+    p.set_edit_mode(False)
+    original = notes_file.read_text(encoding="utf-8")
+    win.review("ja")
+    assert notes_file.read_text(encoding="utf-8") == original and p.review_active
+    assert not p.btn_yes.isEnabled()
+    p.set_edit_mode(True)
+    win.review("ja")
+    assert "\n0:05\t0:07\tvielleicht" in notes_file.read_text(encoding="utf-8")
+
+
+def test_next_and_previous_clip(win, qtbot, video_dir, notes_file):
+    load(win, qtbot, video_dir, notes_file)
+    p = open_video(win, "cs2_002.mkv", edit=False)     # Clips ab 0:02, 0:05, 0:09 (0:09–0:06 verdreht)
+    starts = sorted(min(c.start, c.end) for c in p.group.clips)
+    p.seek(0)
+    seen = []
+    for _ in starts:
+        p.next_clip()
+        seen.append(p.position())
+        assert min(p.selected_clip().start, p.selected_clip().end) == p.position()
+    assert seen == starts
+    p.next_clip()                                      # am Ende: bleibt stehen
+    assert p.position() == starts[-1] and "Kein weiterer" in p.status.text()
+    p.prev_clip()
+    assert p.position() == starts[-2]
+    p.seek(starts[-2] + 0.5)                           # mitten im Clip -> dessen Start, dann der davor
+    p.prev_clip()
+    assert p.position() == starts[-2]
+    p.prev_clip()
+    assert p.position() == starts[-3]
+    p.seek(starts[0])
+    p.prev_clip()
+    assert "Kein früherer" in p.status.text()
+    # Tasten Bild ab/auf
+    win.activateWindow()
+    p.clip_list.setFocus()
+    p.seek(0)
+    qtbot.keyClick(p.clip_list, Qt.Key_PageDown)
+    assert p.position() == starts[0]
+    qtbot.keyClick(p.clip_list, Qt.Key_PageDown)
+    qtbot.keyClick(p.clip_list, Qt.Key_PageUp)
+    assert p.position() == starts[0]

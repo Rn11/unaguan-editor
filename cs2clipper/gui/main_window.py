@@ -9,7 +9,7 @@ from PySide6.QtGui import QAction, QBrush, QColor, QDesktopServices, QFont, QKey
 from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QInputDialog,
-    QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QMainWindow, QMessageBox,
+    QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QMainWindow, QMenu, QMessageBox,
     QPlainTextEdit, QProgressBar, QProgressDialog, QPushButton, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget,
     QVBoxLayout, QWidget,
 )
@@ -31,13 +31,21 @@ SEV_BG = {backend.FEHLER: BG_ERROR, backend.WARNUNG: BG_WARN, backend.HINWEIS: B
 # Alle Hintergründe oben sind hell. Im dunklen Windows-Design wäre die Schrift sonst weiß
 # und unlesbar, deshalb bekommt jede eingefärbte Zelle immer dunkle Schrift.
 FG_ON_TINT = QColor(25, 25, 25)
+_TINTS = (BG_ERROR, BG_WARN, BG_HINT, BG_NEW)
+# Spalten der Clip-Tabelle (logische Reihenfolge, auf die sich der Code bezieht) und die
+# angezeigte Standard-Reihenfolge: „Quelle“ ganz hinten (Nutzerwunsch 0.6.0).
+CLIP_COLUMNS = ["Quelle", "Video", "Nr", "Start", "Ende", "Dauer", "Vielleicht", "Kommentar", "Hinweis", "Zeile", "Neu"]
+CLIP_DEFAULT_ORDER = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0]
 
 
 def _tint(it, bg: QColor | None):
-    """Zelle/Listeneintrag hell einfärben, mit dunkler Schrift (lesbar in hellem und dunklem Design)."""
+    """Zelle/Listeneintrag hell einfärben, mit dunkler Schrift (lesbar in hellem und dunklem Design).
+
+    Streifen aus der Palette (``_stripe_colors``) behalten die normale Schrift des Designs."""
     if bg is not None:
         it.setBackground(QBrush(bg))
-        it.setForeground(QBrush(FG_ON_TINT))
+        if bg in _TINTS:
+            it.setForeground(QBrush(FG_ON_TINT))
     return it
 
 
@@ -266,12 +274,18 @@ class MainWindow(QMainWindow):
         self.only_new = QCheckBox("Nur neue Clips zeigen")
         self.only_new.setToolTip("Neu = seit dem letzten Start der App in die Notizen gekommen (grün)")
         self.only_new.toggled.connect(self._fill_clip_table)
+        self.only_loaded = QCheckBox("Nur Clips zu geladenen Videos")
+        self.only_loaded.setChecked(True)
+        self.only_loaded.setToolTip("Nur Clips aus Notiz-Abschnitten zeigen, denen auf Seite 3 ein Video zugeordnet ist.\n"
+                                    "Ist noch kein Video zugeordnet, werden alle Clips gezeigt.")
+        self.only_loaded.toggled.connect(self._fill_clip_table)
         self.seen_btn = QPushButton("Alle als gesehen markieren")
         self.seen_btn.setToolTip("Die grüne Markierung für alle aktuellen Clips entfernen")
         self.seen_btn.clicked.connect(self.mark_all_seen)
         self.seen_btn.setEnabled(False)
-        self.clip_table = _table(["Quelle", "Video", "Nr", "Start", "Ende", "Dauer", "Vielleicht", "Kommentar", "Hinweis",
-                                  "Zeile", "Neu"])
+        self.clip_table = _table(CLIP_COLUMNS)
+        self.clip_table.setAlternatingRowColors(False)   # Streifen je Video statt je Zeile
+        self._setup_clip_header()
         self.issue_table = _table(["Art", "Quelle", "Zeile", "Video", "Problem", "Vorschlag"])
         self.issue_table.itemSelectionChanged.connect(self._issue_selected)
         self.apply_btn = QPushButton("Vorschlag übernehmen")
@@ -298,6 +312,7 @@ class MainWindow(QMainWindow):
         t.setContentsMargins(0, 0, 0, 0)
         row = QHBoxLayout()
         row.addWidget(self.summary, 1)
+        row.addWidget(self.only_loaded)
         row.addWidget(self.only_new)
         row.addWidget(self.seen_btn)
         row.addWidget(self.only_problems)
@@ -323,6 +338,73 @@ class MainWindow(QMainWindow):
         lay.addWidget(split)
         return w
 
+    # ---- Spalten der Clip-Tabelle: verschiebbar (ziehen) und per Rechtsklick ausblendbar
+    def _setup_clip_header(self) -> None:
+        h = self.clip_table.horizontalHeader()
+        h.setSectionsMovable(True)
+        h.setContextMenuPolicy(Qt.CustomContextMenu)
+        h.customContextMenuRequested.connect(self._clip_header_menu)
+        h.setToolTip("Spalten mit der Maus verschieben, Rechtsklick zum Ein- und Ausblenden")
+        self.reset_clip_columns()
+
+    def reset_clip_columns(self) -> None:
+        """Standard-Spalten: „Quelle“ ganz hinten, alles sichtbar."""
+        h = self.clip_table.horizontalHeader()
+        for logical in range(h.count()):
+            h.setSectionHidden(logical, False)
+        for vis, logical in enumerate(CLIP_DEFAULT_ORDER):
+            h.moveSection(h.visualIndex(logical), vis)
+
+    def _clip_header_menu(self, pos) -> None:
+        h = self.clip_table.horizontalHeader()
+        menu = QMenu(self)
+        for logical in sorted(range(h.count()), key=h.visualIndex):
+            act = menu.addAction(CLIP_COLUMNS[logical])
+            act.setCheckable(True)
+            act.setChecked(not h.isSectionHidden(logical))
+            act.toggled.connect(lambda on, c=logical: self.set_clip_column_visible(c, on))
+        menu.addSeparator()
+        menu.addAction("Standard-Spalten wiederherstellen", self.reset_clip_columns)
+        menu.exec(h.mapToGlobal(pos))
+
+    def set_clip_column_visible(self, logical: int, visible: bool) -> None:
+        h = self.clip_table.horizontalHeader()
+        if not visible and sum(not h.isSectionHidden(i) for i in range(h.count())) <= 1:
+            return   # mindestens eine Spalte bleibt
+        h.setSectionHidden(logical, not visible)
+
+    def clip_columns_state(self) -> dict:
+        h = self.clip_table.horizontalHeader()
+        return {"order": [h.logicalIndex(v) for v in range(h.count())],
+                "hidden": [i for i in range(h.count()) if h.isSectionHidden(i)]}
+
+    def restore_clip_columns(self, st) -> None:
+        h = self.clip_table.horizontalHeader()
+        if not isinstance(st, dict):
+            return
+        order, hidden = st.get("order"), st.get("hidden", [])
+        if isinstance(order, list) and sorted(order) == list(range(h.count())):
+            for vis, logical in enumerate(order):
+                h.moveSection(h.visualIndex(logical), vis)
+        if isinstance(hidden, list):
+            for i in range(h.count()):
+                h.setSectionHidden(i, i in hidden)
+            if all(h.isSectionHidden(i) for i in range(h.count())):
+                self.reset_clip_columns()
+
+    def _stripe_colors(self) -> tuple[QColor | None, QColor]:
+        """Zwei Hintergründe zum Trennen der Videos: Grundfarbe und etwas abgesetzt
+        (im dunklen Design heller, im hellen dunkler, die Schrift bleibt lesbar)."""
+        base = self.clip_table.palette().base().color()
+        return None, (base.lighter(135) if base.lightness() < 128 else base.darker(109))
+
+    def _loaded_groups(self) -> set[tuple[str, str]] | None:
+        """(Quelle, Name) der Abschnitte mit zugeordnetem Video; None = nicht filtern."""
+        if not self.only_loaded.isChecked():
+            return None
+        keys = {(a.chosen.source, a.chosen.name) for a in self.assignments if a.chosen is not None}
+        return keys or None
+
     @staticmethod
     def _src_label(source: str) -> str:
         return source if source == backend.FREITEXT else Path(source).name
@@ -335,8 +417,8 @@ class MainWindow(QMainWindow):
         errs = sum(i.severity == backend.FEHLER for i in issues)
         new = ("  –  erster Start, ab jetzt werden neue Clips grün markiert" if self.known.first_run
                else f"  –  {len(self.new_ids)} neu seit dem letzten Start")
-        self.summary.setText(f"{groups} Videoabschnitte, {clips} Clips ({maybe} vielleicht), "
-                             f"{len(issues)} Hinweise, davon {errs} Fehler" + (new if self.docs else ""))
+        self._summary_base = (f"{groups} Videoabschnitte, {clips} Clips ({maybe} vielleicht), "
+                              f"{len(issues)} Hinweise, davon {errs} Fehler" + (new if self.docs else ""))
         self._fill_clip_table(incremental=True)
         self._fill_issue_table()
 
@@ -344,11 +426,20 @@ class MainWindow(QMainWindow):
         """Inhalt der Clip-Tabelle als Liste (Werte, Hintergrund, neu?) pro Zeile."""
         only = self.only_problems.isChecked()
         only_new = self.only_new.isChecked()
+        loaded = self._loaded_groups()
+        stripes = self._stripe_colors()
         rows = []
+        self._hidden_no_video = 0
+        n_group = 0
         for d in self.docs:
             src = self._src_label(d.source)
             for g in d.groups:
+                if loaded is not None and (g.source, g.name) not in loaded:
+                    self._hidden_no_video += len(g.clips)
+                    continue
                 gname = ("* " if g.star else "") + g.name
+                stripe = stripes[n_group % 2]
+                shown = False
                 for c in g.clips:
                     is_new = id(c) in self.new_ids
                     if (only and c.valid and not c.warnings) or (only_new and not is_new):
@@ -360,7 +451,9 @@ class MainWindow(QMainWindow):
                             str(c.line), "neu" if is_new else "")
                     bg = (BG_ERROR if not c.valid and c.duplicate_of is None else BG_WARN if c.warnings
                           else BG_NEW if is_new else None)
-                    rows.append((vals, bg, is_new, (d.source, c.line)))
+                    rows.append((vals, bg if bg is not None else stripe, is_new, (d.source, c.line)))
+                    shown = True
+                n_group += shown
         return rows
 
     def _set_clip_row(self, r: int, row: tuple) -> None:
@@ -386,6 +479,10 @@ class MainWindow(QMainWindow):
         """
         t = self.clip_table
         new = self._clip_rows()
+        hidden = self._hidden_no_video
+        self.summary.setText(getattr(self, "_summary_base", "")
+                             + (f"  –  {hidden} {'Clip' if hidden == 1 else 'Clips'} ohne geladenes Video ausgeblendet"
+                                if hidden else ""))
         old = self._clip_cache if incremental else None
         self._clip_cache = new
         if old is None:
@@ -703,6 +800,7 @@ class MainWindow(QMainWindow):
         self._group_objs = groups
         self._fill_player_videos()
         self._update_plan()
+        self._refill_clips_for_assignment()
 
     def _reassign(self) -> None:
         groups = self.all_groups()
@@ -717,6 +815,12 @@ class MainWindow(QMainWindow):
         self._fill_assign_table()
         self._fill_player_videos()
         self._update_plan()
+        self._refill_clips_for_assignment()
+
+    def _refill_clips_for_assignment(self) -> None:
+        """Der Filter „nur geladene Videos“ hängt an der Zuordnung."""
+        if self._clip_cache is not None:
+            self._fill_clip_table(incremental=True)
 
     def _group_label(self, g) -> str:
         multi = len(self.docs) > 1
@@ -775,6 +879,7 @@ class MainWindow(QMainWindow):
         self.assign_table.setItem(row, 5, self._clips_item(group))
         self._fill_player_videos()
         self._update_plan()
+        self._refill_clips_for_assignment()
 
     # =================================================================== 4 Player
     def _fill_player_videos(self) -> None:
@@ -928,8 +1033,15 @@ class MainWindow(QMainWindow):
             if not self._review_queue():
                 QMessageBox.information(self, "Sichten", "Keine offenen „Vielleicht“-Clips [ ] in den zugeordneten Videos.")
                 return
+            if not self.player.edit_mode:
+                # J/N ändern die Notizdatei, darum braucht Sichten den Edit-Modus
+                self.player.set_edit_mode(True)
+                self.statusBar().showMessage("„Bearbeiten“ eingeschaltet, weil Sichten mit J/N die Notizdatei ändert.",
+                                             8000)
             self.player.set_review_mode(True)
             self._review_next()
+            return
+        if what in ("ja", "nein") and not self.player._editing():
             return
         if what == "stopp":
             self._review_finish("Sichten beendet.")
@@ -1006,8 +1118,13 @@ class MainWindow(QMainWindow):
         self.opt_fast = QCheckBox("Schneller kodieren (etwas schlechtere Bildqualität)")
         self.opt_fast.setToolTip("Gilt für alle neu kodierten Clips. Ohne Haken: hohe, praktisch verlustfreie "
                                  "Qualität (größere Dateien, etwas langsamer).")
-        self.opt_maybe = QCheckBox("„Vielleicht“-Clips [ ] mitschneiden (Unterordner „vielleicht“)")
+        self.opt_maybe = QCheckBox("„Vielleicht“-Clips [ ] mitschneiden (mit „vielleicht“ im Dateinamen)")
         self.opt_maybe.setChecked(True)
+        self.opt_maybe.setToolTip("Standard: Die Clips liegen zeitlich sortiert zwischen den anderen,\n"
+                                  "z. B. cs2_045_00-12-30_vielleicht_kommentar.mkv")
+        self.opt_maybe_subdir = QCheckBox("„Vielleicht“-Clips stattdessen in eigenen Unterordner „vielleicht“")
+        self.opt_maybe_subdir.setToolTip("Wie vor Version 0.6.0. Schon geschnittene Clips werden in beiden Ablagen erkannt.")
+        self.opt_maybe.toggled.connect(self.opt_maybe_subdir.setEnabled)
         self.opt_starred = self.include_starred  # derselbe Schalter wie auf Seite 1
         self.opt_vegas = QCheckBox("VEGAS-Importliste je Video anlegen (Datei > Importieren > EDL-Textdatei)")
         self.opt_vegas.setChecked(True)
@@ -1021,7 +1138,7 @@ class MainWindow(QMainWindow):
         browse.clicked.connect(self._choose_out_dir)
         for wdg in (self.opt_buffer, self.opt_buffer_appr):
             wdg.valueChanged.connect(self._update_plan)
-        for wdg in (self.opt_exact, self.opt_maybe, self.include_starred):
+        for wdg in (self.opt_exact, self.opt_maybe, self.opt_maybe_subdir, self.include_starred):
             wdg.toggled.connect(self._update_plan)
         self.opt_exact.toggled.connect(lambda on: self.opt_fallback.setEnabled(not on))
         self.out_dir.textChanged.connect(self._update_plan)
@@ -1033,6 +1150,10 @@ class MainWindow(QMainWindow):
         form.addRow("Wenn kein Keyframe am Start liegt:", self.opt_fallback)
         form.addRow(self.opt_fast)
         form.addRow(self.opt_maybe)
+        sub_row = QHBoxLayout()
+        sub_row.addSpacing(24)
+        sub_row.addWidget(self.opt_maybe_subdir)
+        form.addRow(sub_row)
         starred = QCheckBox(self.include_starred.text())
         starred.setChecked(self.include_starred.isChecked())
         starred.toggled.connect(self.include_starred.setChecked)
@@ -1075,6 +1196,7 @@ class MainWindow(QMainWindow):
         out = Path(self.out_dir.text()) if self.out_dir.text().strip() else None
         return backend.CutOptions(buffer=self.opt_buffer.value(), buffer_approx=self.opt_buffer_appr.value(),
                                   accurate=self.opt_exact.isChecked(), include_optional=self.opt_maybe.isChecked(),
+                                  optional_in_subdir=self.opt_maybe_subdir.isChecked(),
                                   keyframe_fallback=self.opt_fallback.currentData() or "reencode",
                                   fast=self.opt_fast.isChecked(),
                                   include_starred=self.include_starred.isChecked(), output_root=out)
@@ -1391,7 +1513,9 @@ class MainWindow(QMainWindow):
             options={"buffer": self.opt_buffer.value(), "buffer_approx": self.opt_buffer_appr.value(),
                      "exact": self.opt_exact.isChecked(), "maybe": self.opt_maybe.isChecked(),
                      "fast": self.opt_fast.isChecked(), "fallback": self.opt_fallback.currentData(),
-                     "starred": self.include_starred.isChecked(), "auto_reload": self.auto_reload.isChecked()},
+                     "maybe_subdir": self.opt_maybe_subdir.isChecked(),
+                     "starred": self.include_starred.isChecked(), "auto_reload": self.auto_reload.isChecked(),
+                     "only_loaded": self.only_loaded.isChecked(), "clip_columns": self.clip_columns_state()},
             manual=manual, geometry=geo, tab=self.tabs.currentIndex(), parsed=bool(self.docs))
 
     def save_session(self) -> bool:
@@ -1417,9 +1541,11 @@ class MainWindow(QMainWindow):
         if i >= 0:
             self.opt_fallback.setCurrentIndex(i)
         for box, key in ((self.opt_exact, "exact"), (self.opt_maybe, "maybe"), (self.opt_fast, "fast"),
+                         (self.opt_maybe_subdir, "maybe_subdir"), (self.only_loaded, "only_loaded"),
                          (self.include_starred, "starred"), (self.auto_reload, "auto_reload")):
             if isinstance(o.get(key), bool):
                 box.setChecked(o[key])
+        self.restore_clip_columns(o.get("clip_columns"))
         missing = s.missing_files()
         if s.out_dir and not Path(s.out_dir).is_dir():
             missing.append(f"Zielordner {s.out_dir}")

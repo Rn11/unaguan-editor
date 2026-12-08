@@ -30,6 +30,27 @@ auf Deutsch). Fehlt er, erzeugt CI die Notiz aus den Commit-Titeln.
 
 Hinweis: Das Ein-Klick-Update gibt es ab dieser Version. Für das Update auf 0.8.0 selbst lädt die
 alte App noch die Setup.exe. Einfach starten, sie installiert über die alte Version drüber.
+## 0.6.0
+
+Umsetzung des Nutzer-Feedbacks zu 0.4.1.
+
+**Neu**
+- Player: Bearbeiten nur noch im **Edit-Modus** (Schalter „Bearbeiten“, Strg+E, standardmäßig aus).
+  Ohne ihn lässt sich kein Clip versehentlich kürzen, verschieben oder aussortieren, und auch die
+  Bearbeitungstasten sind aus. Beim Sichten der „Vielleicht“-Clips schaltet die App ihn selbst ein.
+- Player: **Nächster Clip / Vorheriger Clip** als Knöpfe und mit den Tasten Bild↓ / Bild↑.
+- Timestamps: Spalten lassen sich mit der Maus verschieben und per Rechtsklick ein- und ausblenden.
+  „Quelle“ steht jetzt standardmäßig ganz hinten. Die Spalten werden für den nächsten Start gemerkt.
+
+**Geändert**
+- „Vielleicht“-Clips landen nicht mehr im Unterordner, sondern mit `vielleicht` im Dateinamen
+  direkt zwischen den anderen Clips (z. B. `cs2_045_00-12-30_vielleicht_ace.mkv`), damit die
+  zeitliche Reihenfolge erhalten bleibt. Der Unterordner geht weiter per Haken in Tab 5.
+  Schon geschnittene Clips werden in beiden Ablagen erkannt und nicht doppelt geschnitten.
+- Timestamps zeigt standardmäßig nur Clips zu Videos, die geladen und zugeordnet sind
+  (abschaltbar). „Nur neue Clips zeigen“ zeigt so nur die neuen Clips der geladenen Videos.
+- Timestamps: Die Clips jedes Videos sind abwechselnd hell und dunkler hinterlegt, damit man
+  sofort sieht, wo ein Video aufhört (im hellen und im dunklen Design).
 
 ## 0.5.0
 

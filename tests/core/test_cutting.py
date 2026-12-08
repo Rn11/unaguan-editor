@@ -28,12 +28,36 @@ def test_plan_without_ffmpeg(tmp_path):
     j1, j2, j4 = p.jobs
     assert (j1.start, j1.duration) == (4.0, 7.0)
     assert (j2.start, j2.duration) == (19.0, 9.0)  # Ende ~ -> 3 s Puffer
-    assert j2.output.parent.name == "vielleicht"
+    assert j2.output.parent == j1.output.parent  # Vielleicht: Anmerkung im Namen, kein Unterordner
+    assert j2.output.name == "cs2_001_00-00-20_vielleicht.mkv"  # Kommentar ist schon „vielleicht“
+    g = parse_text("cs2_009:\n[0:10\t0:20]\tAce auf B\n").groups[0]
+    assert C.clip_filename(g.clips[0], g, "vielleicht") == "cs2_009_00-00-10_vielleicht_Ace_auf_B"
     assert j1.output == tmp_path / "clips" / "cs2_001" / "cs2_001_00-00-05_erster_clip.mkv"
     assert j4.duration == 40.0 - 37.0 and j4.warnings
     assert [s.reason for s in p.skipped] == [C.SKIP_INVALID]
     cmd = j1.command("ffmpeg")
     assert "-c" in cmd and "copy" in cmd and "0:a?" in cmd
+
+
+def test_maybe_clips_subdir_optional_and_not_cut_twice(tmp_path):
+    doc = parse_text(NOTES)
+    v = M.VideoFile(tmp_path / "cs2_001.mkv", 40.0)
+    p = C.plan_group(doc.groups[0], v, C.CutOptions(optional_in_subdir=True))
+    j2 = [j for j in p.jobs if j.clip.optional][0]
+    assert j2.output.parent.name == "vielleicht"
+    assert j2.folder == tmp_path / "clips" / "cs2_001"
+    # schon im Unterordner geschnitten -> nach dem Umschalten auf Anmerkung nicht noch einmal
+    j2.output.parent.mkdir(parents=True)
+    j2.output.write_bytes(b"x")
+    p = C.plan_group(doc.groups[0], v, C.CutOptions())
+    assert not any(j.clip.optional for j in p.jobs)
+    assert [s.output for s in p.skipped if s.reason == C.SKIP_EXISTS] == [j2.output]
+    # und umgekehrt
+    j2.output.unlink()
+    tagged = [j for j in C.plan_group(doc.groups[0], v, C.CutOptions()).jobs if j.clip.optional][0].output
+    tagged.write_bytes(b"x")
+    p = C.plan_group(doc.groups[0], v, C.CutOptions(optional_in_subdir=True))
+    assert [s.output for s in p.skipped if s.reason == C.SKIP_EXISTS] == [tagged]
 
 
 def test_plan_options(tmp_path):
@@ -99,7 +123,8 @@ def test_end_to_end(video_dir, tmp_path):
     info = T.probe(out)
     assert info.audio_streams == 2  # alle Tonspuren behalten
     assert 5 <= info.duration <= 9
-    assert (tmp_path / "clips" / "cs2_001" / "vielleicht").is_dir()
+    assert list((tmp_path / "clips" / "cs2_001").glob("cs2_001_00-00-20_vielleicht*"))  # Anmerkung statt Ordner
+    assert not (tmp_path / "clips" / "cs2_001" / "vielleicht").exists()
     assert not list((tmp_path / "clips").rglob("*.teil.*"))
     # erneuter Lauf: alles schon vorhanden
     plan2 = C.plan(r.matches, opts)
