@@ -117,7 +117,6 @@ def test_one_click_update_error_keeps_app_open(qtbot, monkeypatch):
     monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: warned.append(a[2]))
     w = make(qtbot, monkeypatch)
     w.update_kind = "setup"
-    monkeypatch.setattr(selfupdate, "needs_admin", lambda d=None: False)
     w.show()
 
     def prep(info, progress, cancelled):

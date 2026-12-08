@@ -31,12 +31,12 @@ Die App ändert deine Videos nicht. Die Clips landen in einem eigenen Ordner.
 
 1. Öffne die Seite **Releases** des Projekts auf GitHub.
 2. Lade die neueste Datei `CS2Clipper-Setup-…exe` herunter.
-3. Starte die Datei und folge dem Installer. Den vorgeschlagenen Ordner (`%LOCALAPPDATA%\Programs\CS2 Clipper`) einfach so lassen: Dafür braucht es keine Administratorrechte, und spätere Updates gehen mit einem Klick.
+3. Starte die Datei und folge dem Installer. Windows fragt nach Administratorrechten, weil die App nach `C:\Program Files\CS2 Clipper` installiert wird. Mit **Ja** bestätigen.
 4. Starte **CS2 Clipper** über das Startmenü oder die Desktop-Verknüpfung.
 
 Ffmpeg, das Programm zum Schneiden, ist schon dabei. Du musst nichts extra installieren.
 
-**Lieber ohne Installation?** Lade stattdessen `CS2Clipper-…-win64.zip`, entpacke sie in einen eigenen Ordner (z. B. in Dokumente, nicht nach `C:\Program Files`) und starte `CS2Clipper.exe`. Auch diese Variante aktualisiert sich selbst.
+**Lieber ohne Installation?** Lade stattdessen `CS2Clipper-…-win64.zip`, entpacke sie in einen eigenen Ordner (z. B. in Dokumente) und starte `CS2Clipper.exe`. Auch diese Variante aktualisiert sich selbst.
 
 Windows zeigt beim ersten Start manchmal eine Warnung („Windows hat den Computer geschützt“). Dann auf **Weitere Informationen** und **Trotzdem ausführen** klicken.
 
@@ -255,7 +255,7 @@ Hinweise: Die Listen enthalten den vollständigen Pfad zu den Videos. Wenn du Cl
 Die Installation ist unvollständig. Installiere CS2 Clipper neu über die aktuelle Setup.exe aus den Releases.
 
 **Setup meldet „Ordner … konnte nicht erstellt werden. Fehler 5: Zugriff verweigert“**
-Im Installer war ein Ordner wie `C:\Program Files\CS2 Clipper` gewählt. Dort darf das Setup ohne Administratorrechte nicht schreiben. Ab Version 0.8 schlägt das Setup automatisch den richtigen Ordner vor und warnt, bevor es losgeht. Bei älteren Setups: den Ordner auf `%LOCALAPPDATA%\Programs\CS2 Clipper` lassen.
+Das passiert nur mit Setups bis Version 0.7, wenn dort `C:\Program Files` als Ordner gewählt wurde. Ab 0.8 installiert das Setup selbst nach `C:\Program Files` und fragt dafür nach Administratorrechten. Einfach das aktuelle Setup nehmen.
 
 **Ein Clip fehlt in der Ausgabe**
 Schau in Tab 2 nach. Rote Zeilen werden nicht geschnitten. Die Spalte **Hinweis** sagt, was falsch ist.
@@ -285,7 +285,9 @@ Setze den Haken bei **Videos mit Stern einbeziehen** in Tab 1 oder Tab 5 und lie
 
 Die App merkt selbst, wie sie installiert ist: Mit dem Setup installiert, nimmt sie die neue Setup.exe. Aus der ZIP entpackt, ersetzt sie die Dateien in ihrem Ordner. Deine Einstellungen bleiben in beiden Fällen erhalten. Klappt ein Update nicht, sagt die App das beim nächsten Start und läuft mit der alten Version weiter.
 
-Liegt eine alte Installation noch in `C:\Program Files`, zieht das Update sie in deinen Benutzerordner um. Windows fragt dafür **einmal** nach Administratorrechten, danach nie wieder.
+Weil die App in `C:\Program Files` liegt, fragt Windows beim Installieren nach Administratorrechten. Mit **Ja** bestätigen. Sagst du **Nein**, bleibt die alte Version, und die App meldet beim nächsten Start, dass das Update nicht installiert wurde.
+
+Bis Version 0.7 lag die App im Benutzerordner (`AppData\Local\Programs\CS2 Clipper`). Das Setup ab 0.8 entfernt diese alte Installation von selbst.
 
 Versionen bis 0.7 kennen das Ein-Klick-Update noch nicht. Dort lädt der Link die Setup.exe. Einfach starten, sie installiert über die alte Version drüber.
 

@@ -66,13 +66,13 @@ jobs:
           if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
           & $iscc "/DAppVersion=${{ steps.ver.outputs.version }}" packaging\installer.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC fehlgeschlagen" }
-      - name: Installer-Test (still installieren, ohne Adminrechte, Selbsttest)
+      - name: Installer-Test (still nach Program Files installieren, Selbsttest)
         run: |
           $setup = Get-ChildItem dist\CS2Clipper-Setup-*.exe | Select-Object -First 1
           $p = Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/SP-","/LOG=`"$env:RUNNER_TEMP\setup.log`"" -Wait -PassThru
           Get-Content "$env:RUNNER_TEMP\setup.log" -Tail 15
           if ($p.ExitCode -ne 0) { throw "Setup fehlgeschlagen (Exit $($p.ExitCode))" }
-          $dir = Join-Path $env:LOCALAPPDATA "Programs\CS2 Clipper"
+          $dir = Join-Path $env:ProgramFiles "CS2 Clipper"
           if (-not (Test-Path "$dir\unins000.exe")) { throw "Nicht in $dir installiert" }
           $t = Start-Process -FilePath "$dir\CS2Clipper.exe" -ArgumentList "--selftest" -Wait -PassThru
           if ($t.ExitCode -ne 0) { Get-Content "$dir\selftest.log"; throw "Selbsttest der Installation fehlgeschlagen" }

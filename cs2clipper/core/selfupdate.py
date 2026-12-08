@@ -9,8 +9,8 @@ Ablauf (nur in der gepackten Windows-App):
    prüft die SHA-256-Prüfsumme (``digest`` der GitHub-API, sonst ``SHA256SUMS.txt``)
    und packt die ZIP in einen Zwischenordner aus. Bis hierhin wird nichts verändert.
 3. ``launch()`` startet ein verstecktes PowerShell-Skript und die App beendet sich.
-   Das Skript wartet, bis die App zu ist, installiert (Setup still bzw. Dateien
-   kopieren) und startet die App wieder. Alles steht in ``update.log`` im Zustandsordner.
+   Das Skript wartet, bis die App zu ist, installiert (Setup still mit UAC-Abfrage,
+   da in C:\\Program Files, bzw. Dateien kopieren) und startet die App wieder. Alles steht in ``update.log`` im Zustandsordner.
 4. Beim nächsten Start meldet ``pending_result()``, ob die neue Version läuft.
 """
 from __future__ import annotations
@@ -43,7 +43,8 @@ UPDATE_LOG = "update.log"
 ALLOWED_HOSTS = ("github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com")
 CHUNK = 256 * 1024
 APP_ID = "{6C1E2F3A-8E2B-4C55-9B0D-2F4C1A7D5E91}"     # wie in packaging/installer.iss
-UNINSTALL_KEY = rf"HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{APP_ID}_is1"
+UNINSTALL_KEYS = tuple(rf"{hive}:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{APP_ID}_is1"
+                       for hive in ("HKLM", "HKCU"))
 MUTEX_NAME = "CS2ClipperRunning"                     # AppMutex im Installer
 
 Progress = Callable[[int, int], None]     # (bisher, gesamt; gesamt 0 = unbekannt)
@@ -217,7 +218,7 @@ def _ps(s: str | Path) -> str:
     return "'" + str(s).replace("'", "''") + "'"
 
 
-def helper_script(p: Prepared, pid: int, log_file: Path, remove_old: bool = False) -> str:
+def helper_script(p: Prepared, pid: int, log_file: Path) -> str:
     exe = p.app_dir / EXE_NAME
     lines = [
         "$ErrorActionPreference = 'Stop'",
@@ -234,18 +235,24 @@ def helper_script(p: Prepared, pid: int, log_file: Path, remove_old: bool = Fals
     if p.kind == "setup":
         setup_log = p.work_dir / "setup.log"
         args = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/CLOSEAPPLICATIONS",
-                f'/LOG="{setup_log}"'] + (["/REMOVEOLD"] if remove_old else [])
+                f'/LOG="{setup_log}"']
         arglist = ",".join(_ps(a) for a in args)
         lines += [
-            f"  $r = Start-Process -FilePath {_ps(p.payload)} -ArgumentList {arglist} -Wait -PassThru",
+            # Installation liegt in C:\Program Files: Windows fragt nach Administratorrechten (UAC).
+            "  try {",
+            f"    $r = Start-Process -FilePath {_ps(p.payload)} -ArgumentList {arglist} -Verb RunAs -Wait -PassThru",
+            "  } catch { throw ('Administratorrechte nicht erteilt oder Setup nicht startbar: ' + "
+            "$_.Exception.Message) }",
             "  L ('Setup beendet mit Code ' + $r.ExitCode)",
             "  if ($r.ExitCode -eq 0) { $ok = $true }",
             f"  else {{ Get-Content -LiteralPath {_ps(setup_log)} -Tail 30 -ErrorAction SilentlyContinue "
             "| ForEach-Object { L ('  ' + $_) } }",
             # Setup kann den Ort geändert haben (Umzug aus "Program Files" in den Benutzerordner)
-            f"  $k = Get-ItemProperty -LiteralPath {_ps(UNINSTALL_KEY)} -ErrorAction SilentlyContinue",
-            "  if ($k -and $k.InstallLocation) { $n = Join-Path $k.InstallLocation 'CS2Clipper.exe'; "
-            "if (Test-Path -LiteralPath $n) { $exe = $n } }",
+            f"  foreach ($key in @({','.join(_ps(k) for k in UNINSTALL_KEYS)})) {{",
+            "    $k = Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue",
+            "    if ($k -and $k.InstallLocation) { $n = Join-Path $k.InstallLocation 'CS2Clipper.exe'; "
+            "if (Test-Path -LiteralPath $n) { $exe = $n; break } }",
+            "  }",
         ]
     else:
         lines += [
@@ -279,12 +286,11 @@ def launch(p: Prepared, pid: int | None = None, popen=subprocess.Popen) -> Path:
         log_file.unlink(missing_ok=True)
     except OSError:
         pass
-    needs_admin = not is_writable(p.app_dir)
     if p.kind == "portable" and not is_writable(p.app_dir):
         raise UpdateError(f"Keine Schreibrechte im Programmordner:\n{p.app_dir}\n\n"
                           "Bitte die App in einen eigenen Ordner (z. B. Dokumente) entpacken "
                           "oder die Setup-Version installieren.")
-    script = helper_script(p, pid or os.getpid(), log_file, remove_old=needs_admin)
+    script = helper_script(p, pid or os.getpid(), log_file)
     flags = 0
     if sys.platform == "win32":
         flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
@@ -295,11 +301,6 @@ def launch(p: Prepared, pid: int | None = None, popen=subprocess.Popen) -> Path:
     state.set_setting(PENDING_KEY, {"version": p.version, "from": __version__, "time": time.time()})
     log.info("Update auf %s gestartet (%s, %s)", p.version, p.kind, p.app_dir)
     return log_file
-
-
-def needs_admin(directory: Path | None = None) -> bool:
-    """Setup-Installation an einem Ort ohne Schreibrechte (z. B. C:\\Program Files)?"""
-    return not is_writable(directory or app_dir())
 
 
 def hold_mutex():

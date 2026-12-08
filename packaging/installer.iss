@@ -1,11 +1,10 @@
 ; Inno-Setup-Skript: baut CS2Clipper-Setup-<Version>.exe aus dist\CS2Clipper.
 ; Aufruf: iscc /DAppVersion=0.1.0 packaging\installer.iss
 ;
-; Installiert immer nur für den aktuellen Benutzer nach %LOCALAPPDATA%\Programs\CS2 Clipper
-; (keine Adminrechte nötig, In-App-Updates laufen ohne UAC-Abfrage).
-; Ältere Installationen an anderen Orten (z. B. C:\Program Files) werden erkannt und nach der
-; Installation entfernt. Das braucht dort einmal Adminrechte (UAC), interaktiv mit Rückfrage,
-; still nur mit /REMOVEOLD (so ruft das In-App-Update das Setup auf).
+; Installiert für alle Benutzer nach C:\Program Files\CS2 Clipper (Max' Wunsch, 2026-12-08).
+; Dafür fragt Windows nach Administratorrechten (UAC), auch beim In-App-Update.
+; Frühere Benutzer-Installationen (bis 0.7 lag die App in %LOCALAPPDATA%\Programs\CS2 Clipper)
+; werden nach erfolgreicher Installation still entfernt, samt Startmenü-Eintrag.
 ; Einstellungen liegen in %APPDATA%\CS2Clipper und bleiben immer erhalten.
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -17,10 +16,10 @@ AppId={{{#AppIdStr}}
 AppName=CS2 Clipper
 AppVersion={#AppVersion}
 AppPublisher=Max
-DefaultDirName={localappdata}\Programs\CS2 Clipper
+DefaultDirName={autopf}\CS2 Clipper
 DefaultGroupName=CS2 Clipper
 DisableProgramGroupPage=yes
-PrivilegesRequired=lowest
+PrivilegesRequired=admin
 OutputDir=..\dist
 OutputBaseFilename=CS2Clipper-Setup-{#AppVersion}
 Compression=lzma2
@@ -54,130 +53,39 @@ Filename: "{app}\CS2Clipper.exe"; Description: "{cm:LaunchProgram,CS2 Clipper}";
 const
   UninstKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{{#AppIdStr}}_is1';
 
+// Alte Installation "nur für mich" (HKCU-Eintrag) still entfernen, falls sie woanders liegt.
+procedure RemoveUserInstall();
 var
-  OldUserDir: String;       // bisheriger Ort der Benutzer-Installation (vor dieser Installation)
-
-function IsWritable(Dir: String): Boolean;
-var
-  P, Parent, F: String;
+  S, Exe, Dir: String;
+  Code, I: Integer;
 begin
-  P := RemoveBackslashUnlessRoot(Dir);
-  while (P <> '') and not DirExists(P) do
+  if not RegQueryStringValue(HKCU, UninstKey, 'UninstallString', S) then Exit;
+  Exe := RemoveQuotes(S);
+  Dir := ExtractFileDir(Exe);
+  if CompareText(RemoveBackslashUnlessRoot(Dir), RemoveBackslashUnlessRoot(ExpandConstant('{app}'))) = 0 then Exit;
+  if FileExists(Exe) then
   begin
-    Parent := ExtractFileDir(P);
-    if (Parent = P) then Break;
-    P := Parent;
-  end;
-  F := AddBackslash(P) + 'cs2clipper-schreibtest.tmp';
-  Result := SaveStringToFile(F, 'x', False);
-  if Result then DeleteFile(F);
-end;
-
-function SameDir(A, B: String): Boolean;
-begin
-  Result := CompareText(RemoveBackslashUnlessRoot(A), RemoveBackslashUnlessRoot(B)) = 0;
-end;
-
-function HasParam(Name: String): Boolean;
-var
-  I: Integer;
-begin
-  Result := False;
-  for I := 1 to ParamCount do
-    if CompareText(ParamStr(I), Name) = 0 then Result := True;
-end;
-
-function MachineUninstaller(var Exe: String): Boolean;
-var
-  S: String;
-begin
-  Result := RegQueryStringValue(HKLM64, UninstKey, 'UninstallString', S)
-         or RegQueryStringValue(HKLM32, UninstKey, 'UninstallString', S);
-  if Result then
-  begin
-    Exe := RemoveQuotes(S);
-    Result := FileExists(Exe);
-  end;
-end;
-
-function InitializeSetup(): Boolean;
-begin
-  OldUserDir := '';
-  if not RegQueryStringValue(HKCU, UninstKey, 'InstallLocation', OldUserDir) then OldUserDir := '';
-  Result := True;
-end;
-
-procedure InitializeWizard();
-begin
-  // Früherer Ort ohne Schreibrechte (z. B. C:\Program Files): auf den Benutzerordner umziehen.
-  if not IsWritable(WizardForm.DirEdit.Text) then
-  begin
-    Log('Bisheriger Ordner nicht beschreibbar, nehme Standard: ' + WizardForm.DirEdit.Text);
-    WizardForm.DirEdit.Text := ExpandConstant('{localappdata}\Programs\CS2 Clipper');
-  end;
-end;
-
-function NextButtonClick(CurPageID: Integer): Boolean;
-begin
-  Result := True;
-  if (CurPageID = wpSelectDir) and not IsWritable(WizardDirValue) then
-  begin
-    MsgBox('In diesen Ordner darf das Setup nicht schreiben:' + #13#10 + WizardDirValue + #13#10#13#10 +
-           'Bitte den vorgeschlagenen Ordner nehmen (' + ExpandConstant('{localappdata}\Programs\CS2 Clipper') +
-           '). Dafür braucht es keine Administratorrechte, und Updates klappen später mit einem Klick.',
-           mbError, MB_OK);
-    Result := False;
-  end;
-end;
-
-function AskRemove(What: String): Boolean;
-begin
-  if WizardSilent then
-    Result := HasParam('/REMOVEOLD')
-  else
-    Result := MsgBox('Es gibt noch eine ältere Installation von CS2 Clipper:' + #13#10 + What + #13#10#13#10 +
-                     'Soll sie entfernt werden? Windows fragt dafür einmal nach Administratorrechten. ' +
-                     'Deine Einstellungen und Clips bleiben erhalten.', mbConfirmation, MB_YESNO) = IDYES;
-end;
-
-procedure RemoveOldInstalls();
-var
-  Exe, Dir: String;
-  Code: Integer;
-begin
-  // 1) Installation "für alle Benutzer" (eigener Uninstall-Eintrag in HKLM, Verknüpfungen für alle)
-  if MachineUninstaller(Exe) then
-  begin
-    Dir := ExtractFileDir(Exe);
-    if not SameDir(Dir, ExpandConstant('{app}')) and AskRemove(Dir) then
+    Log('Entferne alte Benutzer-Installation: ' + Dir);
+    if Exec(Exe, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, Code) then
     begin
-      Log('Entferne Installation für alle Benutzer: ' + Exe);
-      if not ShellExec('runas', Exe, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE,
-                       ewWaitUntilTerminated, Code) then
-        Log('Deinstallation nicht gestartet: ' + SysErrorMessage(Code))
-      else
-        Log('Deinstallation beendet, Code ' + IntToStr(Code));
-    end;
-  end;
-  // 2) Frühere Benutzer-Installation an anderem Ort: Ordner löschen (Eintrag zeigt jetzt auf {app})
-  if (OldUserDir <> '') and not SameDir(OldUserDir, ExpandConstant('{app}'))
-     and FileExists(AddBackslash(OldUserDir) + 'CS2Clipper.exe') then
-  begin
-    if IsWritable(OldUserDir) then
-    begin
-      Log('Entferne alten Ordner: ' + OldUserDir);
-      DelTree(OldUserDir, True, True, True);
+      // Der Uninstaller startet sich als Kopie neu und kehrt sofort zurück: auf das Ende warten.
+      I := 0;
+      while FileExists(Exe) and (I < 60) do
+      begin
+        Sleep(500);
+        I := I + 1;
+      end;
+      Log('Alte Installation entfernt, Code ' + IntToStr(Code));
     end
-    else if AskRemove(OldUserDir) then
-    begin
-      Log('Entferne alten Ordner mit Adminrechten: ' + OldUserDir);
-      ShellExec('runas', ExpandConstant('{cmd}'), '/c rmdir /s /q "' + OldUserDir + '"', '', SW_HIDE,
-                ewWaitUntilTerminated, Code);
-    end;
+    else
+      Log('Deinstallation nicht gestartet: ' + SysErrorMessage(Code));
   end;
+  // Reste (z. B. selftest.log) und verwaister Eintrag
+  if DirExists(Dir) and not FileExists(AddBackslash(Dir) + 'CS2Clipper.exe') then DelTree(Dir, True, True, True);
+  RegDeleteKeyIncludingSubkeys(HKCU, UninstKey);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if CurStep = ssPostInstall then RemoveOldInstalls();
+  if CurStep = ssPostInstall then RemoveUserInstall();
 end;

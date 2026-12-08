@@ -1250,18 +1250,14 @@ class MainWindow(QMainWindow):
             self.save_fixes()
             if self.dirty:      # Speichern fehlgeschlagen -> lieber nicht beenden
                 return
-        if self.update_kind == "setup" and selfupdate.needs_admin():
-            QMessageBox.information(
-                self, "Update",
-                "CS2 Clipper liegt noch in einem Ordner, für den Windows Administratorrechte verlangt "
-                f"({selfupdate.app_dir()}).\n\nDas Update zieht die App in deinen Benutzerordner um und "
-                "räumt den alten Ordner auf. Dafür fragt Windows gleich einmal nach Administratorrechten. "
-                "Danach klappen Updates ohne Nachfrage. Deine Einstellungen bleiben erhalten.")
         dlg = QProgressDialog(f"Lade Version {info.version} herunter …", "Abbrechen", 0, 0, self)
         dlg.setWindowTitle("Update")
         dlg.setMinimumDuration(0)
         dlg.canceled.connect(self.update_installer.cancel)
         self.update_dialog = dlg
+        if self.update_kind == "setup":
+            dlg.setLabelText(f"Lade Version {info.version} herunter …\n"
+                             "Zum Installieren fragt Windows danach nach Administratorrechten.")
         dlg.show()
         self.update_installer.start(info)
 
@@ -1272,7 +1268,9 @@ class MainWindow(QMainWindow):
         if total > 0:
             dlg.setMaximum(1000)
             dlg.setValue(min(1000, done * 1000 // total))
-            dlg.setLabelText(f"Lade Update herunter … {done / 1e6:.0f} von {total / 1e6:.0f} MB")
+            extra = "\nZum Installieren fragt Windows danach nach Administratorrechten." \
+                if self.update_kind == "setup" else ""
+            dlg.setLabelText(f"Lade Update herunter … {done / 1e6:.0f} von {total / 1e6:.0f} MB{extra}")
 
     def _update_prepared(self, prepared, error: str) -> None:
         if self.update_dialog is not None:

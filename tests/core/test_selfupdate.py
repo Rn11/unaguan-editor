@@ -169,16 +169,13 @@ def test_launch_portable_writes_pending_and_script(tmp_path):
     assert state.get_setting(selfupdate.PENDING_KEY)["version"] == "9.9.9"
 
 
-def test_launch_setup_script(tmp_path, monkeypatch):
+def test_launch_setup_script_asks_for_admin(tmp_path):
     p = selfupdate.Prepared("setup", "9.9.9", tmp_path, tmp_path / "Setup.exe", tmp_path)
     calls = []
     selfupdate.launch(p, pid=1, popen=lambda cmd, **kw: calls.append(cmd))
     script = decode(calls[0])
-    assert "/VERYSILENT" in script and "/REMOVEOLD" not in script and "InstallLocation" in script
-    monkeypatch.setattr(selfupdate, "is_writable", lambda d: False)
-    calls.clear()
-    selfupdate.launch(p, pid=1, popen=lambda cmd, **kw: calls.append(cmd))
-    assert "/REMOVEOLD" in decode(calls[0])
+    assert "/VERYSILENT" in script and "-Verb RunAs" in script
+    assert "HKLM:" in script and "HKCU:" in script and "InstallLocation" in script
 
 
 def test_launch_portable_readonly_refuses(tmp_path, monkeypatch):
@@ -233,7 +230,7 @@ def test_helper_script_setup_failure_is_logged(tmp_path):
     p = selfupdate.Prepared("setup", "9.9.9", tmp_path, Path_(sys.executable), tmp_path / "arbeit")
     p.work_dir.mkdir()
     log_file = tmp_path / "update.log"
-    script = selfupdate.helper_script(p, 999999, log_file, remove_old=True)
+    script = selfupdate.helper_script(p, 999999, log_file)
     r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
                         "-EncodedCommand", selfupdate.encode_command(script)], capture_output=True, timeout=120)
     log = log_file.read_text(encoding="utf-8-sig")
