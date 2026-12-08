@@ -74,6 +74,8 @@ def test_session_roundtrip(make_win, notes, tmp_path, boxes):
     w.opt_maybe.setChecked(False)
     w.include_starred.setChecked(True)
     w.auto_reload.setChecked(False)
+    w.only_loaded.setChecked(False)
+    w.set_clip_column_visible(8, False)   # „Hinweis“ ausblenden
     w.parse_and_assign()
     w.tabs.setCurrentIndex(4)
     w.move(37, 41)
@@ -92,6 +94,8 @@ def test_session_roundtrip(make_win, notes, tmp_path, boxes):
     assert w2.opt_buffer.value() == 2.5 and w2.opt_exact.isChecked() and not w2.opt_maybe.isChecked()
     assert w2.include_starred.isChecked() and not w2.auto_reload.isChecked()
     assert len(w2.docs) == 2 and w2.clip_table.rowCount() == 4   # wieder eingelesen
+    assert not w2.only_loaded.isChecked() and w2.clip_table.isColumnHidden(8)
+    assert w2.clip_columns_state() == w.clip_columns_state()
     assert w2.tabs.currentIndex() == 4
 
 
