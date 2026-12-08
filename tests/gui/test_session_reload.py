@@ -76,6 +76,8 @@ def test_session_roundtrip(make_win, notes, tmp_path, boxes):
     w.opt_fallback.setCurrentIndex(w.opt_fallback.findData("next_keyframe"))
     w.include_starred.setChecked(True)
     w.auto_reload.setChecked(False)
+    w.only_loaded.setChecked(False)
+    w.set_clip_column_visible(8, False)   # „Hinweis“ ausblenden
     w.parse_and_assign()
     w.tabs.setCurrentIndex(4)
     w.move(37, 41)
@@ -96,6 +98,8 @@ def test_session_roundtrip(make_win, notes, tmp_path, boxes):
     o = w2.cut_options()
     assert o.fast and o.keyframe_fallback == "next_keyframe"
     assert len(w2.docs) == 2 and w2.clip_table.rowCount() == 4   # wieder eingelesen
+    assert not w2.only_loaded.isChecked() and w2.clip_table.isColumnHidden(8)
+    assert w2.clip_columns_state() == w.clip_columns_state()
     assert w2.tabs.currentIndex() == 4
 
 

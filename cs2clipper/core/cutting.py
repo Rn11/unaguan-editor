@@ -20,9 +20,12 @@ Gemessen (tests/core/test_cut_accuracy.py): framegenau trifft Start und Ende
 auf das Bild genau, Ton zu Bild < 2 ms, auch bei MKV-Quellen.
 Puffer vor/nach dem Clip, größer bei ungefähren Zeiten (~). Vorhandene Clips
 werden übersprungen.
-Export: ``<ausgabe>/<Videoname>/[vielleicht/]<Videoname>_hh-mm-ss_kommentar.ext`` – nach Name
+Export: ``<ausgabe>/<Videoname>/<Videoname>_hh-mm-ss_kommentar.ext`` – nach Name
 sortiert liegen die Clips in zeitlicher Reihenfolge (auch in Vegas), und ein neu eingetragener
-Clip ändert die Namen der anderen nicht.
+Clip ändert die Namen der anderen nicht. „Vielleicht“-Clips bekommen standardmäßig die
+Anmerkung ``_vielleicht`` hinter der Zeit (``<Video>_hh-mm-ss_vielleicht_kommentar``) und
+bleiben so chronologisch zwischen den anderen; auf Wunsch (``optional_in_subdir``) liegen sie
+wie vor 0.6.0 im Unterordner ``vielleicht/``.
 """
 from __future__ import annotations
 
@@ -70,8 +73,10 @@ class CutOptions:
     encoder: str = "auto"             # auto (GPU wenn möglich) | libx264 | h264_nvenc | h264_qsv | h264_amf
     buffer: float = 1.0               # Sekunden Puffer vor/nach dem Clip
     buffer_approx: float = 3.0        # Puffer bei ~-Zeiten
-    include_optional: bool = True     # [ ]-Clips schneiden (in Unterordner)
+    include_optional: bool = True     # [ ]-Clips schneiden
+    optional_in_subdir: bool = False  # True = [ ]-Clips in Unterordner statt Anmerkung im Namen
     optional_subdir: str = "vielleicht"
+    optional_tag: str = "vielleicht"  # Anmerkung im Dateinamen (hinter der Zeit)
     include_starred: bool = False     # Stern-Videos (schon in Vegas) standardmäßig überspringen
     overwrite: bool = False           # vorhandene Clips neu schneiden
     output_root: Path | None = None   # Standard: <Ordner des Videos>/clips
@@ -108,6 +113,7 @@ class CutJob:
     # nach dem Schneiden: so viel früher beginnt die Clipdatei (Keyframe davor);
     # negativ = beginnt so viel später (ab nächstem Keyframe kopiert)
     preroll: float = 0.0
+    folder: Path | None = None  # Clip-Ordner des Videos (ohne Vielleicht-Unterordner)
 
     def command(self, ffmpeg: str | Path, tmp_output: Path | None = None, opts: CutOptions | None = None,
                 *, accurate: bool | None = None, encoder: str | None = None,
@@ -310,16 +316,20 @@ def safe_name(s: str, maxlen: int = 40) -> str:
     return s[:maxlen].strip("_")
 
 
-def clip_filename(clip: Clip, group: VideoGroup | None = None) -> str:
+def clip_filename(clip: Clip, group: VideoGroup | None = None, tag: str = "") -> str:
     """``cs2_045_00-12-30_kommentar`` (ohne Endung): Videoname, Startzeit hh-mm-ss, Kommentar.
 
     Sortiert nach Name = sortiert nach Video und Zeit. Ohne ``group`` fehlt der Videoname.
+    ``tag`` (z. B. ``vielleicht``) steht hinter der Zeit, damit die Reihenfolge bleibt.
     """
     h, r = divmod(int(clip.start), 3600)
     m, sec = divmod(r, 60)
     parts = [safe_name(group.name, 60)] if group is not None and group.name else []
     parts.append(f"{h:02d}-{m:02d}-{sec:02d}")
     label = safe_name(clip.comment)
+    tag = safe_name(tag)
+    if tag and not label.lower().startswith(tag.lower()):  # Kommentar „vielleicht …“ nicht doppeln
+        parts.append(tag)
     if label:
         parts.append(label)
     return "_".join(p for p in parts if p)
@@ -365,18 +375,31 @@ def plan_group(group: VideoGroup, video: VideoFile | Path | None, opts: CutOptio
         if c.optional and not opts.include_optional:
             skipped.append(Skipped(group, c, SKIP_OPTIONAL, "nur vielleicht ([ ])"))
             continue
-        sub = folder / opts.optional_subdir if c.optional else folder
+        in_sub = c.optional and opts.optional_in_subdir
+        sub = folder / opts.optional_subdir if in_sub else folder
         mode = opts.effective_mode
         ext = ".mp4" if mode == MODE_ACCURATE else (vf.path.suffix or ".mkv")
-        base = clip_filename(c, group)
+        tag = opts.optional_tag if c.optional and not in_sub else ""
+        base = clip_filename(c, group, tag)
         name, n = base, 2
         while name.lower() in used:  # zwei Clips mit gleicher Startzeit und gleichem Kommentar
             name, n = f"{base}_{n}", n + 1
         used.add(name.lower())
         out = sub / (name + ext)
-        if out.exists() and not opts.overwrite:
-            skipped.append(Skipped(group, c, SKIP_EXISTS, "Clip existiert schon", out))
-            continue
+        if not opts.overwrite:
+            # auch die andere Ablage prüfen (Unterordner <-> Anmerkung), sonst würde ein
+            # schon geschnittener Vielleicht-Clip nach dem Umschalten doppelt geschnitten
+            other = None
+            if c.optional:
+                n_suffix = name[len(base):]  # _2, _3 … bei gleichen Namen
+                if in_sub:
+                    other = folder / (clip_filename(c, group, opts.optional_tag) + n_suffix + ext)
+                else:
+                    other = folder / opts.optional_subdir / (clip_filename(c, group) + n_suffix + ext)
+            hit = next((o for o in (out, other) if o is not None and o.exists()), None)
+            if hit is not None:
+                skipped.append(Skipped(group, c, SKIP_EXISTS, "Clip existiert schon", hit))
+                continue
         pa = opts.buffer_approx if c.start_appr else opts.buffer
         pe = opts.buffer_approx if c.end_appr else opts.buffer
         start = max(0.0, c.start - pa)
@@ -391,7 +414,8 @@ def plan_group(group: VideoGroup, video: VideoFile | Path | None, opts: CutOptio
                 if c.end > vf.duration + 1:
                     warnings.append(f"Ende {fmt(c.end)} hinter Videoende ({fmt(vf.duration)}), gekürzt")
                 end = vf.duration
-        jobs.append(CutJob(group, c, vf.path, out, start, end - start, mode == MODE_ACCURATE, warnings))
+        jobs.append(CutJob(group, c, vf.path, out, start, end - start, mode == MODE_ACCURATE, warnings,
+                           folder=folder))
     return CutPlan(jobs, skipped)
 
 

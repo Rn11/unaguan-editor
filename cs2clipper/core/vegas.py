@@ -109,11 +109,11 @@ def write_group_edls(jobs: Iterable[CutJob], mode: str = "clips", gap: float = 0
     Im Modus ``clips`` kommen nur Clipdateien hinein, die es wirklich gibt (``only_existing``).
     Mit ``ffprobe`` wird bei Jobs ohne bekannten Vorlauf (``preroll == 0``, z. B. neu geplant)
     an der Clipdatei gemessen, wie viel früher oder später sie beginnt.
-    „Vielleicht“-Clips (Unterordner) kommen in eine zweite Liste ``…_mit_vielleicht.txt``.
+    „Vielleicht“-Clips kommen in eine zweite Liste ``…_mit_vielleicht.txt``.
     """
     by_folder: dict[Path, list[CutJob]] = {}
     for j in jobs:
-        folder = j.output.parent.parent if j.clip.optional else j.output.parent
+        folder = j.folder or j.output.parent
         by_folder.setdefault(folder, []).append(j)
     written = []
     suffix = "_vegas" if mode == "clips" else "_vegas_original"
