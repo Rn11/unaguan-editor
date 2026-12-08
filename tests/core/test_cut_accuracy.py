@@ -157,3 +157,83 @@ def test_vegas_list_skips_keyframe_preroll(sources, tmp_path):
     assert ev.stream_start == pytest.approx(r.preroll)
     m = av.measure(FFMPEG, FFPROBE, job.output, fps)
     assert m.first_src + ev.stream_start == pytest.approx(12.3, abs=1 / fps / 2)
+
+
+def _cut_opts(src, tmp_path, start, end, opts, tag):
+    path, fps, _ = src
+    out = tmp_path / f"clip_{tag}_{start}{path.suffix}"
+    job = C.CutJob(None, None, path, out, start, end - start, False)
+    r = C.run_job(job, FFMPEG, opts)
+    assert r.ok, r.error
+    return job, r, av.measure(FFMPEG, FFPROBE, job.output, fps)
+
+
+@pytest.mark.parametrize("name", list(SOURCES))
+@pytest.mark.parametrize("start,end", CUTS)
+def test_next_keyframe_starts_later_never_earlier(sources, tmp_path, name, start, end):
+    """Einstellung „ab dem nächsten Keyframe“: nie zu früh, verlustfrei kopiert, und die App weiß,
+    wie viel später der Clip beginnt."""
+    _, fps, tracks = sources[name]
+    frame = 1 / fps
+    opts = C.CutOptions(keyframe_fallback=C.FALLBACK_NEXT_KEYFRAME)
+    _, r, m = _cut_opts(sources[name], tmp_path, start, end, opts, "next")
+    assert m.last_src + frame - end < 0.25
+    _common(m, tracks, fps)
+    if r.accurate:   # kein Keyframe mehr im Clip -> framegenau
+        assert abs(m.first_src - start) < frame / 2
+        assert "nächsten Keyframe" in r.note
+        return
+    assert r.preroll is not None
+    if r.preroll >= 0:   # Keyframe höchstens 1 s davor: wie auto
+        assert start - m.first_src <= 1.0 + frame / 2
+        return
+    late = -r.preroll
+    assert late < end - start
+    assert abs(m.first_src - (start + late)) < frame / 2, (m.first_src, late)
+    assert m.first_src >= start - frame / 2, "beginnt zu früh"
+    # an genau diesem Bild liegt in der Quelle ein Keyframe (GOP-Raster)
+    gop = SOURCES[name][3]
+    assert round(m.first_src * fps) % gop == 0
+    assert "später" in r.note
+
+
+def test_next_keyframe_is_used_when_keyframe_far_before(sources, tmp_path):
+    """OBS-auto-Quelle (Keyframes bei 0, 8.33, 16.67 s): Start 10 s liegt 1.67 s hinter dem Keyframe,
+    der Clip wird ab 16.67 s verlustfrei kopiert."""
+    path, fps, tracks = sources["h264_mkv_obsauto"]
+    opts = C.CutOptions(keyframe_fallback=C.FALLBACK_NEXT_KEYFRAME)
+    job, r, m = _cut_opts(sources["h264_mkv_obsauto"], tmp_path, 10.0, 19.5, opts, "far")
+    assert not r.accurate and r.preroll == pytest.approx(-(2 * 250 / fps - 10.0), abs=1 / fps)
+    assert m.first_src == pytest.approx(2 * 250 / fps, abs=1 / fps / 2)
+    assert job.preroll == pytest.approx(r.preroll)
+
+    from cs2clipper.core import vegas
+
+    class _Clip:
+        line = 1
+    job.clip = _Clip()
+    ev = vegas.events_from_jobs([job], "clips")[0]
+    assert ev.stream_start == 0
+    assert ev.length == pytest.approx(9.5 + r.preroll)
+    # VEGAS-Liste aus neu geplanten Jobs (preroll unbekannt): wird an der Datei gemessen
+    planned = C.CutJob(job.group, job.clip, path, job.output, 10.0, 9.5, False)
+    assert C.clip_offset(planned, FFPROBE) == pytest.approx(r.preroll, abs=1e-3)
+
+
+def test_clip_offset_measures_copy_and_accurate(sources, tmp_path):
+    path, fps, _ = sources["h264_mkv_obsauto"]
+    job, r, _ = _cut_opts(sources["h264_mkv_obsauto"], tmp_path, 12.3, 16.3, C.CutOptions(mode=C.MODE_COPY), "o1")
+    planned = C.CutJob(None, None, path, job.output, 12.3, 4.0, False)
+    assert C.clip_offset(planned, FFPROBE) == pytest.approx(r.preroll, abs=1e-3)
+    job, r, _ = _cut_opts(sources["h264_mkv_obsauto"], tmp_path, 12.3, 16.3, C.CutOptions(mode=C.MODE_ACCURATE), "o2")
+    planned = C.CutJob(None, None, path, job.output, 12.3, 4.0, False)
+    assert C.clip_offset(planned, FFPROBE) == 0.0
+
+
+def test_fast_encoding_is_frame_exact_too(sources, tmp_path):
+    _, fps, tracks = sources["h264_mp4_gop2s"]
+    _, r, m = _cut_opts(sources["h264_mp4_gop2s"], tmp_path, 12.3, 16.9,
+                        C.CutOptions(mode=C.MODE_ACCURATE, fast=True), "fast")
+    assert r.accurate
+    assert abs(m.first_src - 12.3) < 1 / fps / 2
+    _common(m, tracks, fps)

@@ -367,4 +367,8 @@ def vegas_lists(assignments: list[Assignment], opts: CutOptions, mode: str = "cl
     from dataclasses import replace
     all_opts = replace(opts, overwrite=True)  # auch schon vorhandene Clips einplanen
     jobs = plan_cuts(assignments, all_opts).jobs
-    return vegas.write_group_edls(jobs, mode=mode)
+    try:
+        ffprobe = tools.require_tool("ffprobe") if mode == "clips" else None
+    except Exception:  # noqa: BLE001  ohne ffprobe: Liste ohne Vorlauf-Korrektur
+        ffprobe = None
+    return vegas.write_group_edls(jobs, mode=mode, ffprobe=ffprobe)

@@ -29,6 +29,17 @@ BG_HINT = QColor(225, 235, 255)
 BG_NEW = QColor(215, 245, 215)
 _CLIPS_RE = re.compile(r"\(\d+ Clips\)")
 SEV_BG = {backend.FEHLER: BG_ERROR, backend.WARNUNG: BG_WARN, backend.HINWEIS: BG_HINT}
+# Alle Hintergründe oben sind hell. Im dunklen Windows-Design wäre die Schrift sonst weiß
+# und unlesbar, deshalb bekommt jede eingefärbte Zelle immer dunkle Schrift.
+FG_ON_TINT = QColor(25, 25, 25)
+
+
+def _tint(it, bg: QColor | None):
+    """Zelle/Listeneintrag hell einfärben, mit dunkler Schrift (lesbar in hellem und dunklem Design)."""
+    if bg is not None:
+        it.setBackground(QBrush(bg))
+        it.setForeground(QBrush(FG_ON_TINT))
+    return it
 
 
 def _item(text, data=None, tip: str = "") -> QTableWidgetItem:
@@ -190,7 +201,7 @@ class MainWindow(QMainWindow):
                 it = self.video_list.item(i)
                 if it.text() == str(info.path):
                     it.setToolTip(info.error)
-                    it.setBackground(QBrush(BG_ERROR if info.broken else BG_WARN))
+                    _tint(it, BG_ERROR if info.broken else BG_WARN)
 
     def remove_videos(self):
         for it in self.video_list.selectedItems():
@@ -363,12 +374,10 @@ class MainWindow(QMainWindow):
 
     def _set_clip_row(self, r: int, row: tuple) -> None:
         vals, bg, is_new, target = row
-        brush = QBrush(bg) if bg else None
         t = self.clip_table
         for col, v in enumerate(vals):
             it = _item(v, target if col == 0 else None)   # (Quelle, Zeile) für Bearbeiten/Player
-            if brush:
-                it.setBackground(brush)
+            _tint(it, bg)
             if is_new and col == len(vals) - 1:
                 f = QFont(it.font())
                 f.setBold(True)
@@ -430,8 +439,7 @@ class MainWindow(QMainWindow):
                     vals, bg, _new, target = new[r_new]
                     for col, data in ((0, target), (9, None)):
                         it = _item(vals[col], data)
-                        if bg:
-                            it.setBackground(QBrush(bg))
+                        _tint(it, bg)
                         t.setItem(r_new, col, it)
         finally:
             model.blockSignals(False)
@@ -466,7 +474,7 @@ class MainWindow(QMainWindow):
             vals = [i.severity, src, i.line, i.video, i.message]
             for col, v in enumerate(vals):
                 it = _item(v, i if col == 0 else None, i.message)
-                it.setBackground(QBrush(SEV_BG.get(i.severity, BG_HINT)))
+                _tint(it, SEV_BG.get(i.severity, BG_HINT))
                 t.setItem(r, col, it)
             fixes = ([i.fix] if i.fix else []) + list(i.alternatives)
             if len(fixes) > 1:
@@ -756,8 +764,7 @@ class MainWindow(QMainWindow):
             t.setItem(r, 5, self._clips_item(a.chosen))
             bg = BG_ERROR if a.chosen is None or a.info.broken else BG_WARN if a.ambiguous else None
             for col in (0, 1, 2, 4, 5):
-                if bg:
-                    t.item(r, col).setBackground(QBrush(bg))
+                _tint(t.item(r, col), bg)
         t.resizeColumnsToContents()
 
     def _clips_item(self, group) -> QTableWidgetItem:
@@ -765,7 +772,7 @@ class MainWindow(QMainWindow):
         new = self.new_count(group)
         it = _item(f"{n}  ({new} neu)" if new else n, tip="Davon neu seit dem letzten Start" if new else "")
         if new:
-            it.setBackground(QBrush(BG_NEW))
+            _tint(it, BG_NEW)
         return it
 
     def _choose(self, row: int, group) -> None:
@@ -992,9 +999,22 @@ class MainWindow(QMainWindow):
         self.opt_buffer_appr = QDoubleSpinBox(minimum=0, maximum=60, value=3, suffix=" s", decimals=1)
         self.opt_exact = QCheckBox("Immer framegenau schneiden (neu kodieren, langsamer)")
         self.opt_exact.setToolTip(
-            "Ohne Haken (Standard): Clips werden blitzschnell kopiert. Liegt der letzte Keyframe mehr als 1 s\n"
-            "vor dem Start, wird nur dieser Clip framegenau neu kodiert (mit Grafikkarte, wenn möglich).\n"
+            "Ohne Haken (Standard): Clips werden blitzschnell und verlustfrei kopiert. Liegt der letzte\n"
+            "Keyframe mehr als 1 s vor dem Start, entscheidet die Einstellung darunter.\n"
             "Mit Haken: jeder Clip wird framegenau neu kodiert.")
+        self.opt_fallback = QComboBox()
+        self.opt_fallback.addItem("Neu kodieren – beginnt genau am Start (hohe Qualität)", "reencode")
+        self.opt_fallback.addItem("Ab dem nächsten Keyframe kopieren – verlustfrei, beginnt etwas später",
+                                  "next_keyframe")
+        self.opt_fallback.setToolTip(
+            "Kopieren kann nur an Keyframes beginnen. Liegt der letzte Keyframe mehr als 1 s vor dem Start:\n"
+            "• Neu kodieren: dieser Clip wird framegenau neu kodiert (Grafikkarte, wenn vorhanden).\n"
+            "  In hoher Qualität sieht man praktisch keinen Unterschied zum Original.\n"
+            "• Ab dem nächsten Keyframe: Clip wird verlustfrei kopiert, beginnt aber erst am nächsten\n"
+            "  Keyframe nach dem Start (meist 1–8 s später, der Puffer fängt einen Teil davon ab).")
+        self.opt_fast = QCheckBox("Schneller kodieren (etwas schlechtere Bildqualität)")
+        self.opt_fast.setToolTip("Gilt für alle neu kodierten Clips. Ohne Haken: hohe, praktisch verlustfreie "
+                                 "Qualität (größere Dateien, etwas langsamer).")
         self.opt_maybe = QCheckBox("„Vielleicht“-Clips [ ] mitschneiden (Unterordner „vielleicht“)")
         self.opt_maybe.setChecked(True)
         self.opt_starred = self.include_starred  # derselbe Schalter wie auf Seite 1
@@ -1023,12 +1043,15 @@ class MainWindow(QMainWindow):
             wdg.valueChanged.connect(self._update_plan)
         for wdg in (self.opt_exact, self.opt_maybe, self.include_starred):
             wdg.toggled.connect(self._update_plan)
+        self.opt_exact.toggled.connect(lambda on: self.opt_fallback.setEnabled(not on))
         self.out_dir.textChanged.connect(self._update_plan)
 
         form = QFormLayout()
         form.addRow("Puffer vor/nach jedem Clip:", self.opt_buffer)
         form.addRow("Puffer bei ungefähren Zeiten (~):", self.opt_buffer_appr)
         form.addRow(self.opt_exact)
+        form.addRow("Wenn kein Keyframe am Start liegt:", self.opt_fallback)
+        form.addRow(self.opt_fast)
         form.addRow(self.opt_maybe)
         starred = QCheckBox(self.include_starred.text())
         starred.setChecked(self.include_starred.isChecked())
@@ -1079,6 +1102,8 @@ class MainWindow(QMainWindow):
         out = Path(self.out_dir.text()) if self.out_dir.text().strip() else None
         return backend.CutOptions(buffer=self.opt_buffer.value(), buffer_approx=self.opt_buffer_appr.value(),
                                   accurate=self.opt_exact.isChecked(), include_optional=self.opt_maybe.isChecked(),
+                                  keyframe_fallback=self.opt_fallback.currentData() or "reencode",
+                                  fast=self.opt_fast.isChecked(),
                                   include_starred=self.include_starred.isChecked(), output_root=out)
 
     def current_plan(self) -> backend.Plan:
@@ -1414,6 +1439,7 @@ class MainWindow(QMainWindow):
             free_text=self.free_text.toPlainText(), out_dir=self.out_dir.text(),
             options={"buffer": self.opt_buffer.value(), "buffer_approx": self.opt_buffer_appr.value(),
                      "exact": self.opt_exact.isChecked(), "maybe": self.opt_maybe.isChecked(),
+                     "fast": self.opt_fast.isChecked(), "fallback": self.opt_fallback.currentData(),
                      "starred": self.include_starred.isChecked(), "auto_reload": self.auto_reload.isChecked()},
             manual=manual, geometry=geo, tab=self.tabs.currentIndex(), parsed=bool(self.docs))
 
@@ -1436,7 +1462,10 @@ class MainWindow(QMainWindow):
         for spin, key in ((self.opt_buffer, "buffer"), (self.opt_buffer_appr, "buffer_approx")):
             if isinstance(o.get(key), (int, float)):
                 spin.setValue(float(o[key]))
-        for box, key in ((self.opt_exact, "exact"), (self.opt_maybe, "maybe"),
+        i = self.opt_fallback.findData(o.get("fallback"))
+        if i >= 0:
+            self.opt_fallback.setCurrentIndex(i)
+        for box, key in ((self.opt_exact, "exact"), (self.opt_maybe, "maybe"), (self.opt_fast, "fast"),
                          (self.include_starred, "starred"), (self.auto_reload, "auto_reload")):
             if isinstance(o.get(key), bool):
                 box.setChecked(o[key])

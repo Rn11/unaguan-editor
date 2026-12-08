@@ -211,8 +211,14 @@ Videos mit Stern werden beim Sichten übersprungen, außer der Haken **Videos mi
 
 - **Puffer vor/nach jedem Clip**: Standard 1 Sekunde. So beginnt und endet der Clip nicht abrupt.
 - **Puffer bei ungefähren Zeiten (~)**: Standard 3 Sekunden.
-- **Immer framegenau schneiden**: Normalerweise aus lassen. Die App kopiert Clips dann blitzschnell und ohne Qualitätsverlust. Weil ein kopierter Clip nur an einem Keyframe beginnen kann, prüft sie bei jedem Clip, wie weit der letzte Keyframe vor dem Start liegt. Ist das mehr als 1 Sekunde, wird nur dieser Clip framegenau neu kodiert (mit der Grafikkarte, wenn möglich). Mit Haken wird jeder Clip framegenau neu kodiert.
-  - Tipp für OBS: Unter *Einstellungen → Ausgabe → Aufnahme* das **Keyframe-Intervall auf 1 oder 2 s** stellen (statt 0 = automatisch, das sind oft 4 bis 8 Sekunden). Dann kann fast jeder Clip kopiert werden und das Schneiden geht viel schneller.
+- **Immer framegenau schneiden**: Normalerweise aus lassen. Die App kopiert Clips dann blitzschnell und ohne Qualitätsverlust. Weil ein kopierter Clip nur an einem Keyframe beginnen kann, prüft sie bei jedem Clip, wie weit der letzte Keyframe vor dem Start liegt. Ist das höchstens 1 Sekunde, wird kopiert (der Clip beginnt dann bis zu 1 s früher). Liegt er weiter weg, entscheidet die nächste Einstellung. Mit Haken wird jeder Clip framegenau neu kodiert.
+- **Wenn kein Keyframe am Start liegt**:
+  - **Neu kodieren** (Standard): Nur dieser Clip wird neu kodiert und beginnt genau am Start (mit der Grafikkarte, wenn möglich). Die Qualität ist hoch eingestellt, so dass man praktisch keinen Unterschied zum Original sieht.
+  - **Ab dem nächsten Keyframe kopieren**: Der Clip bleibt verlustfrei, beginnt aber erst am nächsten Keyframe *nach* dem Start, also etwas später (bei OBS-Standardeinstellungen bis zu 8 Sekunden). Der Puffer fängt einen Teil davon ab. Liegt kein Keyframe mehr im Clip, wird er doch neu kodiert.
+- **Schneller kodieren (etwas schlechtere Bildqualität)**: Gilt für alle neu kodierten Clips. Spart Zeit, vor allem ohne Grafikkarte, die Clips sehen aber etwas schlechter aus. Ohne Haken wird in hoher Qualität kodiert.
+
+  Im Protokoll steht bei jedem Clip, was passiert ist, z. B. „neu kodiert, damit der Clip genau am Start beginnt – beim reinen Kopieren hätte er 2.5 s zu früh angefangen“ oder „verlustfrei kopiert, beginnt 1.7 s später (ab dem nächsten Keyframe)“.
+- Tipp für OBS: Unter *Einstellungen → Ausgabe → Aufnahme* das **Keyframe-Intervall auf 1 oder 2 s** stellen (statt 0 = automatisch, das sind oft 4 bis 8 Sekunden). Dann kann fast jeder Clip kopiert werden und das Schneiden geht viel schneller. Das wirkt nur auf neue Aufnahmen; bei alten Aufnahmen lassen sich keine Keyframes verlustfrei nachträglich einfügen.
 - **„Vielleicht“-Clips [ ] mitschneiden**: Standardmäßig an. Sie landen im Unterordner `vielleicht`.
 - **Zielordner**: Leer lassen, dann liegen die Clips im Ordner `clips` neben dem jeweiligen Video. Mit **Wählen …** kannst du einen anderen Ordner nehmen.
 
@@ -227,6 +233,17 @@ Die Zeile darüber sagt dir, wie viele Clips geschnitten werden und wie viele au
 **Ausgabe:** Jeder Clip heißt `<Video>_<Startzeit>_<Kommentar>`, zum Beispiel `cs2_045_00-04-02_ace_auf_B.mkv`. Die Startzeit steht als Stunden-Minuten-Sekunden mit führenden Nullen im Namen. Sortiert nach Name liegen die Clips also genau in der Reihenfolge der Aufnahme, im Explorer und in VEGAS. Ein neu eingetragener Clip ändert die Namen der anderen nicht. Die App schreibt erst in eine temporäre Datei und benennt sie bei Erfolg um. Halb fertige Clips gibt es also nicht.
 
 Vorhandene Clips werden nicht überschrieben, solange du das nicht ausdrücklich erlaubst. Clips mit `x` (aussortiert) werden nie geschnitten.
+
+### Clips für Discord exportieren (klein zum Teilen)
+
+Discord erlaubt ohne Nitro Dateien bis **20 MB**. Die App kann Clips zusätzlich als kleine MP4 speichern, die genau darunter bleibt und direkt im Chat abspielt.
+
+- **Einzelne Clips:** Im Tab **Timestamps** einen oder mehrere Clips markieren und **Für Discord exportieren** klicken (oder Rechtsklick auf den Clip). Im **Player** gibt es dafür den Knopf **Clip für Discord exportieren** (für den rechts ausgewählten Clip). Der Clip wird direkt aus der Aufnahme komprimiert, vorher schneiden ist nicht nötig. Danach öffnet sich der Ordner, von dort einfach in Discord ziehen.
+- **Alle Clips beim Schneiden:** Haken **Zusätzlich für Discord komprimieren** in Tab 5.
+- **Höchstens … MB:** Standard 20 MB. Für Server mit Boost oder Nitro einfach höher stellen, für schnelleres Hochladen niedriger (z. B. 10 MB). Die Einstellung bleibt gespeichert.
+- **Ablage:** `clips/<Video>/discord/<Clipname>.mp4`, auch für „Vielleicht“-Clips. Ist die Datei schon da, wird sie nicht neu erstellt.
+
+Die App rechnet aus Länge und Zielgröße die Bitrate aus und wählt passend dazu die Auflösung: ein kurzer Clip bleibt in voller Auflösung mit 60 fps, längere werden auf 720p oder kleiner verkleinert, weil das bei wenig Bitrate besser aussieht als verwaschenes 1080p. Mehrere Tonspuren (z. B. Spiel und Mikro getrennt aus OBS) werden zusammengemischt, weil Discord nur eine abspielt. Bei 20 MB: bis etwa 40 s volle Auflösung, bis gut 1 Minute 720p mit 60 fps, danach kleiner; höchstens etwa 11 Minuten. Ist ein Clip zu lang, steht das mit der Höchstlänge im Protokoll.
 
 ### Clips in VEGAS Pro importieren
 
@@ -253,7 +270,7 @@ Schau in Tab 2 nach. Rote Zeilen werden nicht geschnitten. Die Spalte **Hinweis*
 Die Notiz hat keinen passenden Videonamen. Prüfe, ob der Name in der Notiz (`cs2_004:`) zum Dateinamen passt.
 
 **Ein Clip liegt zu weit vorne oder hinten**
-Korrigiere die Zeit im Player (Tab 4): Rand in der Zeitleiste ziehen oder Shift/Strg+Pfeiltasten. Ein kopierter Clip beginnt höchstens 1 Sekunde früher (Keyframe), framegenau kodierte Clips treffen Start und Ende auf das Bild genau. Wenn du exakt geschnittene Clips brauchst, setze in Tab 5 den Haken bei **Immer framegenau schneiden**.
+Korrigiere die Zeit im Player (Tab 4): Rand in der Zeitleiste ziehen oder Shift/Strg+Pfeiltasten. Ein kopierter Clip beginnt höchstens 1 Sekunde früher (Keyframe), framegenau kodierte Clips treffen Start und Ende auf das Bild genau. Mit **Ab dem nächsten Keyframe kopieren** beginnt ein Clip dagegen etwas später. Wenn du exakt geschnittene Clips brauchst, setze in Tab 5 den Haken bei **Immer framegenau schneiden**.
 
 **„… wurde inzwischen außerhalb der App geändert“**
 Du hast die Notizdatei in einem anderen Programm bearbeitet, während die App offen war. Die App überschreibt dann nichts. Klicke in Tab 1 auf **Einlesen und zuordnen** und mach die Änderung noch einmal.
