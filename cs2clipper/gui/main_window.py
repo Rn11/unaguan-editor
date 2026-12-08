@@ -1032,8 +1032,15 @@ class MainWindow(QMainWindow):
             if not self._review_queue():
                 QMessageBox.information(self, "Sichten", "Keine offenen „Vielleicht“-Clips [ ] in den zugeordneten Videos.")
                 return
+            if not self.player.edit_mode:
+                # J/N ändern die Notizdatei, darum braucht Sichten den Edit-Modus
+                self.player.set_edit_mode(True)
+                self.statusBar().showMessage("„Bearbeiten“ eingeschaltet, weil Sichten mit J/N die Notizdatei ändert.",
+                                             8000)
             self.player.set_review_mode(True)
             self._review_next()
+            return
+        if what in ("ja", "nein") and not self.player._editing():
             return
         if what == "stopp":
             self._review_finish("Sichten beendet.")
