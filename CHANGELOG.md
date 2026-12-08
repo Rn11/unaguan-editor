@@ -5,6 +5,31 @@ automatisch als Release-Notiz auf GitHub übernommen. Bitte beim Erhöhen der
 Version in `pyproject.toml` hier einen Abschnitt ergänzen (für Nutzer verständlich,
 auf Deutsch). Fehlt er, erzeugt CI die Notiz aus den Commit-Titeln.
 
+## 0.8.0
+
+**Neu**
+- **Update mit einem Klick:** Gibt es eine neue Version, steht unten rechts „Jetzt aktualisieren“.
+  Ein Klick lädt das Update von GitHub, prüft die Prüfsumme, schließt die App, installiert die
+  neue Version und startet die App wieder. Windows fragt dabei einmal nach Administratorrechten,
+  das bestätigst du einfach.
+- Das klappt für beide Varianten: Mit dem Setup installiert, nimmt die App die neue Setup.exe.
+  Aus der ZIP entpackt, ersetzt sie die Dateien in ihrem Ordner. Einstellungen bleiben erhalten.
+- Ging ein Update schief (oder wurden die Administratorrechte abgelehnt), sagt die App das beim
+  nächsten Start und läuft mit der alten Version weiter.
+
+**Geändert**
+- Das Setup installiert jetzt nach `C:\Program Files\CS2 Clipper`, für alle Benutzer. Dafür fragt
+  Windows nach Administratorrechten. Damit ist auch der Fehler „Der Ordner C:\Program Files\CS2
+  Clipper konnte nicht erstellt werden. Fehler 5: Zugriff verweigert“ behoben.
+- Läuft die App noch, bittet das Setup darum, sie zu schließen, statt abzubrechen.
+
+**Aufgeräumt**
+- Die alte Installation aus früheren Versionen (im Benutzerordner unter
+  `AppData\Local\Programs\CS2 Clipper`) entfernt das Setup von selbst, samt Startmenü-Eintrag.
+  Deine Einstellungen bleiben erhalten.
+
+Hinweis: Das Ein-Klick-Update gibt es ab dieser Version. Für das Update auf 0.8.0 selbst lädt die
+alte App noch die Setup.exe. Einfach starten, sie installiert über die alte Version drüber.
 ## 0.7.0
 
 **Neu**

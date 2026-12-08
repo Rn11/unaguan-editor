@@ -11,12 +11,12 @@ from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QInputDialog,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QMainWindow, QMenu, QMessageBox,
-    QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget,
+    QPlainTextEdit, QProgressBar, QProgressDialog, QPushButton, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget,
     QVBoxLayout, QWidget,
 )
 
 from cs2clipper import __version__
-from cs2clipper.core import state
+from cs2clipper.core import selfupdate, state
 
 from . import backend, session, update_check
 from .notes_watch import NotesWatcher, ParseWorker
@@ -1419,11 +1419,18 @@ class MainWindow(QMainWindow):
         self.update_info = None
         self.update_label = QLabel()
         self.update_label.setTextFormat(Qt.RichText)
-        self.update_label.setOpenExternalLinks(True)
+        self.update_label.setOpenExternalLinks(False)
+        self.update_label.linkActivated.connect(self._update_link)
         self.update_label.setVisible(False)
         self.statusBar().addPermanentWidget(self.update_label)
         self.update_checker = update_check.UpdateChecker(self)
         self.update_checker.done.connect(self._update_result)
+        self.update_installer = update_check.UpdateInstaller(self)
+        self.update_installer.progress.connect(self._update_progress)
+        self.update_installer.done.connect(self._update_prepared)
+        self.update_dialog: QProgressDialog | None = None
+        self.update_kind = selfupdate.install_kind()
+        self._launch_update = selfupdate.launch
 
         menu = self.menuBar().addMenu("&Hilfe")
         self.auto_update_action = QAction("Beim Start nach Updates suchen", self, checkable=True)
@@ -1442,6 +1449,21 @@ class MainWindow(QMainWindow):
         menu.addAction(act)
         if update_check.enabled():
             self.check_updates(manual=False)
+        self._report_previous_update()
+
+    def _report_previous_update(self) -> None:
+        res = selfupdate.pending_result()
+        if res is None:
+            return
+        status, detail = res
+        if status == "ok":
+            self.statusBar().showMessage(f"Update installiert: Du hast jetzt Version {detail}.", 15000)
+        else:
+            QMessageBox.warning(
+                self, "Update hat nicht geklappt",
+                "Das Update konnte nicht installiert werden. Du hast weiter die bisherige Version "
+                f"({__version__}). Du kannst es über Hilfe > Jetzt nach Updates suchen noch einmal versuchen "
+                "oder das Setup von der Release-Seite laden.\n\nDetails:\n" + (detail or "(kein Protokoll)"))
 
     def check_updates(self, manual: bool = False) -> None:
         if self.update_checker.start(manual) and manual:
@@ -1450,8 +1472,12 @@ class MainWindow(QMainWindow):
     def _update_result(self, info, manual: bool, error: str) -> None:
         self.update_info = info
         if info:
+            if selfupdate.can_self_update(info, self.update_kind if self.update_kind != "source" else None):
+                action = '<a href="#install">Jetzt aktualisieren</a>'
+            else:
+                action = f'<a href="{info.url}">Setup herunterladen</a>'
             self.update_label.setText(
-                f'Neue Version {info.version} verfügbar: <a href="{info.url}">Setup herunterladen</a>'
+                f'Neue Version {info.version} verfügbar: {action}'
                 f' · <a href="{info.page}">Was ist neu?</a>')
             self.update_label.setVisible(True)
             if manual:
@@ -1462,6 +1488,66 @@ class MainWindow(QMainWindow):
                 f"Konnte nicht nach Updates suchen:\n{error}" if error
                 else f"Du hast die neueste Version ({__version__}).")
             self.statusBar().clearMessage()
+
+    def _update_link(self, href: str) -> None:
+        if href == "#install":
+            self.install_update()
+        else:
+            QDesktopServices.openUrl(QUrl(href))
+
+    def install_update(self) -> None:
+        """Ein Klick: herunterladen, Prüfsumme prüfen, App schließen, installieren, neu starten."""
+        info = self.update_info
+        if info is None or self.update_installer.running:
+            return
+        if self.cut_worker and QMessageBox.question(
+                self, "Update", "Gerade wird geschnitten. Abbrechen und jetzt aktualisieren?") != QMessageBox.Yes:
+            return
+        if self.dirty:
+            self.save_fixes()
+            if self.dirty:      # Speichern fehlgeschlagen -> lieber nicht beenden
+                return
+        dlg = QProgressDialog(f"Lade Version {info.version} herunter …", "Abbrechen", 0, 0, self)
+        dlg.setWindowTitle("Update")
+        dlg.setMinimumDuration(0)
+        dlg.canceled.connect(self.update_installer.cancel)
+        self.update_dialog = dlg
+        if self.update_kind == "setup":
+            dlg.setLabelText(f"Lade Version {info.version} herunter …\n"
+                             "Zum Installieren fragt Windows danach nach Administratorrechten.")
+        dlg.show()
+        self.update_installer.start(info)
+
+    def _update_progress(self, done: int, total: int) -> None:
+        dlg = self.update_dialog
+        if dlg is None:
+            return
+        if total > 0:
+            dlg.setMaximum(1000)
+            dlg.setValue(min(1000, done * 1000 // total))
+            extra = "\nZum Installieren fragt Windows danach nach Administratorrechten." \
+                if self.update_kind == "setup" else ""
+            dlg.setLabelText(f"Lade Update herunter … {done / 1e6:.0f} von {total / 1e6:.0f} MB{extra}")
+
+    def _update_prepared(self, prepared, error: str) -> None:
+        if self.update_dialog is not None:
+            self.update_dialog.canceled.disconnect()
+            self.update_dialog.close()
+            self.update_dialog = None
+        if error == "abgebrochen":
+            self.statusBar().showMessage("Update abgebrochen.", 5000)
+            return
+        if error or prepared is None:
+            QMessageBox.warning(self, "Update", f"{error}\n\nDu kannst das Update auch von Hand laden: "
+                                f"{self.update_info.page if self.update_info else selfupdate.RELEASES_PAGE}")
+            return
+        try:
+            self._launch_update(prepared)
+        except (selfupdate.UpdateError, OSError) as e:
+            QMessageBox.warning(self, "Update", f"Update konnte nicht gestartet werden:\n{e}")
+            return
+        self.statusBar().showMessage("Update wird installiert, die App startet gleich neu …")
+        self.close()
 
     # =================================================================== Live neu einlesen
     def _auto_reload_toggled(self, on: bool) -> None:

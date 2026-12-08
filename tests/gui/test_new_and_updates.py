@@ -1,6 +1,7 @@
+import pytest
 from PySide6.QtWidgets import QMessageBox
 
-from cs2clipper.core import updates
+from cs2clipper.core import selfupdate, state, updates
 from cs2clipper.gui import update_check
 from cs2clipper.gui.main_window import BG_NEW, MainWindow
 
@@ -76,3 +77,63 @@ def test_update_setting_toggle(qtbot, monkeypatch):
     assert update_check.enabled() is False
     make(qtbot, monkeypatch)
     assert started == [False]               # beim zweiten Start nicht mehr geprüft
+
+
+def _info():
+    a = updates.Asset("CS2Clipper-Setup-9.9.9.exe", "https://github.com/s.exe", "0" * 64)
+    z = updates.Asset("CS2Clipper-9.9.9-win64.zip", "https://github.com/z.zip", "0" * 64)
+    return updates.UpdateInfo("9.9.9", a.url, "https://page", setup=a, zip=z)
+
+
+@pytest.mark.parametrize("kind,expect", [("setup", "#install"), ("portable", "#install"), ("source", "s.exe")])
+def test_update_label_offers_one_click(qtbot, monkeypatch, kind, expect):
+    w = make(qtbot, monkeypatch)
+    w.update_kind = kind
+    w._update_result(_info(), False, "")
+    assert expect in w.update_label.text()
+    assert ("Jetzt aktualisieren" in w.update_label.text()) == (expect == "#install")
+
+
+def test_one_click_update_downloads_launches_and_closes(qtbot, monkeypatch, tmp_path):
+    w = make(qtbot, monkeypatch)
+    w.update_kind = "portable"
+    w.show()
+    prepared = selfupdate.Prepared("portable", "9.9.9", tmp_path, tmp_path, tmp_path)
+
+    def prep(info, progress, cancelled):
+        progress(50, 100)
+        return prepared
+    w.update_installer._prepare = prep
+    launched = []
+    w._launch_update = launched.append
+    w._update_result(_info(), False, "")
+    w._update_link("#install")
+    qtbot.waitUntil(lambda: bool(launched), timeout=5000)
+    assert launched == [prepared] and not w.isVisible()
+
+
+def test_one_click_update_error_keeps_app_open(qtbot, monkeypatch):
+    warned = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: warned.append(a[2]))
+    w = make(qtbot, monkeypatch)
+    w.update_kind = "setup"
+    w.show()
+
+    def prep(info, progress, cancelled):
+        raise selfupdate.UpdateError("Prüfsumme stimmt nicht")
+    w.update_installer._prepare = prep
+    w._launch_update = lambda p: pytest.fail("darf nicht starten")
+    w._update_result(_info(), False, "")
+    w.install_update()
+    qtbot.waitUntil(lambda: bool(warned), timeout=5000)
+    assert "Prüfsumme" in warned[0] and w.isVisible()
+
+
+def test_failed_update_reported_on_next_start(qtbot, monkeypatch):
+    warned = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: warned.append(a[2]))
+    state.set_setting(selfupdate.PENDING_KEY, {"version": "99.0.0"})
+    make(qtbot, monkeypatch)
+    assert warned and "nicht installiert" in warned[0]
+    make(qtbot, monkeypatch)
+    assert len(warned) == 1
