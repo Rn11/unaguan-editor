@@ -28,6 +28,17 @@ BG_HINT = QColor(225, 235, 255)
 BG_NEW = QColor(215, 245, 215)
 _CLIPS_RE = re.compile(r"\(\d+ Clips\)")
 SEV_BG = {backend.FEHLER: BG_ERROR, backend.WARNUNG: BG_WARN, backend.HINWEIS: BG_HINT}
+# Alle Hintergründe oben sind hell. Im dunklen Windows-Design wäre die Schrift sonst weiß
+# und unlesbar, deshalb bekommt jede eingefärbte Zelle immer dunkle Schrift.
+FG_ON_TINT = QColor(25, 25, 25)
+
+
+def _tint(it, bg: QColor | None):
+    """Zelle/Listeneintrag hell einfärben, mit dunkler Schrift (lesbar in hellem und dunklem Design)."""
+    if bg is not None:
+        it.setBackground(QBrush(bg))
+        it.setForeground(QBrush(FG_ON_TINT))
+    return it
 
 
 def _item(text, data=None, tip: str = "") -> QTableWidgetItem:
@@ -188,7 +199,7 @@ class MainWindow(QMainWindow):
                 it = self.video_list.item(i)
                 if it.text() == str(info.path):
                     it.setToolTip(info.error)
-                    it.setBackground(QBrush(BG_ERROR if info.broken else BG_WARN))
+                    _tint(it, BG_ERROR if info.broken else BG_WARN)
 
     def remove_videos(self):
         for it in self.video_list.selectedItems():
@@ -354,12 +365,10 @@ class MainWindow(QMainWindow):
 
     def _set_clip_row(self, r: int, row: tuple) -> None:
         vals, bg, is_new, target = row
-        brush = QBrush(bg) if bg else None
         t = self.clip_table
         for col, v in enumerate(vals):
             it = _item(v, target if col == 0 else None)   # (Quelle, Zeile) für Bearbeiten/Player
-            if brush:
-                it.setBackground(brush)
+            _tint(it, bg)
             if is_new and col == len(vals) - 1:
                 f = QFont(it.font())
                 f.setBold(True)
@@ -421,8 +430,7 @@ class MainWindow(QMainWindow):
                     vals, bg, _new, target = new[r_new]
                     for col, data in ((0, target), (9, None)):
                         it = _item(vals[col], data)
-                        if bg:
-                            it.setBackground(QBrush(bg))
+                        _tint(it, bg)
                         t.setItem(r_new, col, it)
         finally:
             model.blockSignals(False)
@@ -457,7 +465,7 @@ class MainWindow(QMainWindow):
             vals = [i.severity, src, i.line, i.video, i.message]
             for col, v in enumerate(vals):
                 it = _item(v, i if col == 0 else None, i.message)
-                it.setBackground(QBrush(SEV_BG.get(i.severity, BG_HINT)))
+                _tint(it, SEV_BG.get(i.severity, BG_HINT))
                 t.setItem(r, col, it)
             fixes = ([i.fix] if i.fix else []) + list(i.alternatives)
             if len(fixes) > 1:
@@ -747,8 +755,7 @@ class MainWindow(QMainWindow):
             t.setItem(r, 5, self._clips_item(a.chosen))
             bg = BG_ERROR if a.chosen is None or a.info.broken else BG_WARN if a.ambiguous else None
             for col in (0, 1, 2, 4, 5):
-                if bg:
-                    t.item(r, col).setBackground(QBrush(bg))
+                _tint(t.item(r, col), bg)
         t.resizeColumnsToContents()
 
     def _clips_item(self, group) -> QTableWidgetItem:
@@ -756,7 +763,7 @@ class MainWindow(QMainWindow):
         new = self.new_count(group)
         it = _item(f"{n}  ({new} neu)" if new else n, tip="Davon neu seit dem letzten Start" if new else "")
         if new:
-            it.setBackground(QBrush(BG_NEW))
+            _tint(it, BG_NEW)
         return it
 
     def _choose(self, row: int, group) -> None:

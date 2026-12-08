@@ -181,3 +181,40 @@ def test_broken_notes_file_and_video_shown_in_german(win, qtbot, tmp_path, monke
     assert win.infos[empty].broken
     assert "NICHT SCHNEIDBAR" in win.assign_table.item(0, 4).text()
     assert "0 Clips zu schneiden" in win.plan_lbl.text()
+
+
+def _contrast(a, b) -> float:
+    def lum(c):
+        ch = [x / 255 for x in (c.red(), c.green(), c.blue())]
+        ch = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in ch]
+        return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2]
+    hi, lo = sorted((lum(a), lum(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def test_colored_rows_readable_in_dark_theme(win, qtbot, video_dir, notes_file):
+    """Gelbe/rote/blaue Zeilen müssen auch bei weißer Standardschrift (dunkles Design) lesbar sein."""
+    from PySide6.QtGui import QColor, QPalette
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance()
+    old = app.palette()
+    dark = QPalette(old)
+    dark.setColor(QPalette.Text, QColor(255, 255, 255))
+    dark.setColor(QPalette.Base, QColor(32, 32, 32))
+    app.setPalette(dark)
+    try:
+        load(win, qtbot, video_dir, notes_file)
+        checked = 0
+        for t in (win.issue_table, win.clip_table, win.assign_table):
+            for r in range(t.rowCount()):
+                for c in range(t.columnCount()):
+                    it = t.item(r, c)
+                    if it is None or it.background().style() == Qt.NoBrush:
+                        continue
+                    fg = it.foreground()
+                    assert fg.style() != Qt.NoBrush, (t, r, c, it.text())
+                    assert _contrast(fg.color(), it.background().color()) >= 4.5
+                    checked += 1
+        assert checked > 0 and win.issue_table.rowCount() > 0
+    finally:
+        app.setPalette(old)
