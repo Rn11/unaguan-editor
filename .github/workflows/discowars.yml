@@ -1,0 +1,131 @@
+name: DiscoWars Overlay-Editor
+# Schwester-Tool, unabhängig von CS2 Clipper: eigene Tests, eigener Build, eigene Releases
+# (Tag discowars-v<Version>). Release entsteht automatisch, wenn auf main eine neue
+# __version__ in discowars/__init__.py landet. Max (2026-12-09): höchstens 2 Releases in 6 h,
+# nur nach großen Arbeitspaketen.
+on:
+  push:
+    branches: [main]
+    paths: ["discowars/**", "tests/discowars/**", "packaging/discowars*", "scripts/fetch_ffmpeg.py", ".github/workflows/discowars.yml"]
+  pull_request:
+    paths: ["discowars/**", "tests/discowars/**", "packaging/discowars*", "scripts/fetch_ffmpeg.py", ".github/workflows/discowars.yml"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      release: ${{ steps.ver.outputs.release }}
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Abhängigkeiten
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r packaging/discowars-requirements.txt pytest pytest-qt pytest-timeout pyinstaller
+      - name: ffmpeg laden (Checksumme geprüft)
+        run: python scripts/fetch_ffmpeg.py ffmpeg
+      - name: Tests
+        timeout-minutes: 15
+        run: |
+          $env:DISCOWARS_TOOL_DIR = "$pwd\ffmpeg"
+          python -m pytest -q -p no:cacheprovider --timeout=180 --timeout-method=thread tests/discowars
+      - name: Version bestimmen
+        id: ver
+        run: |
+          $pv = python -c "import discowars; print(discowars.__version__)"
+          $release = "false"
+          if ("${{ github.event_name }}" -eq "push" -and "${{ github.ref }}" -eq "refs/heads/main") {
+            $existing = git ls-remote --tags origin "refs/tags/discowars-v$pv"
+            if (-not $existing) { $v = $pv; $release = "true" } else { $v = "$pv-dev.${{ github.run_number }}" }
+          } else { $v = "$pv-dev.${{ github.run_number }}" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+          "release=$release" >> $env:GITHUB_OUTPUT
+          Write-Host "Version $v, Release: $release"
+      - name: App bauen (PyInstaller)
+        run: pyinstaller packaging/discowars.spec --noconfirm
+      - name: Smoke-Test der exe
+        run: |
+          $p = Start-Process -FilePath dist\DiscoWars\DiscoWars.exe -ArgumentList "--selftest" -Wait -PassThru
+          Get-Content dist\DiscoWars\selftest.log
+          Remove-Item dist\DiscoWars\selftest.log
+          if ($p.ExitCode -ne 0) { throw "Selbsttest fehlgeschlagen (Exit $($p.ExitCode))" }
+      - name: ZIP packen
+        run: Compress-Archive -Path dist\DiscoWars -DestinationPath "dist\DiscoWars-${{ steps.ver.outputs.version }}-win64.zip"
+      - name: Installer bauen (Inno Setup)
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Null }
+          & $iscc "/DAppVersion=${{ steps.ver.outputs.version }}" packaging\discowars-installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC fehlgeschlagen" }
+      - name: Installer-Test (still installieren, Selbsttest, deinstallieren)
+        run: |
+          $setup = Get-ChildItem dist\DiscoWars-Setup-*.exe | Select-Object -First 1
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART","/SP-" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Setup fehlgeschlagen (Exit $($p.ExitCode))" }
+          $dir = Join-Path $env:ProgramFiles "DiscoWars Overlay-Editor"
+          $t = Start-Process -FilePath "$dir\DiscoWars.exe" -ArgumentList "--selftest" -Wait -PassThru
+          if ($t.ExitCode -ne 0) { Get-Content "$dir\selftest.log"; throw "Selbsttest der Installation fehlgeschlagen" }
+          $u = Start-Process -FilePath "$dir\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/NORESTART" -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw "Deinstallation fehlgeschlagen" }
+      - name: Prüfsummen
+        run: |
+          Get-ChildItem dist\DiscoWars*.zip, dist\DiscoWars-Setup-*.exe | ForEach-Object {
+            "{0} *{1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
+          } | Set-Content -Encoding ascii dist\SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DiscoWars-${{ steps.ver.outputs.version }}
+          path: |
+            dist/DiscoWars*.zip
+            dist/DiscoWars-Setup-*.exe
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+  release:
+    if: needs.build.outputs.release == 'true'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Release anlegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${{ needs.build.outputs.version }}"
+          tag="discowars-v$v"
+          python3 - "$v" > notes.md <<'PY'
+          import re, sys
+          v = sys.argv[1]
+          text = open("discowars/CHANGELOG.md", encoding="utf-8").read()
+          m = re.search(rf"^## {re.escape(v)}\s*$(.*?)(?=^## |\Z)", text, re.M | re.S)
+          print((m.group(1).strip() if m else "Neue Version.") + f"""
+
+          ---
+          **Download:** `DiscoWars-Setup-{v}.exe` herunterladen und ausführen (installiert nach C:\\Program Files, fragt nach Adminrechten).
+          Alternativ `DiscoWars-{v}-win64.zip` entpacken und `DiscoWars.exe` starten. ffmpeg ist enthalten.
+          """.replace("\n          ", "\n"))
+          PY
+          cat notes.md
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" out/* --clobber
+            gh release edit "$tag" --notes-file notes.md
+          else
+            gh release create "$tag" out/* --target "${{ github.sha }}" \
+              --title "DiscoWars Overlay-Editor $v" --notes-file notes.md --prerelease --latest=false
+          fi

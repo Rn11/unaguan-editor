@@ -2,6 +2,8 @@
 
 Windows-App zum Ausschneiden von CS2-Clips anhand von Timestamp-Notizen.
 
+> **Schwester-Tool:** [DiscoWars Overlay-Editor](docs/discowars/KONZEPT.md) (Ordner `discowars/`) erzeugt die Punktetabellen-Einblendungen für DiscoWars. Eigene Releases mit Tag `discowars-v…`, [Kurzanleitung](docs/discowars/ANLEITUNG.md).
+
 ## Releases
 
 Releases laufen automatisch: Wird auf `main` eine neue Version in `pyproject.toml`
