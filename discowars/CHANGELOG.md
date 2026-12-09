@@ -7,6 +7,17 @@ jedes Punkts: was neu ist und kurz, wie es geht.
 
 - **KI ist der empfohlene Weg:** Der Reiter „KI (empfohlen)“ steht jetzt vorn und öffnet sich bei einem neuen Projekt von selbst; ein Hinweis über der leeren Ereignisliste führt dorthin. Per Tastatur erfassen geht weiterhin genauso.
 
+## Unveröffentlicht
+
+Farben, Größen und Texte jedes Stils lassen sich jetzt einzeln anpassen – mit Live-Vorschau.
+
+- **Aussehen-Editor:** Unter *Einstellungen › Aussehen* hat jede Farbe des Stils ein eigenes Farbfeld (z. B. Kästen Anthrazit, Schrift Weiß, Akzent Orange, bei der Kreidetafel Tafel, Rahmen und Kreide). Farbfeld anklicken – die Vorschau ändert sich schon beim Aussuchen; ↺ setzt eine Farbe zurück.
+- **Farbschemata:** Fertige Kombinationen wie *Blau / Nachtblau* oder *Hell* mit einem Klick übernehmen und danach einzeln nachjustieren.
+- **Wo wirkt die Farbe?** Maus über ein Farbfeld halten – die Stellen leuchten in der Vorschau pink.
+- **Größen:** Regler für Tabelle, „Jetzt im Test“ und Produktleiste, dazu Deckkraft der Kästen.
+- **Beispiel-Vorschau:** Bei leerem Projekt zeigt die Vorschau im Reiter *Einstellungen* Beispieldaten, damit man alles gleichzeitig sieht.
+- **Vorlage überschreiben:** Vorlage anwenden, anpassen, *Überschreiben* – fertig bearbeitet.
+
 ## 0.3.0
 
 Die KI liefert jetzt auch das Transkript – als SRT-Untertitel-Datei.
