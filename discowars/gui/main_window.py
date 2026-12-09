@@ -171,6 +171,19 @@ class MainWindow(QMainWindow):
         ev_tab = QWidget()
         ev = QVBoxLayout(ev_tab)
         ev.setContentsMargins(4, 4, 4, 4)
+        self.ai_hint = QWidget()
+        hint_l = QHBoxLayout(self.ai_hint)
+        hint_l.setContentsMargins(8, 6, 8, 6)
+        self.ai_hint.setStyleSheet("background:#24324a; border-radius:6px;")
+        hint_txt = QLabel("<b>Empfohlen: von der KI erfassen lassen.</b> Prompt im Reiter KI kopieren, mit dem "
+                          "Video in eine Chat-KI geben, Antwort einfügen – danach hier nachbessern. "
+                          "Per Tastatur (N, Q/P + Ziffer …) geht es auch ohne KI.")
+        hint_txt.setWordWrap(True)
+        hint_l.addWidget(hint_txt, 1)
+        hint_btn = QPushButton("Zum Reiter KI")
+        hint_btn.clicked.connect(self.ai_prompt_dialog)
+        hint_l.addWidget(hint_btn)
+        ev.addWidget(self.ai_hint)
         bar = QHBoxLayout()
         add = QPushButton("+ Ereignis")
         add.setToolTip("Ereignis an der aktuellen Position einfügen")
@@ -229,16 +242,18 @@ class MainWindow(QMainWindow):
         vsplit.setStretchFactor(1, 1)
         vsplit.setSizes([620, 160])
         ev.addWidget(vsplit, 1)
-        self.tabs.addTab(ev_tab, "Ereignisse")
+        self.ev_tab = ev_tab
 
         self.text_panel = TextEditorPanel(self.project, self.apply_vorgabe_text, self.position)
         self.text_panel.seekRequested.connect(self.seek)
         self.text_panel.playToggleRequested.connect(self.transport.toggle)
-        self.tabs.addTab(self.text_panel, "Text-Editor")
 
         self.ai_panel = AiPanel(self.project, lambda: self.segments, self.apply_ai_text, self._remember_ai_options)
         self.ai_panel.notify = lambda text, error=False: self.notify(text, error=error, ms=4500)
-        self.tabs.addTab(self.ai_panel, "KI")
+        # KI zuerst: empfohlener Weg (Max, 2026-12-09); Tastatur/Tabelle bleibt vollwertig
+        self.tabs.addTab(self.ai_panel, "KI (empfohlen)")
+        self.tabs.addTab(ev_tab, "Ereignisse")
+        self.tabs.addTab(self.text_panel, "Text-Editor")
 
         self.settings = SettingsPanel(self.project, self.modify)
         self.settings.notify = self.notify
@@ -428,6 +443,7 @@ class MainWindow(QMainWindow):
         self.transport.set_virtual_duration(max(last + 30.0, 60.0))
         self.preview.set_frame_size(self.project.width, self.project.height)
         self.count_label.setText(f"{len(self.project.events)} Ereignisse")
+        self.ai_hint.setVisible(not self.project.events)
         if reload_settings:
             self.settings.set_project(self.project)
             self.ai_panel.set_project(self.project)
@@ -455,6 +471,7 @@ class MainWindow(QMainWindow):
             self.preview.set_video_image(None)
             self.video_label.setText("Kein Video" if not video else f"Video fehlt: {Path(video).name}")
         self.project_changed()
+        self.tabs.setCurrentWidget(self.ev_tab if self.project.events else self.ai_panel)
         self.seek(0)
         self.update_checks()
 
@@ -842,7 +859,8 @@ class MainWindow(QMainWindow):
     def show_about(self):
         QMessageBox.about(self, "Über", f"<b>{APP_NAME} {__version__}</b><br><br>"
                           "Overlays (Punktetabelle, „Jetzt im Test“, Produktleiste) für DiscoWars – "
-                          "Discounter Wars.<br>Wertungen beim Durchschauen per Tastatur erfassen, "
+                          "Discounter Wars.<br>Wertungen von einer KI erfassen lassen (empfohlen, Reiter KI) oder "
+                          "beim Durchschauen per Tastatur, "
                           "Overlay-Paket für VEGAS Pro exportieren.<br><br>Schriften: Google Fonts (SIL OFL 1.1).")
 
     # ================================================================ Prüfliste
@@ -1212,6 +1230,7 @@ class MainWindow(QMainWindow):
             else:
                 self.project.events.extend(events)
         self.modify("Vorschläge übernehmen", fn)
+        self.tabs.setCurrentWidget(self.ev_tab)
         if meta:
             self.settings.set_project(self.project)
         self.notify(f"{len(events)} Ereignisse {'übernommen (ersetzt)' if replace else 'hinzugefügt'}"
@@ -1326,7 +1345,8 @@ class MainWindow(QMainWindow):
     def export_package_dialog(self):
         if not self.project.events:
             QMessageBox.information(self, "Overlay-Paket", "Das Projekt enthält noch keine Ereignisse – das Paket "
-                                    "wäre leer. Erst Wertungen erfassen (N, Q/P + Ziffer …).")
+                                    "wäre leer. Erst Wertungen erfassen – empfohlen per KI (Reiter KI), "
+                                    "oder per Tastatur (N, Q/P + Ziffer …).")
             return
         start = str(Path(self.path).parent) if self.path else str(Path.home())
         d = QFileDialog.getExistingDirectory(self, "Ordner für das Overlay-Paket wählen", start)

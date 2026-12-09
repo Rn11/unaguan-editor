@@ -266,3 +266,12 @@ def test_ai_panel_asks_for_srt(win):
     assert "=== TRANSKRIPT (SRT) ===" in panel.prompt() and panel.options()["transcript"] is True
     panel.want_srt.setChecked(False)
     assert "TRANSKRIPT MITLIEFERN" not in panel.prompt()
+
+
+def test_ai_is_recommended_way(win):
+    assert win.tabs.tabText(0) == "KI (empfohlen)"
+    win.new_project()
+    assert win.tabs.currentWidget() is win.ai_panel
+    assert not win.ai_hint.isHidden()
+    win.add_event(Event(5.0, "test", 1))
+    assert win.ai_hint.isHidden()
