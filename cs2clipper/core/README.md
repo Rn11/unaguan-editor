@@ -126,7 +126,7 @@ interpoliert. `geometry()` rechnet Ausschnitt im Quellbild + Platz im 1080x1920-
 Untertitel = ASS (PlayRes 1080x1920) mit einem Dialogue je Wort (aktuelles Wort per `\c`/`\fscx`), libass
 über den ffmpeg-Filter `ass`. ffmpeg läuft im Temp-Ordner mit `untertitel.ass` + `fonts/` (keine Windows-Pfade
 im Filter). Schriften: `cs2clipper/assets/fonts` (OFL, auch in der PyInstaller-Spec und package-data).
-`whisper.py`: whisper.cpp `v1.9.6` `whisper-bin-x64.zip` + ggml-Modell (SHA-256 fest) nach
+`whisper.py`: neuestes whisper.cpp-Release mit `whisper-bin-x64.zip` (per API gesucht, SHA-256 aus `digest`) + ggml-Modell (SHA-256 fest) nach
 `%LOCALAPPDATA%\CS2Clipper\whisper`; Aufruf `-ml 1 -sow -oj` = ein Segment je Wort. `CS2CLIPPER_WHISPER_CLI`
 / `CS2CLIPPER_WHISPER_DIR` für Tests. Echter Test nur in Windows-CI (`CS2CLIPPER_SPEECH_WAV`, Windows-TTS).
 GUI: `gui/tiktok_editor.py`, Einstellungen in Zustand `tiktok`, Wörter je Clip in `tiktok/<Name>.woerter.json`.

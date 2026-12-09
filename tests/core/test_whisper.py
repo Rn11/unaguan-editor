@@ -122,3 +122,19 @@ def test_real_whisper_download_and_transcribe(tmp_path, monkeypatch):
     cli = whisper.find_cli()
     assert cli is not None and cli.name == "whisper-cli.exe"
     print("whisper sha256 zip check:", json.dumps(str(cli)))
+
+
+def test_whisper_zip_picks_newest_release_with_windows_build(tmp_path, monkeypatch):
+    rels = [{"tag_name": "v9.9.9", "prerelease": False, "assets": []},                 # ohne Programme
+            {"tag_name": "v9.9.8", "prerelease": True, "assets": [{"name": "whisper-bin-x64.zip",
+                                                                   "browser_download_url": "x"}]},
+            {"tag_name": "v9.9.7", "assets": [{"name": "whisper-blas-bin-x64.zip", "browser_download_url": "b"},
+                                              {"name": "whisper-bin-x64.zip", "browser_download_url": "https://ok",
+                                               "digest": "sha256:" + "a" * 64}]}]
+    f = tmp_path / "rels.json"
+    f.write_text(json.dumps(rels))
+    monkeypatch.setattr(whisper, "WHISPER_RELEASES_API", f.as_uri())
+    assert whisper.whisper_zip() == ("https://ok", "a" * 64, "v9.9.7")
+    f.write_text("[]")
+    with pytest.raises(whisper.WhisperError, match="Online-KI"):
+        whisper.whisper_zip()

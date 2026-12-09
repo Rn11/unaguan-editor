@@ -29,9 +29,8 @@ from . import state
 from .subtitles import Word, words_from_whisper_json
 from .tools import require_tool, subprocess_kwargs
 
-WHISPER_VERSION = "1.9.6"
-WHISPER_ZIP_URL = (f"https://github.com/ggml-org/whisper.cpp/releases/download/v{WHISPER_VERSION}/"
-                   "whisper-bin-x64.zip")
+WHISPER_RELEASES_API = "https://api.github.com/repos/ggml-org/whisper.cpp/releases?per_page=15"
+WHISPER_ASSET = "whisper-bin-x64.zip"   # CPU-Build für Windows x64 (aus whisper.cpp release.yml)
 MODEL_BASE_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/"
 ENV_DIR = "CS2CLIPPER_WHISPER_DIR"
 ENV_CLI = "CS2CLIPPER_WHISPER_CLI"
@@ -151,6 +150,30 @@ def _download(url: str, dest: Path, progress: Progress | None, cancel: threading
     part.replace(dest)
 
 
+def whisper_zip() -> tuple[str, str | None, str]:
+    """(Download-URL, SHA-256 oder None, Version) des neuesten whisper.cpp-Releases mit Windows-Build.
+
+    Nicht jedes Release enthält fertige Programme, darum die Liste durchsuchen."""
+    req = urllib.request.Request(WHISPER_RELEASES_API, headers={"User-Agent": "CS2Clipper",
+                                                                "Accept": "application/vnd.github+json"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            releases = json.loads(r.read().decode("utf-8"))
+    except (OSError, ValueError) as e:
+        raise WhisperError(f"whisper.cpp-Versionen konnten nicht abgefragt werden: {e}. "
+                           "Internetverbindung prüfen.") from e
+    for rel in releases if isinstance(releases, list) else []:
+        if rel.get("draft") or rel.get("prerelease"):
+            continue
+        for a in rel.get("assets") or []:
+            if a.get("name") == WHISPER_ASSET and a.get("browser_download_url"):
+                digest = str(a.get("digest") or "")
+                sha = digest.split(":", 1)[1] if digest.startswith("sha256:") else None
+                return a["browser_download_url"], sha, str(rel.get("tag_name") or "")
+    raise WhisperError("Kein passendes whisper.cpp für Windows gefunden. Bitte später nochmal versuchen "
+                       "oder die Online-KI nutzen.")
+
+
 def install(key: str = DEFAULT_MODEL, progress: Progress | None = None,
             cancel: threading.Event | None = None) -> None:
     """Lädt fehlendes Programm/Modell herunter."""
@@ -160,7 +183,8 @@ def install(key: str = DEFAULT_MODEL, progress: Progress | None = None,
                                f"oder {ENV_CLI} setzen).")
         bin_dir = base_dir() / "bin"
         z = base_dir() / "whisper-bin-x64.zip"
-        _download(WHISPER_ZIP_URL, z, progress, cancel, "Spracherkennung (whisper.cpp)")
+        url, sha, version = whisper_zip()
+        _download(url, z, progress, cancel, f"Spracherkennung (whisper.cpp {version})", sha)
         try:
             shutil.rmtree(bin_dir, ignore_errors=True)
             with zipfile.ZipFile(z) as zf:
