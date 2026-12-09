@@ -1,0 +1,175 @@
+"""Gemeinsame Helfer für alle Stile: Schriften, Farben, Kontext, Platzieren."""
+from __future__ import annotations
+
+import functools
+import sys
+from pathlib import Path
+
+from PIL import Image, ImageFont
+
+from ..model import Project, format_points  # noqa: F401  (Re-Export für Stile)
+from ..timeline import Timeline, back, ease, ease_io  # noqa: F401
+
+
+# ---------------------------------------------------------------- Schriften
+def fonts_dir() -> Path:
+    """Ordner mit den mitgelieferten Schriften (auch in der PyInstaller-exe)."""
+    here = Path(__file__).resolve().parent.parent / "fonts"
+    if here.is_dir():
+        return here
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass and (Path(meipass) / "discowars" / "fonts").is_dir():
+        return Path(meipass) / "discowars" / "fonts"
+    try:
+        from importlib.resources import files
+        return Path(str(files("discowars") / "fonts"))
+    except Exception:  # pragma: no cover
+        return here
+
+
+@functools.lru_cache(maxsize=512)
+def ft(name: str, size: int, var: str | None = None) -> ImageFont.FreeTypeFont:
+    """Mitgelieferte Schrift ``name`` in Größe ``size`` (optional Variante, z. B. "SemiBold")."""
+    size = max(1, int(size))
+    p = fonts_dir() / name
+    try:
+        f = ImageFont.truetype(str(p), size)
+    except OSError:
+        try:
+            return ImageFont.load_default(size)
+        except TypeError:  # Pillow < 10.1
+            return ImageFont.load_default()
+    if var:
+        try:
+            f.set_variation_by_name(var)
+        except Exception:
+            pass
+    return f
+
+
+#: Ersatz für Inter (Prototyp): Oswald, damit es überall gleich aussieht.
+SANS = "Oswald.ttf"
+
+
+def font(size, bold=True):
+    """Standardschrift der Stile karte/balken/show/sport/saeulen und von Badge/Leiste."""
+    return ft(SANS, int(size), "SemiBold" if bold else "Medium")
+
+
+def sigma_font(size):
+    """Oswald hat kein Σ – Anton schon."""
+    return ft("Anton-Regular.ttf", int(size))
+
+
+# ---------------------------------------------------------------- Farben/Bilder
+def mix(c1, c2, k):
+    return tuple(int(a + (b - a) * k) for a, b in zip(c1, c2))
+
+
+def fade(layer, alpha):
+    if alpha < 1:
+        layer.putalpha(layer.getchannel("A").point(lambda v: int(v * alpha)))
+    return layer
+
+
+def parse_color(v, default):
+    """``"#ff7a1a"``, ``"ff7a1a"``, ``[255,122,26]`` -> (r, g, b). Ungültig -> default."""
+    try:
+        if isinstance(v, str):
+            s = v.strip().lstrip("#")
+            if len(s) == 3:
+                s = "".join(c * 2 for c in s)
+            if len(s) not in (6, 8):
+                return default
+            return tuple(int(s[i:i + 2], 16) for i in (0, 2, 4))
+        if isinstance(v, (list, tuple)) and len(v) >= 3:
+            return tuple(max(0, min(255, int(x))) for x in v[:3])
+    except (TypeError, ValueError):
+        pass
+    return default
+
+
+def to_hex(c) -> str:
+    return "#{:02X}{:02X}{:02X}".format(*c[:3])
+
+
+def composite(img, layer, xy):
+    """alpha_composite, das auch mit negativen/überstehenden Koordinaten klarkommt."""
+    x, y = int(xy[0]), int(xy[1])
+    if x >= img.width or y >= img.height or x + layer.width <= 0 or y + layer.height <= 0:
+        return
+    if x < 0 or y < 0:
+        layer = layer.crop((max(0, -x), max(0, -y), layer.width, layer.height))
+        x, y = max(0, x), max(0, y)
+    img.alpha_composite(layer, (x, y))
+
+
+# ---------------------------------------------------------------- Kontext
+class Ctx:
+    """Alles, was ein Stil zum Zeichnen braucht (statt globaler CFG im Prototyp)."""
+
+    def __init__(self, project: Project, tl: Timeline, options: dict):
+        self.project = project
+        self.tl = tl
+        self.opts = options                   # bereits mit Defaults aufgefüllt
+        self.W, self.H = project.width, project.height
+        self.persons = [p.key for p in project.persons]
+        self.names = {p.key: p.name for p in project.persons}
+        self.title = project.title
+        self.akzent = parse_color(options.get("akzent"), (255, 122, 26))
+        self.gold = parse_color(options.get("gold"), (255, 196, 61))
+        self.karte = (16, 16, 18, 218)
+        self.text = (255, 255, 255)
+        self.grau = (160, 164, 170)
+        try:
+            self.skala = max(0.1, min(5.0, float(options.get("skala", 1.0) or 1.0)))
+        except (TypeError, ValueError):
+            self.skala = 1.0
+        self.tab_x = _opt_int(options.get("tabelle_x"))
+        self.tab_y = _opt_int(options.get("tabelle_y"))
+
+    def opt(self, key, default=None):
+        v = self.opts.get(key)
+        return default if v is None else v
+
+    def color(self, key, default):
+        return parse_color(self.opts.get(key), default)
+
+    def place(self, img, layer, xy, anchor="tl", off=(0, 0)):
+        """Tabelle ins Bild legen: Skala um den Ankerpunkt, Position-Override, Animationsversatz."""
+        x, y = xy
+        s = self.skala
+        if s != 1.0:
+            w, h = layer.size
+            nw, nh = max(1, round(w * s)), max(1, round(h * s))
+            layer = layer.resize((nw, nh), Image.LANCZOS)
+            a = anchor if len(anchor) == 2 else "cc"
+            fy = {"t": 0.0, "c": 0.5, "b": 1.0}[a[0]]
+            fx = {"l": 0.0, "c": 0.5, "r": 1.0}[a[1]]
+            x += fx * (w - nw)
+            y += fy * (h - nh)
+        if self.tab_x is not None:
+            x = self.tab_x
+        if self.tab_y is not None:
+            y = self.tab_y
+        composite(img, layer, (int(x + off[0]), int(y + off[1])))
+
+
+def _opt_int(v):
+    if v is None or v == "":
+        return None
+    try:
+        return int(round(float(v)))
+    except (TypeError, ValueError):
+        return None
+
+
+def person_colors(n, base):
+    """Spaltenfarben: erste aus dem Stil, weitere aus einer festen Palette."""
+    extra = [(120, 200, 120), (200, 140, 230), (240, 210, 90), (100, 210, 210), (240, 150, 150)]
+    out = list(base)
+    i = 0
+    while len(out) < n:
+        out.append(extra[i % len(extra)])
+        i += 1
+    return out[:n]

@@ -1,0 +1,1175 @@
+"""Hauptfenster des DiscoWars Overlay-Editors."""
+from __future__ import annotations
+
+import copy
+import dataclasses
+import json
+import os
+import re
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+from PySide6.QtCore import QEvent, QModelIndex, QPoint, Qt, QTimer, QUrl
+from PySide6.QtGui import QAction, QDesktopServices, QKeySequence
+from PySide6.QtWidgets import (QAbstractItemView, QAbstractSpinBox, QApplication, QCheckBox, QComboBox,
+                               QFileDialog, QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit,
+                               QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit,
+                               QPushButton, QSplitter, QTableView, QTabWidget, QTextEdit, QToolButton,
+                               QVBoxLayout, QWidget)
+
+from .. import __version__
+from .. import model as M
+from .. import render as R
+from ..model import Event, Project, format_points
+from . import util as U
+from .dialogs import (AiReplyDialog, RevealDialog, ShortcutsDialog, SuggestionDialog, VideoExportDialog)
+from .events_table import EventDelegate, EventTableModel
+from .settings_panel import SettingsPanel
+from .util import KIND_NAMES, fmt_time
+from .widgets import PreviewWidget, TimelineWidget, Transport
+from .workers import TaskRunner
+
+APP_NAME = "DiscoWars Overlay-Editor"
+PENDING_SECONDS = 1.5
+OVERLAY_INTERVAL_MS = 83          # max. ~12 Overlay-Renderings/s während der Wiedergabe
+AUTOSAVE_MS = 60_000
+#: Umschalt+Ziffer auf deutscher Tastatur -> Ziffer (für x,5)
+_SHIFT_DIGITS = {"!": 1, '"': 2, "§": 3, "$": 4, "%": 5, "&": 6, "/": 7, "(": 8, ")": 9}
+_DIGIT_KEYS = {getattr(Qt.Key, f"Key_{i}"): i for i in range(10)}
+_COALESCE = ("Stil-Option ändern", "Tabellen-Dauer ändern", "Produktanzahl ändern")
+HINT = ("Leertaste ▶/❚❚  ←/→ ±5 s  N Jetzt im Test  Q/P + Ziffer Punkte  E Ende  A Auflösung  "
+        "T Endstand  Strg+Z Rückgängig  F1 Hilfe")
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, project: Project | None = None, path: str | None = None):
+        super().__init__()
+        self.project = project or Project()
+        self.path: str | None = path
+        self.dirty = False
+        self.segments: list = []
+        self._undo: list[tuple[str, dict]] = []
+        self._redo: list[tuple[str, dict]] = []
+        self._last_label = ("", 0.0)
+        self._pending_person: tuple[str, float] | None = None
+        self._last_points: tuple[Event, float] | None = None
+        self._overlay_key = None
+        self._overlay_last = 0.0
+        self._runners: list[TaskRunner] = []
+        self.recent = U.load_recent()
+        self.setAcceptDrops(True)
+        self.resize(1600, 900)
+
+        self.transport = Transport(self)
+        self._build_ui()
+        self._build_menus()
+
+        self.transport.positionChanged.connect(self._on_position)
+        self.transport.durationChanged.connect(self.timeline.set_duration)
+        self.transport.durationChanged.connect(lambda _d: self._update_pos_label())
+        self.transport.durationChanged.connect(lambda _d: self._check_timer.start()
+                                               if self.transport.has_video else None)
+        self.transport.playingChanged.connect(self._on_playing)
+        self.transport.frameChanged.connect(self.preview.set_video_image)
+        self.transport.videoError.connect(lambda m: self.notify(f"Video: {m}", error=True))
+
+        self._overlay_timer = QTimer(self)
+        self._overlay_timer.setSingleShot(True)
+        self._overlay_timer.timeout.connect(self.render_overlay)
+        self._check_timer = QTimer(self)
+        self._check_timer.setSingleShot(True)
+        self._check_timer.setInterval(300)
+        self._check_timer.timeout.connect(self.update_checks)
+        self._autosave_timer = QTimer(self)
+        self._autosave_timer.setInterval(AUTOSAVE_MS)
+        self._autosave_timer.timeout.connect(self.autosave)
+        self._autosave_timer.start()
+
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
+        self._project_replaced()
+        self.timeline.set_duration(self.transport.duration())
+
+    # ================================================================ UI
+    def _build_ui(self):
+        split = QSplitter(Qt.Orientation.Horizontal)
+        split.setChildrenCollapsible(False)
+        self.setCentralWidget(split)
+
+        left = QWidget()
+        lv = QVBoxLayout(left)
+        lv.setContentsMargins(6, 6, 6, 6)
+        lv.setSpacing(6)
+        self.preview = PreviewWidget()
+        lv.addWidget(self.preview, 1)
+        self.timeline = TimelineWidget()
+        self.timeline.seekRequested.connect(self.seek)
+        lv.addWidget(self.timeline)
+
+        row = QHBoxLayout()
+        row.setSpacing(4)
+
+        def tb(text, tip, fn):
+            b = QToolButton()
+            b.setText(text)
+            b.setToolTip(tip)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.clicked.connect(fn)
+            b.setMinimumWidth(40)
+            row.addWidget(b)
+            return b
+        tb("⏮", "Zum Anfang", lambda: self.seek(0))
+        tb("−5 s", "5 s zurück (←)", lambda: self.seek_rel(-5))
+        self.play_btn = tb("▶", "Abspielen/Pause (Leertaste)", self.transport.toggle)
+        self.play_btn.setMinimumWidth(56)
+        tb("+5 s", "5 s vor (→)", lambda: self.seek_rel(5))
+        self.pos_label = QLabel("0:00,00 / 1:00")
+        self.pos_label.setStyleSheet("font-family: monospace; font-size: 14px; padding: 0 10px;")
+        self.pos_label.setMinimumWidth(170)
+        row.addWidget(self.pos_label)
+        self.product_label = QLabel("")
+        self.product_label.setStyleSheet("color:#FF7A1A; font-weight:600;")
+        self.product_label.setToolTip("Gerade getestetes Produkt (dorthin gehen Q/P-Wertungen)")
+        row.addWidget(self.product_label)
+        row.addStretch(1)
+        self.video_label = QLabel("Kein Video")
+        self.video_label.setStyleSheet("color:#8a8a94;")
+        row.addWidget(self.video_label)
+        vb = QPushButton("Video wählen …")
+        vb.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        vb.setToolTip("Video nur für die Vorschau laden (wird im Projekt gemerkt)")
+        vb.clicked.connect(self.choose_video)
+        row.addWidget(vb)
+        self.overlay_cb = QCheckBox("Overlay anzeigen")
+        self.overlay_cb.setChecked(True)
+        self.overlay_cb.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.overlay_cb.toggled.connect(self._toggle_overlay)
+        row.addWidget(self.overlay_cb)
+        lv.addLayout(row)
+        split.addWidget(left)
+
+        # rechts: Tabs
+        self.tabs = QTabWidget()
+        self.tabs.setMinimumWidth(460)
+        ev_tab = QWidget()
+        ev = QVBoxLayout(ev_tab)
+        ev.setContentsMargins(4, 4, 4, 4)
+        bar = QHBoxLayout()
+        add = QPushButton("+ Ereignis")
+        add.setToolTip("Ereignis an der aktuellen Position einfügen")
+        m = QMenu(add)
+        for k in M.EVENT_KINDS:
+            m.addAction(KIND_NAMES[k], lambda k=k: self.add_event_kind(k))
+        add.setMenu(m)
+        bar.addWidget(add)
+        dele = QPushButton("Löschen")
+        dele.setToolTip("Markierte Ereignisse löschen (Entf)")
+        dele.clicked.connect(self.delete_selected)
+        bar.addWidget(dele)
+        bar.addStretch(1)
+        self.count_label = QLabel("")
+        self.count_label.setStyleSheet("color:#8a8a94;")
+        bar.addWidget(self.count_label)
+        ev.addLayout(bar)
+
+        vsplit = QSplitter(Qt.Orientation.Vertical)
+        self.model = EventTableModel(self.project, self.modify, self)
+        self.model.error_handler = lambda msg: self.notify(msg, error=True)
+        self.table = QTableView()
+        self.table.setModel(self.model)
+        self.table.setItemDelegate(EventDelegate(self.model, self.table))
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.EditKeyPressed
+                                   | QAbstractItemView.EditTrigger.SelectedClicked)
+        self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(24)
+        self.table.setAlternatingRowColors(True)
+        self.table.setWordWrap(False)
+        hh = self.table.horizontalHeader()
+        for c, w in enumerate((78, 118, 40, 70, 56, 90)):
+            hh.resizeSection(c, w)
+        hh.setStretchLastSection(True)
+        hh.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        self.table.doubleClicked.connect(self._table_double)
+        self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self._table_menu)
+        self.table.setToolTip("Doppelklick: hinspringen. F2/Klick auf markierte Zelle: bearbeiten. Entf: löschen.")
+        vsplit.addWidget(self.table)
+
+        chk = QWidget()
+        cv = QVBoxLayout(chk)
+        cv.setContentsMargins(0, 0, 0, 0)
+        self.check_title = QLabel("Prüfliste")
+        self.check_title.setStyleSheet("font-weight:600; padding-top:4px;")
+        cv.addWidget(self.check_title)
+        self.check_list = QListWidget()
+        self.check_list.setToolTip("Hinweise zum Projekt. Klick auf einen Eintrag mit Zeit springt dorthin.")
+        self.check_list.itemClicked.connect(self._check_clicked)
+        self.check_list.setWordWrap(True)
+        cv.addWidget(self.check_list)
+        vsplit.addWidget(chk)
+        vsplit.setStretchFactor(0, 4)
+        vsplit.setStretchFactor(1, 1)
+        vsplit.setSizes([620, 160])
+        ev.addWidget(vsplit, 1)
+        self.tabs.addTab(ev_tab, "Ereignisse")
+
+        self.settings = SettingsPanel(self.project, self.modify)
+        self.tabs.addTab(self.settings, "Einstellungen")
+        split.addWidget(self.tabs)
+        split.setStretchFactor(0, 3)
+        split.setStretchFactor(1, 2)
+        split.setSizes([1000, 600])
+
+        self.hint_label = QLabel(HINT)
+        self.hint_label.setStyleSheet("color:#8a8a94;")
+        self.statusBar().addPermanentWidget(self.hint_label)
+
+    def _build_menus(self):
+        mb = self.menuBar()
+
+        def act(menu, text, fn, shortcut=None, tip=None):
+            a = QAction(text, self)
+            if shortcut:
+                a.setShortcut(QKeySequence(shortcut))
+            if tip:
+                a.setToolTip(tip)
+                a.setStatusTip(tip)
+            a.triggered.connect(lambda _=False: fn())
+            menu.addAction(a)
+            return a
+
+        f = mb.addMenu("&Datei")
+        act(f, "Neu", self.new_project, QKeySequence.StandardKey.New)
+        act(f, "Öffnen …", self.open_dialog, QKeySequence.StandardKey.Open)
+        self.recent_menu = f.addMenu("Zuletzt geöffnet")
+        f.addSeparator()
+        act(f, "Speichern", self.save, QKeySequence.StandardKey.Save)
+        act(f, "Speichern unter …", self.save_as, QKeySequence.StandardKey.SaveAs)
+        f.addSeparator()
+        act(f, "Video wählen …", self.choose_video, tip="Video für die Vorschau laden")
+        act(f, "Video entfernen", lambda: self.set_video(""))
+        f.addSeparator()
+        act(f, "CSV exportieren …", self.export_csv_dialog, tip="Ereignisse als wertungen.csv speichern")
+        act(f, "Automatische Sicherung wiederherstellen …", self.restore_autosave)
+        f.addSeparator()
+        act(f, "Beenden", self.close, QKeySequence.StandardKey.Quit)
+
+        e = mb.addMenu("&Bearbeiten")
+        self.undo_act = act(e, "Rückgängig", self.undo, QKeySequence.StandardKey.Undo)
+        self.redo_act = act(e, "Wiederholen", self.redo, "Ctrl+Y")
+        self.redo_act.setShortcuts([QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")])
+
+        t = mb.addMenu("&Transkript")
+        act(t, "Transkript importieren …", self.import_transcript_dialog,
+            tip="Whisper-JSON, SRT, VTT oder TXT laden und Ereignisse vorschlagen lassen")
+        self.whisper_act = act(t, "Mit Whisper transkribieren …", self.transcribe_dialog)
+        self.suggest_again_act = act(t, "Vorschläge erneut anzeigen …", self.show_transcript_suggestions)
+        self._update_whisper_action()
+
+        k = mb.addMenu("&KI")
+        act(k, "Prompt für KI kopieren", self.copy_ai_prompt,
+            tip="Prompt mit Formatbeschreibung und Transkript in die Zwischenablage kopieren")
+        act(k, "KI-Antwort einfügen …", self.paste_ai_reply, tip="JSON-Antwort der KI einlesen und prüfen")
+
+        x = mb.addMenu("E&xport")
+        act(x, "Overlay-Paket …", self.export_package_dialog,
+            tip="PNG-Ebenen + platzierung.csv + VEGAS-Skript in einen Ordner schreiben")
+        act(x, "Kontrollvideo …", self.export_video_dialog, tip="MP4 mit Overlay zur Kontrolle")
+
+        h = mb.addMenu("&Hilfe")
+        act(h, "Tastenkürzel (F1)", self.show_shortcuts)
+        act(h, "Über …", self.show_about)
+        self._rebuild_recent()
+
+    def _update_whisper_action(self):
+        try:
+            from ..transcript import transcription_available
+            ok = transcription_available()
+        except Exception:  # noqa: BLE001
+            ok = False
+        self.whisper_act.setEnabled(ok)
+        if ok:
+            self.whisper_act.setToolTip("Video lokal mit faster-whisper transkribieren")
+        else:
+            tip = ("Nicht verfügbar: Das Paket „faster-whisper“ ist nicht installiert "
+                   "(pip install faster-whisper). Alternativ ein Transkript importieren.")
+            self.whisper_act.setToolTip(tip)
+            self.whisper_act.setStatusTip(tip)
+            self.whisper_act.setText("Mit Whisper transkribieren … (nicht installiert)")
+        t_menu = self.whisper_act.parent()
+        if isinstance(t_menu, QMenu):
+            t_menu.setToolTipsVisible(True)
+        for m in self.menuBar().findChildren(QMenu):
+            m.setToolTipsVisible(True)
+
+    # ================================================================ Projekt-Zustand
+    def modify(self, label: str, fn: Callable[[], None]) -> None:
+        """Änderung mit Undo-Schnappschuss ausführen (Einstellungs-Serien werden zusammengefasst)."""
+        now = time.monotonic()
+        coalesce = label in _COALESCE and self._last_label[0] == label and now - self._last_label[1] < 1.5
+        if not coalesce:
+            self._undo.append((label, self.project.to_dict()))
+            del self._undo[:-200]
+        self._redo.clear()
+        self._last_label = (label, now)
+        fn()
+        self.project.events.sort(key=lambda e: e.t)
+        self.set_dirty(True)
+        self.project_changed()
+
+    def _restore(self, d: dict):
+        video = self.project.video
+        new = Project.from_dict(d)
+        new.video = video
+        self.project.__dict__.update(new.__dict__)
+
+    def undo(self):
+        if not self._undo:
+            self.notify("Nichts rückgängig zu machen.")
+            return
+        label, d = self._undo.pop()
+        self._redo.append((label, self.project.to_dict()))
+        self._restore(d)
+        self._last_label = ("", 0.0)
+        self.set_dirty(True)
+        self.project_changed(reload_settings=True)
+        self.notify(f"Rückgängig: {label}")
+
+    def redo(self):
+        if not self._redo:
+            self.notify("Nichts zu wiederholen.")
+            return
+        label, d = self._redo.pop()
+        self._undo.append((label, self.project.to_dict()))
+        self._restore(d)
+        self._last_label = ("", 0.0)
+        self.set_dirty(True)
+        self.project_changed(reload_settings=True)
+        self.notify(f"Wiederholt: {label}")
+
+    def set_dirty(self, on: bool):
+        self.dirty = on
+        self.update_title()
+
+    def update_title(self):
+        name = Path(self.path).name if self.path else "Unbenannt"
+        self.setWindowTitle(f"{APP_NAME} {__version__} – {name}{' *' if self.dirty else ''}")
+
+    def project_changed(self, reload_settings: bool = False):
+        sel = self.selected_events()
+        self.model.refresh()
+        self.select_events(sel)
+        self.timeline.set_events(self.project.events)
+        last = max((e.t for e in self.project.events), default=0.0)
+        self.transport.set_virtual_duration(max(last + 30.0, 60.0))
+        self.preview.set_frame_size(self.project.width, self.project.height)
+        self.count_label.setText(f"{len(self.project.events)} Ereignisse")
+        if reload_settings:
+            self.settings.set_project(self.project)
+        self._overlay_key = None
+        self.request_overlay(immediate=True)
+        self._check_timer.start()
+        self._update_product_label()
+
+    def _project_replaced(self):
+        self._undo.clear()
+        self._redo.clear()
+        self.model.set_project(self.project)
+        self.settings.set_project(self.project)
+        self.set_dirty(False)
+        video = self.project.video
+        if video and os.path.exists(video):
+            self.transport.set_video(video)
+            self.video_label.setText(Path(video).name)
+        else:
+            self.transport.set_video("")
+            self.preview.set_video_image(None)
+            self.video_label.setText("Kein Video" if not video else f"Video fehlt: {Path(video).name}")
+        self.project_changed()
+        self.seek(0)
+        self.update_checks()
+
+    # ================================================================ Wiedergabe
+    def position(self) -> float:
+        return self.transport.position()
+
+    def seek(self, t: float):
+        self.transport.seek(t)
+
+    def seek_rel(self, dt: float):
+        self.seek(self.position() + dt)
+
+    def _on_position(self, t: float):
+        self.timeline.set_position(t)
+        self._update_pos_label()
+        self._update_product_label()
+        self.request_overlay(immediate=not self.transport.is_playing())
+
+    def _on_playing(self, playing: bool):
+        self.play_btn.setText("❚❚" if playing else "▶")
+        if not playing:
+            self.request_overlay(immediate=True)
+
+    def _update_pos_label(self):
+        self.pos_label.setText(f"{fmt_time(self.position())} / {fmt_time(self.transport.duration(), cc=False)}")
+
+    def _update_product_label(self):
+        p = self.current_product()
+        self.product_label.setText(f"Im Test: {self.project.product_label(p)}" if p else "")
+
+    def _toggle_overlay(self, on: bool):
+        self.preview.show_overlay = on
+        self.preview.update()
+        if on:
+            self.request_overlay(immediate=True)
+
+    def request_overlay(self, immediate: bool = False):
+        if not self.overlay_cb.isChecked():
+            return
+        if immediate:
+            self._overlay_timer.start(0)
+            return
+        if self._overlay_timer.isActive():
+            return
+        wait = OVERLAY_INTERVAL_MS - (time.monotonic() - self._overlay_last) * 1000
+        self._overlay_timer.start(max(0, int(wait)))
+
+    def render_overlay(self):
+        """Overlay für die aktuelle Position rendern (synchron; render_frame ist gecacht/schnell)."""
+        self._overlay_last = time.monotonic()
+        t = self.position()
+        try:
+            key = R.frame_key(self.project, t)
+            if key == self._overlay_key and self.preview.overlay_image is not None:
+                return
+            img = R.render_frame(self.project, t)
+            self.preview.set_overlay_image(U.pil_to_qimage(img))
+            self._overlay_key = key
+        except Exception as exc:  # noqa: BLE001
+            self._overlay_key = None
+            self.statusBar().showMessage(f"Vorschau-Fehler: {exc}", 5000)
+
+    # ================================================================ Ereignisse / Tabelle
+    def selected_events(self) -> list[Event]:
+        rows = sorted({i.row() for i in self.table.selectionModel().selectedRows()}) if self.table.selectionModel() else []
+        return [e for e in (self.model.event_at(r) for r in rows) if e is not None]
+
+    def select_events(self, events: list[Event]):
+        sm = self.table.selectionModel()
+        if sm is None:
+            return
+        sm.clearSelection()
+        first = None
+        for e in events:
+            r = self.model.row_of(e)
+            if r >= 0:
+                idx = self.model.index(r, 0)
+                sm.select(idx, sm.SelectionFlag.Select | sm.SelectionFlag.Rows)
+                first = first or idx
+        if first is not None:
+            sm.setCurrentIndex(first, sm.SelectionFlag.NoUpdate)
+            self.table.scrollTo(first)
+
+    def add_event(self, ev: Event, msg: str | None = None):
+        self.modify("Ereignis erfassen", lambda: self.project.events.append(ev))
+        self.select_events([ev])
+        if msg:
+            self.notify(msg)
+        return ev
+
+    def add_event_kind(self, kind: str):
+        t = round(self.position(), 3)
+        if kind == "test":
+            self.capture_test()
+        elif kind == "punkte":
+            key = self.project.persons[0].key if self.project.persons else None
+            p = self.current_product() or 1
+            self.add_event(Event(t, "punkte", product=p, person=key, points=None),
+                           f"Punkte-Ereignis für {self.project.product_label(p)} eingefügt – Punkte eintragen")
+        elif kind == "aufloesung":
+            self.capture_reveal()
+        else:
+            self.add_event(Event(t, kind), f"{KIND_NAMES[kind]} bei {fmt_time(t)}")
+
+    def delete_selected(self):
+        sel = self.selected_events()
+        if not sel:
+            self.notify("Kein Ereignis markiert.")
+            return
+        ids = {id(e) for e in sel}
+        r = self.model.row_of(sel[0])
+
+        def fn():
+            self.project.events[:] = [e for e in self.project.events if id(e) not in ids]
+        self.modify("Ereignis löschen", fn)
+        if self.project.events:
+            self.select_events([self.project.events[min(r, len(self.project.events) - 1)]])
+        self.notify(f"{len(sel)} Ereignis(se) gelöscht")
+
+    def set_selected_time_to_position(self):
+        sel = self.selected_events()
+        if not sel:
+            return
+        t = round(self.position(), 3)
+
+        def fn():
+            for e in sel:
+                e.t = t
+        self.modify("Zeit setzen", fn)
+        self.notify(f"Zeit = {fmt_time(t)}")
+
+    def _table_double(self, idx: QModelIndex):
+        e = self.model.event_at(idx.row())
+        if e is not None:
+            self.seek(max(0.0, e.t - 1.0))
+
+    def _table_menu(self, pos: QPoint):
+        idx = self.table.indexAt(pos)
+        if idx.isValid() and idx.row() not in {i.row() for i in self.table.selectionModel().selectedRows()}:
+            self.table.selectRow(idx.row())
+        m = QMenu(self)
+        has = bool(self.selected_events())
+        a = m.addAction(f"Zeit = aktuelle Position ({fmt_time(self.position())})", self.set_selected_time_to_position)
+        a.setEnabled(has)
+        a = m.addAction("Hierhin springen", lambda: self._table_double(self.table.currentIndex()))
+        a.setEnabled(has)
+        m.addSeparator()
+        a = m.addAction("Löschen", self.delete_selected)
+        a.setEnabled(has)
+        m.exec(self.table.viewport().mapToGlobal(pos))
+
+    # ================================================================ Erfassen per Tastatur
+    def current_product(self, t: float | None = None) -> int | None:
+        t = self.position() if t is None else t
+        cur = None
+        for e in self.project.events:
+            if e.kind == "test" and e.t <= t + 1e-6 and e.product is not None:
+                cur = e.product
+        return cur
+
+    def capture_test(self):
+        t = round(self.position(), 3)
+        before = [e.product for e in self.project.events if e.kind == "test" and e.t <= t and e.product]
+        n = (before[-1] + 1) if before else 1
+        msg = f"Jetzt im Test: {self.project.product_label(n)} bei {fmt_time(t)}"
+        if n > self.project.product_count:
+            msg += f"  (mehr als {self.project.product_count} Produkte!)"
+        self.add_event(Event(t, "test", product=n), msg)
+
+    def arm_person(self, index: int):
+        if index >= len(self.project.persons):
+            self.notify(f"Keine Person Nr. {index + 1} angelegt.", error=True)
+            return
+        p = self.project.persons[index]
+        self._pending_person = (p.key, time.monotonic())
+        self._last_points = None
+        prod = self.current_product()
+        self.notify(f"{p.name}: Punkte für {self.project.product_label(prod) if prod else '?'} – Ziffer drücken "
+                    "(0 = 10)", ms=1500)
+
+    def capture_points(self, digit: int, half: bool = False) -> Event | None:
+        if self._pending_person is None or time.monotonic() - self._pending_person[1] > PENDING_SECONDS:
+            self._pending_person = None
+            self.notify("Erst Q (links) oder P (rechts) drücken, dann die Ziffer.", error=True)
+            return None
+        key = self._pending_person[0]
+        self._pending_person = None
+        prod = self.current_product()
+        if prod is None:
+            self.notify("Noch kein Produkt im Test – zuerst N drücken.", error=True)
+            return None
+        pts: int | float = 10 if digit == 0 else digit
+        if half:
+            if pts >= 10:
+                self.notify("Mehr als 10 Punkte gehen nicht.", error=True)
+                return None
+            pts = pts + 0.5
+        t = round(self.position(), 3)
+        ev = Event(t, "punkte", product=prod, person=key, points=pts)
+        self.add_event(ev, f"{self.project.person_name(key)}: {format_points(pts)} Punkte für "
+                           f"{self.project.product_label(prod)}")
+        self._last_points = (ev, time.monotonic())
+        return ev
+
+    def add_half_point(self) -> bool:
+        if self._last_points is None or time.monotonic() - self._last_points[1] > PENDING_SECONDS:
+            return False
+        ev = self._last_points[0]
+        self._last_points = None
+        if ev not in self.project.events or ev.points is None or ev.points >= 10 or not float(ev.points).is_integer():
+            return False
+        self.modify("Halber Punkt", lambda: setattr(ev, "points", ev.points + 0.5))
+        self.notify(f"{self.project.person_name(ev.person)}: {format_points(ev.points)} Punkte für "
+                    f"{self.project.product_label(ev.product)}")
+        return True
+
+    def capture_end(self):
+        t = round(self.position(), 3)
+        self.add_event(Event(t, "ende"), f"Ende Verkostung bei {fmt_time(t)}")
+
+    def capture_final(self):
+        t = round(self.position(), 3)
+        self.add_event(Event(t, "tabelle"), f"Endstand bei {fmt_time(t)}")
+
+    def ask_reveal(self, product: int) -> tuple[int, str] | None:
+        """Fragt Nummer + Marke ab (in Tests ersetzbar)."""
+        dlg = RevealDialog(product, self.project.product_count, self)
+        if dlg.exec() == RevealDialog.DialogCode.Accepted:
+            return dlg.values()
+        return None
+
+    def capture_reveal(self):
+        t = round(self.position(), 3)
+        was_playing = self.transport.is_playing()
+        before = [e.product for e in self.project.events if e.kind == "aufloesung" and e.t <= t and e.product]
+        n = (max(before) + 1) if before else 1
+        if was_playing:
+            self.transport.pause()
+        res = self.ask_reveal(n)
+        if res is None:
+            self.notify("Auflösung abgebrochen.")
+        else:
+            nr, name = res
+            self.add_event(Event(t, "aufloesung", product=nr, text=name),
+                           f"Auflösung: {self.project.product_label(nr)} = {name}")
+        if was_playing:
+            self.transport.play()
+
+    def handle_key(self, key: int, mods, text: str = "") -> bool:
+        """Erfassungs-Tasten. True = verarbeitet."""
+        shift = bool(mods & Qt.KeyboardModifier.ShiftModifier)
+        if mods & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier
+                   | Qt.KeyboardModifier.MetaModifier):
+            return False
+        K = Qt.Key
+        # halber Punkt direkt nach der Ziffer
+        if key in (K.Key_Plus, K.Key_Comma) and self._last_points is not None:
+            if self.add_half_point():
+                return True
+        if key in _DIGIT_KEYS:
+            self.capture_points(_DIGIT_KEYS[key], half=shift)
+            return True
+        if text in _SHIFT_DIGITS and self._pending_person is not None:
+            self.capture_points(_SHIFT_DIGITS[text], half=True)
+            return True
+        if key == K.Key_Space:
+            self.transport.toggle()
+        elif key == K.Key_Left:
+            self.seek_rel(-1 if shift else -5)
+        elif key == K.Key_Right:
+            self.seek_rel(1 if shift else 5)
+        elif key in (K.Key_Comma, K.Key_Period):
+            self.transport.pause()
+            step = 1.0 / max(1.0, float(self.project.fps))
+            self.seek_rel(-step if key == K.Key_Comma else step)
+        elif key == K.Key_N:
+            self.capture_test()
+        elif key == K.Key_Q:
+            self.arm_person(0)
+        elif key == K.Key_P:
+            self.arm_person(1)
+        elif key in (K.Key_F1, K.Key_F2, K.Key_F3, K.Key_F4) and len(self.project.persons) > 2:
+            self.arm_person({K.Key_F1: 0, K.Key_F2: 1, K.Key_F3: 2, K.Key_F4: 3}[key])
+        elif key == K.Key_F1:
+            self.show_shortcuts()
+        elif key == K.Key_E:
+            self.capture_end()
+        elif key == K.Key_A:
+            self.capture_reveal()
+        elif key == K.Key_T:
+            self.capture_final()
+        elif key == K.Key_Delete:
+            self.delete_selected()
+        elif key == K.Key_Escape:
+            self._pending_person = None
+            self._last_points = None
+            self.notify("Abgebrochen.")
+        else:
+            return False
+        return True
+
+    def eventFilter(self, obj, ev):
+        if ev.type() != QEvent.Type.KeyPress:
+            return False
+        if not isinstance(obj, QWidget) or obj.window() is not self:
+            return False
+        if QApplication.activeModalWidget() is not None or QApplication.activePopupWidget() is not None:
+            return False
+        fw = QApplication.focusWidget()
+        if isinstance(fw, (QLineEdit, QAbstractSpinBox, QTextEdit, QPlainTextEdit)):
+            return False
+        if isinstance(fw, QComboBox) and fw.isEditable():
+            return False
+        if self.table.state() == QAbstractItemView.State.EditingState:
+            return False
+        if ev.isAutoRepeat() and ev.key() not in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Comma,
+                                                  Qt.Key.Key_Period):
+            return True
+        return self.handle_key(ev.key(), ev.modifiers(), ev.text())
+
+    # ================================================================ Meldungen
+    def notify(self, text: str, error: bool = False, ms: int = 2500):
+        self.statusBar().showMessage(text, ms + 1500)
+        self.preview.toast.setStyleSheet(self.preview.toast.styleSheet().replace(
+            "#FF7A1A" if error else "#e05050", "#e05050" if error else "#FF7A1A"))
+        self.preview.toast.show_text(text, ms)
+
+    def show_shortcuts(self):
+        ShortcutsDialog(self).exec()
+
+    def show_about(self):
+        QMessageBox.about(self, "Über", f"<b>{APP_NAME} {__version__}</b><br><br>"
+                          "Overlays (Punktetabelle, „Jetzt im Test“, Produktleiste) für DiscoWars – "
+                          "Discounter Wars.<br>Wertungen beim Durchschauen per Tastatur erfassen, "
+                          "Overlay-Paket für VEGAS Pro exportieren.<br><br>Schriften: Google Fonts (SIL OFL 1.1).")
+
+    # ================================================================ Prüfliste
+    def update_checks(self):
+        dur = self.transport.video_duration()
+        proj = self.project
+        if dur is None and proj.video:
+            proj = dataclasses.replace(proj, video="")   # kein ffprobe im UI-Thread
+        try:
+            warns = M.check(proj, dur)
+        except Exception as exc:  # noqa: BLE001
+            warns = [f"Prüfung fehlgeschlagen: {exc}"]
+        self.check_list.clear()
+        if not warns:
+            it = QListWidgetItem("✓ Alles in Ordnung")
+            it.setForeground(Qt.GlobalColor.green)
+            self.check_list.addItem(it)
+        for w in warns:
+            it = QListWidgetItem("⚠ " + w)
+            t = self._warning_time(w)
+            if t is not None:
+                it.setData(Qt.ItemDataRole.UserRole, t)
+                it.setToolTip("Klicken, um zu dieser Stelle zu springen")
+            self.check_list.addItem(it)
+        self.check_title.setText(f"Prüfliste ({len(warns)} Hinweis{'e' if len(warns) != 1 else ''})"
+                                 if warns else "Prüfliste")
+
+    def _warning_time(self, w: str) -> float | None:
+        m = re.match(r"^(\d+):(\d+(?:\.\d+)?):", w)
+        if m:
+            return int(m.group(1)) * 60 + float(m.group(2))
+        m = re.match(r"^(.+?): ", w)
+        if m:   # "Nr. 3: …" -> erstes test-Ereignis dieses Produkts
+            for e in self.project.events:
+                if e.product is not None and self.project.product_label(e.product) == m.group(1):
+                    return e.t
+        return None
+
+    def _check_clicked(self, item: QListWidgetItem):
+        t = item.data(Qt.ItemDataRole.UserRole)
+        if t is not None:
+            self.seek(max(0.0, float(t) - 1.0))
+
+    # ================================================================ Datei
+    def _ask_save(self) -> QMessageBox.StandardButton:
+        return QMessageBox.question(
+            self, "Ungespeicherte Änderungen", "Das Projekt hat ungespeicherte Änderungen. Speichern?",
+            QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Save)
+
+    def maybe_save(self) -> bool:
+        if not self.dirty:
+            return True
+        r = self._ask_save()
+        if r == QMessageBox.StandardButton.Save:
+            return self.save()
+        return r == QMessageBox.StandardButton.Discard
+
+    def new_project(self):
+        if not self.maybe_save():
+            return
+        self.project = Project()
+        self.path = None
+        self.segments = []
+        self._project_replaced()
+        self.notify("Neues Projekt")
+
+    def open_dialog(self):
+        if not self.maybe_save():
+            return
+        start = str(Path(self.path).parent) if self.path else ""
+        p, _ = QFileDialog.getOpenFileName(self, "Projekt öffnen", start,
+                                           "DiscoWars-Projekte (*.punkte.json *.json *.csv);;Alle Dateien (*)")
+        if p:
+            self.open_path(p)
+
+    def open_path(self, path: str) -> bool:
+        try:
+            proj = M.load_any(path)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "Öffnen fehlgeschlagen", f"{Path(path).name}:\n{exc}")
+            return False
+        self.project = proj
+        is_csv = str(path).lower().endswith(".csv")
+        self.path = None if is_csv else str(path)
+        self.segments = []
+        self._project_replaced()
+        if is_csv:
+            self.set_dirty(True)
+        self._add_recent(str(path))
+        self.notify(f"Geöffnet: {Path(path).name} ({len(proj.events)} Ereignisse)")
+        return True
+
+    def save(self) -> bool:
+        if not self.path:
+            return self.save_as()
+        return self.save_to(self.path)
+
+    def save_as(self) -> bool:
+        start = self.path or str(Path.home() / "DiscoWars.punkte.json")
+        p, _ = QFileDialog.getSaveFileName(self, "Projekt speichern", start, "DiscoWars-Projekt (*.punkte.json)")
+        if not p:
+            return False
+        if not p.lower().endswith(".json"):
+            p += ".punkte.json"
+        return self.save_to(p)
+
+    def save_to(self, path: str) -> bool:
+        try:
+            M.save_project(self.project, path)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "Speichern fehlgeschlagen", str(exc))
+            return False
+        self.path = str(path)
+        self.set_dirty(False)
+        self._add_recent(self.path)
+        self.notify(f"Gespeichert: {Path(path).name}")
+        return True
+
+    def export_csv_dialog(self):
+        start = str(Path(self.path).with_suffix("").with_suffix(".csv")) if self.path else "wertungen.csv"
+        p, _ = QFileDialog.getSaveFileName(self, "CSV exportieren", start, "CSV (*.csv)")
+        if p:
+            try:
+                M.export_csv(self.project.events, p)
+                self.notify(f"CSV gespeichert: {Path(p).name}")
+            except Exception as exc:  # noqa: BLE001
+                QMessageBox.critical(self, "Export fehlgeschlagen", str(exc))
+
+    def choose_video(self):
+        start = str(Path(self.project.video).parent) if self.project.video else (
+            str(Path(self.path).parent) if self.path else "")
+        p, _ = QFileDialog.getOpenFileName(self, "Video wählen", start,
+                                           "Videos (" + " ".join("*" + x for x in U.VIDEO_EXTS) + ");;Alle (*)")
+        if p:
+            self.set_video(p)
+
+    def set_video(self, path: str):
+        if self.project.video != path:
+            self.project.video = path
+            self.set_dirty(True)
+        self.transport.set_video(path)
+        if not path:
+            self.preview.set_video_image(None)
+        self.video_label.setText(Path(path).name if path else "Kein Video")
+        self.video_label.setToolTip(path)
+        self._check_timer.start()
+        if path:
+            self.notify(f"Video: {Path(path).name}")
+
+    def _add_recent(self, path: str):
+        path = str(Path(path).resolve())
+        self.recent = [path] + [p for p in self.recent if p != path]
+        self.recent = self.recent[:10]
+        U.save_recent(self.recent)
+        self._rebuild_recent()
+
+    def _rebuild_recent(self):
+        self.recent_menu.clear()
+        if not self.recent:
+            a = self.recent_menu.addAction("(leer)")
+            a.setEnabled(False)
+            return
+        for p in self.recent:
+            self.recent_menu.addAction(p, lambda p=p: self.maybe_save() and self.open_path(p))
+
+    def autosave(self) -> Path | None:
+        if not self.dirty:
+            return None
+        try:
+            dst = U.autosave_path()
+            proj = copy.deepcopy(self.project)
+            M.save_project(proj, dst)
+            meta = {"path": self.path or "", "time": time.time()}
+            (dst.parent / "autosave.meta.json").write_text(json.dumps(meta), encoding="utf-8")
+            self.statusBar().showMessage(f"Automatisch gesichert ({time.strftime('%H:%M')})", 3000)
+            return dst
+        except Exception as exc:  # noqa: BLE001
+            self.statusBar().showMessage(f"Automatische Sicherung fehlgeschlagen: {exc}", 5000)
+            return None
+
+    def restore_autosave(self):
+        p = U.autosave_path()
+        if not p.exists():
+            QMessageBox.information(self, "Automatische Sicherung", "Es gibt keine automatische Sicherung.")
+            return
+        if not self.maybe_save():
+            return
+        when = time.strftime("%d.%m.%Y %H:%M", time.localtime(p.stat().st_mtime))
+        try:
+            proj = M.load_project(p)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "Wiederherstellen fehlgeschlagen", str(exc))
+            return
+        self.project = proj
+        try:
+            meta = json.loads((p.parent / "autosave.meta.json").read_text(encoding="utf-8"))
+            self.path = meta.get("path") or None
+        except Exception:  # noqa: BLE001
+            self.path = None
+        self._project_replaced()
+        self.set_dirty(True)
+        self.notify(f"Sicherung vom {when} wiederhergestellt – bitte speichern")
+
+    # ================================================================ Drag & Drop
+    def dragEnterEvent(self, ev):
+        if ev.mimeData().hasUrls():
+            ev.acceptProposedAction()
+
+    def dropEvent(self, ev):
+        for url in ev.mimeData().urls():
+            p = url.toLocalFile()
+            if p:
+                self.open_any(p)
+        ev.acceptProposedAction()
+
+    def open_any(self, p: str):
+        low = p.lower()
+        if low.endswith(U.VIDEO_EXTS):
+            self.set_video(p)
+        elif low.endswith(".csv") or (low.endswith(".json") and U.is_project_json(p)):
+            if self.maybe_save():
+                self.open_path(p)
+        elif low.endswith(U.TRANSCRIPT_EXTS + (".json",)):
+            self.import_transcript(p)
+        else:
+            self.notify(f"Unbekannter Dateityp: {Path(p).name}", error=True)
+
+    # ================================================================ Transkript
+    def import_transcript_dialog(self):
+        start = str(Path(self.path).parent) if self.path else ""
+        p, _ = QFileDialog.getOpenFileName(self, "Transkript importieren", start,
+                                           "Transkripte (*.json *.srt *.vtt *.txt);;Alle (*)")
+        if p:
+            self.import_transcript(p)
+
+    def import_transcript(self, path: str, show: bool = True):
+        from ..transcript import load_transcript
+        try:
+            segs = load_transcript(path)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "Transkript", f"{Path(path).name} konnte nicht gelesen werden:\n{exc}")
+            return None
+        if not segs:
+            QMessageBox.warning(self, "Transkript", "Das Transkript enthält keine Segmente.")
+            return None
+        self.segments = segs
+        self.notify(f"Transkript geladen: {len(segs)} Segmente")
+        if show:
+            self.show_transcript_suggestions()
+        return segs
+
+    def show_transcript_suggestions(self):
+        if not self.segments:
+            QMessageBox.information(self, "Vorschläge", "Erst ein Transkript importieren oder transkribieren.")
+            return
+        from ..transcript import suggest_events
+        try:
+            sugg = suggest_events(self.segments, self.project)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "Vorschläge", f"Vorschläge konnten nicht berechnet werden:\n{exc}")
+            return
+        self.show_suggestions(sugg, self.segments, "Vorschläge aus dem Transkript")
+
+    def make_suggestion_dialog(self, suggestions, segments=None, title="Vorschläge übernehmen"):
+        dlg = SuggestionDialog(self.project, suggestions, segments, self, title)
+        dlg.playRequested.connect(lambda t: (self.seek(t), self.transport.play()))
+        return dlg
+
+    def show_suggestions(self, suggestions, segments=None, title="Vorschläge übernehmen"):
+        dlg = self.make_suggestion_dialog(suggestions, segments, title)
+        if dlg.exec() == SuggestionDialog.DialogCode.Accepted:
+            self.apply_events(dlg.selected_events(), dlg.replace_mode())
+
+    def apply_events(self, events: list[Event], replace: bool):
+        events = [copy.deepcopy(e) for e in events]
+
+        def fn():
+            if replace:
+                self.project.events[:] = events
+            else:
+                self.project.events.extend(events)
+        self.modify("Vorschläge übernehmen", fn)
+        self.notify(f"{len(events)} Ereignisse {'übernommen (ersetzt)' if replace else 'hinzugefügt'}")
+
+    def transcribe_dialog(self):
+        from ..transcript import transcribe, transcription_available
+        if not transcription_available():
+            self._update_whisper_action()
+            QMessageBox.information(self, "Whisper", self.whisper_act.toolTip())
+            return
+        if not self.project.video or not os.path.exists(self.project.video):
+            QMessageBox.information(self, "Whisper", "Bitte zuerst ein Video wählen (Datei > Video wählen …).")
+            return
+        models = ["small", "base", "tiny", "medium", "large-v3"]
+        m, ok = QInputDialog.getItem(self, "Mit Whisper transkribieren",
+                                     "Modell (größer = genauer, aber langsamer):", models, 0, False)
+        if not ok:
+            return
+        video = self.project.video
+
+        def done(segs):
+            self.segments = list(segs or [])
+            if self.segments:
+                self.show_transcript_suggestions()
+            else:
+                QMessageBox.warning(self, "Whisper", "Kein Text erkannt.")
+        self.run_task("Transkription läuft …", lambda prog, canc: transcribe(video, m, prog, canc), done)
+
+    # ================================================================ KI
+    def copy_ai_prompt(self) -> str:
+        from ..ai_prompt import build_prompt
+        text = build_prompt(self.project, self.segments or None)
+        QApplication.clipboard().setText(text)
+        extra = ("" if self.segments else "\n\nHinweis: Es ist noch kein Transkript geladen – der Prompt enthält "
+                 "nur die Formatbeschreibung. Füge das Transkript selbst an oder importiere es vorher "
+                 "(Transkript > Transkript importieren …).")
+        self.info_box("Prompt kopiert",
+                      "Der Prompt liegt in der Zwischenablage. Füge ihn in ein Chat-KI-Tool ein und kopiere "
+                      "die JSON-Antwort zurück über „KI > KI-Antwort einfügen …“." + extra)
+        return text
+
+    def info_box(self, title: str, text: str):
+        QMessageBox.information(self, title, text)
+
+    def paste_ai_reply(self, text: str | None = None):
+        from ..ai_prompt import parse_ai_reply
+        from ..transcript import Suggestion
+        dlg = AiReplyDialog(self)
+        if text:
+            dlg.edit.setPlainText(text)
+        while True:
+            if dlg.exec() != AiReplyDialog.DialogCode.Accepted:
+                return
+            try:
+                events = parse_ai_reply(dlg.text(), self.project)
+            except ValueError as exc:
+                dlg.error.setText(str(exc))
+                continue
+            break
+        if not events:
+            QMessageBox.information(self, "KI-Antwort", "Die Antwort enthält keine Ereignisse.")
+            return
+        sugg = [Suggestion(e, 0.8, "KI-Antwort") for e in events]
+        self.show_suggestions(sugg, None, "Vorschläge aus der KI-Antwort")
+
+    # ================================================================ Export
+    def run_task(self, title, fn, on_success=None, on_error=None, show_dialog=True) -> TaskRunner:
+        def err(msg):
+            if on_error:
+                on_error(msg)
+            else:
+                QMessageBox.critical(self, title.rstrip(" …"), f"Fehlgeschlagen:\n{msg}")
+
+        runner = TaskRunner(self, title, fn, on_success, err, lambda: self.notify("Abgebrochen."),
+                            show_dialog=show_dialog)
+        self._runners.append(runner)
+        runner.finished.connect(lambda: self._runners.remove(runner) if runner in self._runners else None)
+        return runner.start()
+
+    def export_package_dialog(self):
+        start = str(Path(self.path).parent) if self.path else str(Path.home())
+        d = QFileDialog.getExistingDirectory(self, "Ordner für das Overlay-Paket wählen", start)
+        if not d:
+            return
+        if any(Path(d).iterdir()):
+            sub = Path(d) / "Overlays"
+            r = QMessageBox.question(self, "Overlay-Paket",
+                                     f"Der Ordner ist nicht leer. Paket in den Unterordner „{sub.name}“ schreiben?",
+                                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+                                     | QMessageBox.StandardButton.Cancel)
+            if r == QMessageBox.StandardButton.Cancel:
+                return
+            if r == QMessageBox.StandardButton.Yes:
+                d = str(sub)
+        self.start_package_export(d)
+
+    def start_package_export(self, out_dir: str, start: float | None = None, end: float | None = None,
+                             notify: bool = True, show_dialog: bool = True) -> TaskRunner:
+        from ..package import export_package
+        proj = copy.deepcopy(self.project)
+
+        def fn(prog, canc):
+            return export_package(proj, out_dir, prog, canc, start=start, end=end)
+        return self.run_task("Overlay-Paket wird erstellt …", fn,
+                             (lambda p: self._export_done("Overlay-Paket fertig", p, folder=True)) if notify
+                             else None, show_dialog=show_dialog)
+
+    def export_video_dialog(self):
+        base = Path(self.path).with_suffix("").with_suffix("") if self.path else Path.home() / "DiscoWars"
+        dur = self.transport.duration()
+        dlg = VideoExportDialog(str(base) + "_kontrolle.mp4", max(0.0, self.position() - 5),
+                                min(dur, self.position() + 25), self)
+        if dlg.exec() != VideoExportDialog.DialogCode.Accepted:
+            return
+        path, a, b = dlg.values()
+        self.start_video_export(path, a, b)
+
+    def start_video_export(self, path: str, start: float = 0.0, end: float | None = None,
+                           notify: bool = True, show_dialog: bool = True) -> TaskRunner:
+        from ..package import export_preview_video
+        proj = copy.deepcopy(self.project)
+        video = proj.video if proj.video and os.path.exists(proj.video) else None
+
+        def fn(prog, canc):
+            return export_preview_video(proj, path, video=video, start=start, end=end, progress=prog, cancel=canc)
+        return self.run_task("Kontrollvideo wird erstellt …", fn,
+                             (lambda p: self._export_done("Kontrollvideo fertig", p, folder=False)) if notify
+                             else None, show_dialog=show_dialog)
+
+    def _export_done(self, title: str, path, folder: bool):
+        path = Path(path)
+        box = QMessageBox(self)
+        box.setWindowTitle(title)
+        box.setIcon(QMessageBox.Icon.Information)
+        box.setText(f"{title}:\n{path}")
+        open_btn = box.addButton("Ordner öffnen", QMessageBox.ButtonRole.ActionRole)
+        play_btn = None if folder else box.addButton("Video öffnen", QMessageBox.ButtonRole.ActionRole)
+        box.addButton(QMessageBox.StandardButton.Close)
+        box.exec()
+        if box.clickedButton() is open_btn:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path if folder else path.parent)))
+        elif play_btn is not None and box.clickedButton() is play_btn:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+    # ================================================================ Schließen
+    def closeEvent(self, ev):
+        if self._runners:
+            r = QMessageBox.question(self, "Beenden", "Ein Export/eine Transkription läuft noch. Abbrechen und "
+                                     "beenden?")
+            if r != QMessageBox.StandardButton.Yes:
+                ev.ignore()
+                return
+            for rn in list(self._runners):
+                rn.thread.cancel()
+                rn.thread.wait(10000)
+        if not self.maybe_save():
+            ev.ignore()
+            return
+        if not self.dirty:
+            try:
+                U.autosave_path().unlink(missing_ok=True)
+            except OSError:
+                pass
+        app = QApplication.instance()
+        if app is not None:
+            app.removeEventFilter(self)
+        self.transport.stop()
+        ev.accept()

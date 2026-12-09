@@ -1,0 +1,32 @@
+zeit;typ;produkt;person;punkte;text;zitat
+0.0;test;1;;;;Okay, fangen wir mal an hier auf eurer linken Seite mit Nummer 1.
+29.3;punkte;1;A;6;;Sechs.
+30.92;punkte;1;B;5;;Ich hab mit einer Fünf
+43.5;test;2;;;;Fahren wir fort mit Nummer 2.
+67.76;punkte;2;B;6;;Ich gebe da eine Sechs, also ich finde den minimal besser
+75.02;punkte;2;A;7;;dann gebe ich den eine Sieben.
+75.9;test;3;;;;Okay, fangen wir mal fort zu Nummer 3
+118.22;punkte;3;A;6;;Also ich bin da auch bei einer 6 wieder.
+120.58;punkte;3;B;6;;Ich bin tatsächlich auch bei einer 6.
+130.2;test;4;;;;Nummer 4.
+155.7;punkte;4;A;6;;Ich bin da auch wieder bei einer 6.
+157.24;punkte;4;B;5;;Da gehe ich auch wieder auf eine 5, genau wie beim ersten.
+164.4;test;5;;;;Nummer 5.
+205.76;punkte;5;A;7;;Ich gebe dem auch wieder eine 7.
+222.9;punkte;5;B;7;;Ich gebe dem eine 7.
+228.0;test;6;;;;(Wechsel nach dem Anstoßen, keine Ansage)
+263.6;punkte;6;B;4;;aber das ist für mich eine Vier.
+265.98;punkte;6;A;4;;Ich würde dem auch eine Vier geben.
+271.3;test;7;;;;Okay, probieren wir mal den Letzten
+308.39;punkte;7;B;8;;Also ich glaube, dem gebe ich tatsächlich eine Acht.
+310.33;punkte;7;A;7;;Ich gebe dem eine Sieben.
+338.45;punkte;7;B;7;;Boah, ich glaube ich muss auch auf eine Sieben runter (Korrektur)
+342.6;ende;;;;;Ihr wollt wahrscheinlich die Auflösung haben
+348.49;aufloesung;1;;;Aldi;Nummer eins ist Aldi.
+350.23;aufloesung;2;;;Lidl;Der nächste ist Lidl.
+364.65;aufloesung;3;;;Kaufland;Die drei von euch aus ist Kaufland
+366.83;aufloesung;4;;;Netto;dann ist der nächste Netto.
+369.05;aufloesung;5;;;Rewe;Die Nummer fünf ist Rewe.
+391.01;aufloesung;6;;;Edeka;Danach kommt Edeka.
+402.55;aufloesung;7;;;Marke;Und zuletzt die Marke.
+415.9;tabelle;;;;;Endstand (Am schlechtesten habt ihr bewertet den Edeka …)
