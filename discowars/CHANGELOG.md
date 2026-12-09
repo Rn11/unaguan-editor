@@ -1,5 +1,8 @@
 # Änderungen – DiscoWars Overlay-Editor
 
+Jeder Abschnitt `## <Version>` wird Release-Notiz und (gekürzt) Discord-Nachricht. Erster Satz
+jedes Punkts: was neu ist und kurz, wie es geht.
+
 ## 0.1.0
 
 Erste Version des Overlay-Editors für DiscoWars (Discounter Wars).

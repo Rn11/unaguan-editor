@@ -1,8 +1,8 @@
-# Einmaliger Test der Discord-Benachrichtigung (läuft nur, wenn sich diese Datei im PR ändert).
+# Test der Discord-Benachrichtigung, nur von Hand (Actions › Discord-Test › Run workflow).
+# Läuft absichtlich nicht mehr bei PRs, damit im Discord keine Testnachrichten auftauchen.
+# Schickt die Nachricht, die das letzte CS2-Clipper-Release erzeugt hätte, ohne Erwähnung.
 name: Discord-Test
 on:
-  pull_request:
-    paths: [".github/workflows/discord-test.yml", "scripts/discord_notify.sh"]
   workflow_dispatch:
 jobs:
   notify:
@@ -11,4 +11,11 @@ jobs:
       - uses: actions/checkout@v4
       - env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-        run: scripts/discord_notify.sh "Testnachricht von CS2 Clipper CI (Run ${{ github.run_id }}). Wenn du das liest, klappt die Release-Benachrichtigung."
+          DISCORD_MENTION: "0"
+        run: |
+          v=$(python3 scripts/release_notes.py --list | head -1)
+          base="https://github.com/${{ github.repository }}/releases"
+          { echo "*(Test der Release-Benachrichtigung, so sieht sie beim nächsten Release aus)*"; echo
+            python3 scripts/discord_message.py CHANGELOG.md "$v" "CS2 Clipper" \
+              "${base}/download/v${v}/CS2Clipper-Setup-${v}.exe" "${base}/tag/v${v}"; } > discord.md
+          scripts/discord_notify.sh --file discord.md

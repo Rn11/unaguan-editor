@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 FOOTER = """
 ---
-**Download:** `CS2Clipper-Setup-{v}.exe` herunterladen und ausführen (installiert ohne Adminrechte).
+**Download:** `CS2Clipper-Setup-{v}.exe` herunterladen und ausführen (installiert nach C:\\Program Files, fragt nach Adminrechten).
 Alternativ `CS2Clipper-{v}-win64.zip` entpacken und `CS2Clipper.exe` starten. ffmpeg ist enthalten.
 """
 

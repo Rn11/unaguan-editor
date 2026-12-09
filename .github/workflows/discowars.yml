@@ -129,3 +129,17 @@ jobs:
             gh release create "$tag" out/* --target "${{ github.sha }}" \
               --title "DiscoWars Overlay-Editor $v" --notes-file notes.md --prerelease --latest=false
           fi
+      - name: Discord benachrichtigen (ohne Erwähnung)
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          DISCORD_MENTION: "0"
+        run: |
+          v="${{ needs.build.outputs.version }}"
+          tag="discowars-v$v"
+          setup=$(cd out && ls DiscoWars-Setup-*.exe)
+          base="https://github.com/${{ github.repository }}/releases"
+          # Erklärt, was neu ist (aus discowars/CHANGELOG.md, auf Discord-Länge gekürzt), plus Download-Link
+          python3 scripts/discord_message.py discowars/CHANGELOG.md "$v" "DiscoWars Overlay-Editor" \
+            "${base}/download/${tag}/${setup}" "${base}/tag/${tag}" > discord.md
+          cat discord.md
+          scripts/discord_notify.sh --file discord.md
