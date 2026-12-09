@@ -11,6 +11,7 @@ import io
 import json
 import math
 import os
+import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -27,6 +28,70 @@ FILE_VERSION = 1
 CSV_HEADER = ["zeit", "typ", "produkt", "person", "punkte", "text", "zitat"]
 
 DEFAULT_LAYERS = {"tabelle": True, "jetzt_im_test": True, "produktleiste": True}
+
+#: Größte erlaubte Ereigniszeit (Sekunden). Größere Werte sind Tippfehler/Datenmüll
+#: und würden Zeitleiste und Export sprengen.
+MAX_TIME = 100 * 3600.0
+#: Größte erlaubte Produktnummer (eine Folge hat nie mehr Produkte).
+MAX_PRODUCT = 999
+#: Projektdateien sind wenige KB groß; alles über dieser Grenze ist sicher keine.
+MAX_FILE_BYTES = 50 * 1024 * 1024
+
+#: Erlaubte Bereiche der Projekt-Zahlen (gleich wie in Vorlagen): Feld -> (Typ, min, max, Bezeichnung)
+NUMBER_LIMITS = {
+    "product_count": (int, 1, 99, "Produktanzahl"),
+    "width": (int, 16, 16384, "Bildbreite"),
+    "height": (int, 16, 16384, "Bildhöhe"),
+    "fps": (float, 1.0, 1000.0, "Bildrate"),
+    "table_seconds": (float, 0.1, 3600.0, "Endstand-Dauer"),
+}
+
+
+def checked_number(value, typ, lo, hi, label: str):
+    """Zahl aus JSON prüfen: Typ, endlich, im Bereich. Fehler -> ValueError (deutsch)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise ValueError(f"{label} muss eine Zahl sein, gefunden: {_short(value)}")
+    try:
+        x = float(str(value).strip().replace(",", ".")) if isinstance(value, str) else float(value)
+    except (ValueError, OverflowError):
+        raise ValueError(f"{label} muss eine Zahl sein, gefunden: {_short(value)}") from None
+    if not math.isfinite(x) or not lo <= x <= hi:
+        raise ValueError(f"{label} {_short(value)} liegt außerhalb des erlaubten Bereichs ({lo:g} bis {hi:g})")
+    if typ is int:
+        if not x.is_integer():
+            raise ValueError(f"{label} muss eine ganze Zahl sein, gefunden: {_short(value)}")
+        return int(x)
+    return x
+
+
+def clean_text(s: str) -> str:
+    """Einzelne UTF-16-Ersatzzeichen (aus kaputten Dateien/Zwischenablage) ersetzen,
+    sonst scheitern Speichern und Zeichnen an „surrogates not allowed“."""
+    try:
+        s.encode("utf-8")
+        return s
+    except UnicodeEncodeError:
+        return s.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+
+def sanitize(obj, _depth: int = 0):
+    """Eingelesene JSON-Daten bereinigen: Texte reparieren, Unendlich/NaN -> None, zu tiefe Verschachtelung kappen."""
+    if isinstance(obj, str):
+        return clean_text(obj)
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if _depth > 40:
+        return None
+    if isinstance(obj, dict):
+        return {clean_text(str(k)): sanitize(v, _depth + 1) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [sanitize(v, _depth + 1) for v in obj]
+    return obj
+
+
+def _short(v, n: int = 40) -> str:
+    s = repr(v)
+    return s if len(s) <= n else s[:n] + "…"
 
 
 @dataclass
@@ -79,10 +144,16 @@ class Project:
 
     def product_label(self, n: int | None) -> str:
         """Anzeige eines Produkts vor der Auflösung, z. B. ``"Nr. 3"``."""
-        try:
-            return self.blind_label.format(n=n)
-        except (KeyError, IndexError, ValueError):
-            return f"Nr. {n}"
+        label = str(self.blind_label)
+        # riesige Breitenangaben wie "{n:>99999999}" würden Speicher und Darstellung sprengen
+        if not re.search(r"\{[^}]*\d{3,}[^}]*\}", label):
+            try:
+                out = label.format(n=n)
+                if len(out) <= 200:
+                    return out
+            except Exception:  # noqa: BLE001 – beliebiger Formatfehler im Benutzertext
+                pass
+        return f"Nr. {n}"
 
     def sorted_events(self) -> list[Event]:
         """Ereignisse nach Zeit (stabil: bei gleicher Zeit zählt die Reihenfolge)."""
@@ -96,17 +167,20 @@ class Project:
     @classmethod
     def from_dict(cls, d: dict) -> "Project":
         if d.get("format") not in (None, FILE_FORMAT):
-            raise ValueError(f"Keine Punktetabelle-Datei (format={d.get('format')!r})")
+            raise ValueError(f"Keine Punktetabelle-Datei (format={_short(d.get('format'))})")
         p = cls()
+        # Ereignis-Zeiten/Punkte erst prüfen (Unendlich dort = Fehler statt stillem None)
+        raw_events = d.get("events")
+        d = sanitize({k: v for k, v in d.items() if k != "events"})
+        if isinstance(raw_events, list):
+            d["events"] = [{k: (clean_text(v) if isinstance(v, str) else v) for k, v in x.items()}
+                           if isinstance(x, dict) else x for x in raw_events]
         for k in ("title", "blind_label", "style", "video"):
             if k in d and d[k] is not None:
                 setattr(p, k, str(d[k]))
-        for k in ("product_count", "width", "height"):
+        for k, (typ, lo, hi, label) in NUMBER_LIMITS.items():
             if k in d and d[k] is not None:
-                setattr(p, k, int(d[k]))
-        for k in ("fps", "table_seconds"):
-            if k in d and d[k] is not None:
-                setattr(p, k, float(d[k]))
+                setattr(p, k, checked_number(d[k], typ, lo, hi, label))
         if isinstance(d.get("transcript"), list):
             p.transcript = [x for x in d["transcript"] if isinstance(x, dict)]
         if isinstance(d.get("ai"), dict):
@@ -117,7 +191,7 @@ class Project:
             p.layers = {**DEFAULT_LAYERS, **{k: bool(v) for k, v in d["layers"].items()}}
         if isinstance(d.get("persons"), list):
             try:
-                p.persons = [Person(str(x["key"]), str(x.get("name", x["key"]))) for x in d["persons"]]
+                p.persons = [Person(str(x["key"]), str(x.get("name") or x["key"])) for x in d["persons"]]
             except (KeyError, TypeError, AttributeError) as exc:
                 raise ValueError(f"Personen-Liste ist fehlerhaft ({_reason(exc)}).") from None
         if isinstance(d.get("events"), list):
@@ -145,18 +219,48 @@ def _norm_points(v):
         return None
     if isinstance(v, str):
         v = float(v.strip().replace(",", "."))
-    if isinstance(v, float) and v.is_integer():
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        raise ValueError(f"Punkte ungültig: {_short(v)}")
+    try:
+        v = float(v) if isinstance(v, int) and abs(v) > 10**6 else v
+    except OverflowError:
+        v = math.inf
+    if isinstance(v, float) and not math.isfinite(v):
+        raise ValueError(f"Punkte ungültig: {_short(v)}")
+    if isinstance(v, float) and v.is_integer() and abs(v) < 10**15:
         return int(v)
-    if isinstance(v, (int, float)):
-        return v
-    raise ValueError(f"Punkte ungültig: {v!r}")
+    return v
 
 
 def _event_from_dict(x: dict) -> Event:
+    if not isinstance(x, dict):
+        raise ValueError("kein Objekt")
+    t = x["t"]
+    if isinstance(t, bool) or not isinstance(t, (int, float, str)):
+        raise ValueError(f"Zeit {_short(t)} ist keine Zahl")
+    try:
+        t = float(t)
+    except OverflowError:
+        t = math.inf
+    if not math.isfinite(t) or abs(t) > MAX_TIME:
+        raise ValueError(f"Zeit {_short(x['t'])} ist ungültig")
     prod = x.get("product")
-    return Event(t=float(x["t"]), kind=str(x["kind"]),
-                 product=None if prod in (None, "") else int(prod),
-                 person=x.get("person") or None,
+    if prod in (None, ""):
+        prod = None
+    else:
+        if isinstance(prod, bool) or not isinstance(prod, (int, float, str)):
+            raise ValueError(f"Produktnummer {_short(prod)} ist keine Zahl")
+        try:
+            pf = float(prod)
+        except OverflowError:
+            pf = math.inf
+        if not math.isfinite(pf) or not pf.is_integer() or abs(pf) > MAX_PRODUCT:
+            raise ValueError(f"Produktnummer {_short(prod)} ist ungültig")
+        prod = int(pf)
+    person = x.get("person")
+    return Event(t=t, kind=str(x["kind"]),
+                 product=prod,
+                 person=str(person).strip() or None if person not in (None, "") else None,
                  points=_norm_points(x.get("points")),
                  text=str(x.get("text") or ""), quote=str(x.get("quote") or ""))
 
@@ -173,16 +277,52 @@ def format_points(v) -> str:
 
 
 # ---------------------------------------------------------------- Laden/Speichern
+def decode_text(raw: bytes, fallback: str | None = "cp1252") -> str:
+    """Bytes einer Textdatei -> str.
+
+    Erkennt UTF-8 (mit/ohne BOM) und UTF-16/32 mit BOM (Windows-Editor „Unicode“,
+    Excel „Unicode-Text“). Sonst ``fallback`` (Standard cp1252 = ANSI unter Windows);
+    ``fallback=None`` -> ValueError. Binärdateien (Nullbytes) -> ValueError.
+    """
+    for bom, enc in ((b"\xef\xbb\xbf", "utf-8-sig"), (b"\xff\xfe\x00\x00", "utf-32"), (b"\x00\x00\xfe\xff", "utf-32"),
+                     (b"\xff\xfe", "utf-16"), (b"\xfe\xff", "utf-16")):
+        if raw.startswith(bom):
+            try:
+                text = raw.decode(enc)
+            except UnicodeDecodeError:
+                raise ValueError("Die Datei ist beschädigt (ungültige Zeichen).") from None
+            break
+    else:
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            if fallback is None:
+                raise ValueError("Die Datei ist keine Textdatei im UTF-8-Format.") from None
+            text = raw.decode(fallback, errors="replace")
+    if "\x00" in text:
+        raise ValueError("Die Datei ist keine Textdatei (enthält Binärdaten).")
+    return text
+
+
 def load_project(path) -> Project:
     """Lädt ein Projekt. Kaputte/fremde Dateien -> ValueError mit deutscher Meldung."""
-    with open(path, encoding="utf-8-sig") as f:
-        try:
-            d = json.load(f)
-        except json.JSONDecodeError as exc:
-            raise ValueError(f"Die Datei ist beschädigt oder keine Projektdatei "
-                             f"(Fehler in Zeile {exc.lineno}, Spalte {exc.colno}).") from None
-        except UnicodeDecodeError:
-            raise ValueError("Die Datei ist keine Projektdatei (kein Text im UTF-8-Format).") from None
+    with open(path, "rb") as f:
+        raw = f.read(MAX_FILE_BYTES + 1)
+    if len(raw) > MAX_FILE_BYTES:
+        raise ValueError("Die Datei ist zu groß für eine Projektdatei (über 50 MB).")
+    if not raw.strip():
+        raise ValueError("Die Datei ist leer.")
+    try:
+        text = decode_text(raw, fallback=None)
+    except ValueError as exc:
+        raise ValueError(f"Die Datei ist keine Projektdatei ({str(exc).rstrip('.')}).") from None
+    try:
+        d = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Die Datei ist beschädigt oder keine Projektdatei "
+                         f"(Fehler in Zeile {exc.lineno}, Spalte {exc.colno}).") from None
+    except RecursionError:
+        raise ValueError("Die Datei ist beschädigt (zu tief verschachtelt).") from None
     if not isinstance(d, dict):
         raise ValueError("Die Datei ist keine DiscoWars-Projektdatei.")
     try:
@@ -213,10 +353,8 @@ def import_csv(path) -> list[Event]:
     """Liest das alte ``wertungen.csv`` (Semikolon, UTF-8). Fehler -> ValueError mit Zeilennummer."""
     events: list[Event] = []
     raw = Path(path).read_bytes()
-    try:
-        text = raw.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        text = raw.decode("cp1252", errors="replace")   # Excel unter Windows: „CSV (Trennzeichen-getrennt)“
+    # Excel unter Windows: „CSV (Trennzeichen-getrennt)“ = cp1252, „Unicode-Text“ = UTF-16 mit Tabs
+    text = decode_text(raw)
     first = text.split("\n", 1)[0]
     delim = ";" if ";" in first else ("," if "," in first else ("\t" if "\t" in first else ";"))
     with io.StringIO(text, newline="") as f:
@@ -235,9 +373,13 @@ def import_csv(path) -> list[Event]:
                 raise ValueError(f"Zeile {ln}: unbekannter Typ „{typ}“ (erlaubt: {', '.join(EVENT_KINDS)})")
             try:
                 t = float(zeit.replace(",", "."))
+                if not math.isfinite(t) or abs(t) > MAX_TIME:
+                    raise ValueError(f"Zeit „{zeit[:30]}“ ist ungültig")
                 prod = (r.get("produkt") or "").strip()
-                if prod and not prod.isdigit():
-                    raise ValueError(f"Produktnummer „{prod}“ ist keine ganze Zahl")
+                if prod and not (prod.isascii() and prod.isdigit()):
+                    raise ValueError(f"Produktnummer „{prod[:30]}“ ist keine ganze Zahl")
+                if prod and len(prod) > 3:
+                    raise ValueError(f"Produktnummer „{prod[:30]}“ ist zu groß")
                 events.append(Event(
                     t=t, kind=typ, product=int(prod) if prod else None,
                     person=(r.get("person") or "").strip() or None,
@@ -294,7 +436,7 @@ _duration_cache: dict[tuple, float | None] = {}
 def _video_duration(path: str) -> float | None:
     try:
         st = os.stat(path)
-    except OSError:
+    except (OSError, ValueError):     # ValueError: Pfad mit Nullzeichen o. Ä.
         return None
     key = (path, st.st_mtime, st.st_size)
     if key not in _duration_cache:
@@ -307,6 +449,8 @@ def _video_duration(path: str) -> float | None:
 
 
 def _tc(t: float) -> str:
+    if not math.isfinite(t):
+        return "?:??"
     m, s = divmod(max(0.0, t), 60)
     return f"{int(m)}:{s:04.1f}"
 
@@ -326,6 +470,9 @@ def check(project: Project, duration: float | None = None) -> list[str]:
     if project.product_count < 1:
         w.append("Produktanzahl muss mindestens 1 sein.")
     n = project.product_count
+    if n > 99:
+        w.append(f"Produktanzahl {n} ist unrealistisch groß (höchstens 99).")
+        n = 99
     label = project.product_label
     name = project.person_name
 

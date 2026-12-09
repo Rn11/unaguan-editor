@@ -197,7 +197,8 @@ class PromptTemplate:
             raise ValueError("Keine Prompt-Vorlage (format fehlt oder falsch).")
         t = cls(str(d.get("name") or "Eigene Vorlage"), [])
         seen = set()
-        for x in d.get("blocks") or []:
+        blocks = d.get("blocks")
+        for x in blocks if isinstance(blocks, list) else []:
             if not isinstance(x, dict) or not x.get("id"):
                 continue
             bid = str(x["id"])
@@ -443,10 +444,19 @@ def save_template(template: PromptTemplate, directory) -> Path:
 
 
 def load_template(path) -> PromptTemplate:
+    from .model import decode_text
+    name = Path(path).name
     try:
-        d = json.loads(Path(path).read_text(encoding="utf-8-sig"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
-        raise ValueError(f"Prompt-Vorlage nicht lesbar: {e}") from None
+        d = json.loads(decode_text(Path(path).read_bytes(), fallback=None))
+    except OSError as e:
+        raise ValueError(f"Prompt-Vorlage {name} nicht lesbar: {e.strerror or e}") from None
+    except json.JSONDecodeError as e:
+        raise ValueError(f"Prompt-Vorlage {name} ist beschädigt (Fehler in Zeile {e.lineno}, "
+                         f"Spalte {e.colno}).") from None
+    except RecursionError:
+        raise ValueError(f"Prompt-Vorlage {name} ist beschädigt (zu tief verschachtelt).") from None
+    except ValueError as e:
+        raise ValueError(f"Prompt-Vorlage {name}: {e}") from None
     return PromptTemplate.from_dict(d)
 
 

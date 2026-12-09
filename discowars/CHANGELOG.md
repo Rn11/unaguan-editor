@@ -3,6 +3,14 @@
 Jeder Abschnitt `## <Version>` wird Release-Notiz und (gekürzt) Discord-Nachricht. Erster Satz
 jedes Punkts: was neu ist und kurz, wie es geht.
 
+## Unveröffentlicht
+
+Robuster bei kaputten oder unsinnigen Eingaben – Fehler werden verständlich auf Deutsch gemeldet statt das Programm abstürzen oder hängen zu lassen.
+
+- **Kaputte Projektdateien:** Beschädigte, leere, fremde oder unsinnige Dateien (z. B. 1 Milliarde Produkte, Bildgröße 0, Zeit „unendlich“) werden beim Öffnen mit einer klaren Meldung abgelehnt; vorher konnte der Editor dabei hängen bleiben oder abstürzen. Dateien im Format „Unicode“ (UTF-16, z. B. aus dem Windows-Editor oder Excel „Unicode-Text“) lassen sich jetzt öffnen.
+- **KI-Antworten und Text-Editor:** Riesige Zahlen, „unendlich“ oder „NaN“ in einer KI-Antwort oder im Text-Editor ergeben jetzt eine Fehlerzeile statt eines Absturzes. Ebenso eine Produktbezeichnung wie `{n.x}` oder mit riesiger Breite.
+- **Kontrollvideo mit kaputtem Video:** Ist das Video beschädigt, unvollständig oder kein Video, sagt der Editor das direkt und hinterlässt keine leere MP4 mehr. Volle Platte und fehlende Schreibrechte werden als solche gemeldet.
+
 ## 0.3.0
 
 Die KI liefert jetzt auch das Transkript – als SRT-Untertitel-Datei.

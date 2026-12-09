@@ -264,6 +264,24 @@ def _rate(fps: float) -> str:
     return f"{fps:g}"
 
 
+def explain_ffmpeg_error(stderr: str) -> str:
+    """ffmpeg-Fehlerausgabe -> verständliche deutsche Meldung (mit den letzten Zeilen als Detail)."""
+    low = stderr.lower()
+    detail = "\n".join(stderr.strip().splitlines()[-3:])[-400:]
+    if "no space left" in low or "disk full" in low:
+        head = "Der Datenträger ist voll. Bitte Platz schaffen oder einen anderen Speicherort wählen."
+    elif "permission denied" in low or "access is denied" in low:
+        head = ("Keine Berechtigung, die Datei zu schreiben. Bitte einen anderen Ordner wählen oder die Datei "
+                "schließen, falls sie gerade in einem Player geöffnet ist.")
+    elif "invalid data found" in low or "moov atom not found" in low or "could not find codec" in low:
+        head = "Das Video ist beschädigt oder hat ein nicht unterstütztes Format."
+    elif "no such file" in low:
+        head = "Eine Datei wurde nicht gefunden (Video verschoben oder Laufwerk getrennt?)."
+    else:
+        head = "Das Kontrollvideo konnte nicht erstellt werden (ffmpeg-Fehler)."
+    return head + (f"\n\nDetails:\n{detail}" if detail else "")
+
+
 def export_preview_video(project: Project, out_path, video=None, start: float = 0.0, end: float | None = None,
                          progress: Progress | None = None, cancel: Cancel | None = None) -> Path:
     """MP4 (H.264) mit Overlay über dem Video (ohne Video: grauer Hintergrund) zur Kontrolle.
@@ -280,20 +298,25 @@ def export_preview_video(project: Project, out_path, video=None, start: float = 
         raise FileNotFoundError(f"Video nicht gefunden: {video}")
     st = R.state(project)
     has_audio = False
-    if end is None:
-        dur = None
-        if video:
-            info = probe(video)
-            if info:
-                dur, has_audio = info.duration, info.audio_streams > 0
-        end = dur if dur else st.tl.last_t + 20
-    elif video:
+    info = None
+    if video:
         info = probe(video)
-        has_audio = bool(info and info.audio_streams > 0)
+        if info is None or not info.video_codec:
+            raise ValueError(f"Das Video „{Path(video).name}“ lässt sich nicht lesen (beschädigt, unvollständig "
+                             "oder kein Videoformat). Für ein Kontrollvideo ohne Hintergrund das Video im "
+                             "Projekt entfernen.")
+        has_audio = info.audio_streams > 0
+    if end is None:
+        dur = info.duration if info else None
+        end = dur if dur else st.tl.last_t + 20
     start = max(0.0, float(start))
+    end = float(end)
+    if not (math.isfinite(start) and math.isfinite(end)):
+        raise ValueError("Start oder Ende ist ungültig")
     if end <= start:
         raise ValueError("Ende muss nach dem Start liegen")
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    existed = out_path.exists()
     with open(out_path, "ab"):      # Schreibrechte/gesperrte Datei früh und verständlich melden
         pass
     fps = float(project.fps)
@@ -340,7 +363,12 @@ def export_preview_video(project: Project, out_path, video=None, start: float = 
     if rc != 0:
         err.seek(0)
         msg = err.read().decode("utf-8", "replace").strip()
-        raise RuntimeError(f"ffmpeg ist fehlgeschlagen: {msg[-800:]}")
+        if not existed or out_path.stat().st_size == 0:
+            try:
+                out_path.unlink()          # halbe/leere Datei nicht liegen lassen
+            except OSError:
+                pass
+        raise RuntimeError(explain_ffmpeg_error(msg))
     if progress:
         progress(n, n, "fertig")
     return out_path

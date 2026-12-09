@@ -12,6 +12,7 @@ wenn das Paket installiert ist (:func:`transcription_available`).
 from __future__ import annotations
 
 import json
+import math
 import re
 import subprocess
 import unicodedata
@@ -84,13 +85,12 @@ def _make_event(**kw):
 # ---------------------------------------------------------------------------
 
 def _read_text(path: Path) -> str:
+    from .model import decode_text
     data = path.read_bytes()
-    for enc in ("utf-8-sig", "cp1252"):
-        try:
-            return data.decode(enc)
-        except UnicodeDecodeError:
-            continue
-    return data.decode("latin-1")
+    try:
+        return decode_text(data)
+    except ValueError as exc:
+        raise ValueError(f"{path.name}: {exc}") from None
 
 
 _TS = r"(?:(\d+):)?(\d{1,2}):(\d{2})(?:[.,](\d{1,3}))?"
@@ -128,18 +128,23 @@ def _clean(text: str) -> str:
 def _from_json(data: Any) -> list[Segment]:
     if isinstance(data, dict):
         data = data.get("segments") or data.get("chunks") or []
+    if not isinstance(data, list):
+        return []
     segs: list[Segment] = []
-    for item in data or []:
+    for item in data:
         if not isinstance(item, dict):
             continue
         try:
             start = float(item.get("start", item.get("s", 0.0)))
             end = float(item.get("end", item.get("e", start)))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not (math.isfinite(start) and math.isfinite(end)) or start < 0:
             continue
         text = str(item.get("text", "") or "")
         words = []
-        for w in item.get("words") or []:
+        ws_raw = item.get("words")
+        for w in ws_raw if isinstance(ws_raw, list) else []:
             if isinstance(w, (list, tuple)) and len(w) >= 3:   # kompakt: [start, ende, wort]
                 w = {"s": w[0], "e": w[1], "w": w[2]}
             if not isinstance(w, dict):
@@ -150,9 +155,11 @@ def _from_json(data: Any) -> list[Segment]:
             if wt is None or ws is None:
                 continue
             try:
-                words.append((float(ws), float(we if we is not None else ws), str(wt).strip()))
-            except (TypeError, ValueError):
+                wa, wb = float(ws), float(we if we is not None else ws)
+            except (TypeError, ValueError, OverflowError):
                 continue
+            if math.isfinite(wa) and math.isfinite(wb):
+                words.append((wa, wb, str(wt).strip()))
         speaker = str(item.get("speaker", "") or "")
         if not text and words:
             text = " ".join(w[2] for w in words)
@@ -219,11 +226,14 @@ def parse_transcript_text(text: str, fmt: str = "") -> list[Segment]:
     fmt = fmt.lower().lstrip(".")
     stripped = text.lstrip("﻿ \t\r\n")
     if fmt == "json":
-        return _from_json(json.loads(stripped))
+        try:
+            return _from_json(json.loads(stripped))
+        except RecursionError:
+            raise ValueError("kein gültiges JSON-Transkript (zu tief verschachtelt)") from None
     if not fmt and stripped[:1] in "[{":
         try:
             return _from_json(json.loads(stripped))
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, RecursionError):
             pass  # z. B. TXT mit "[00:01:23] Text"
     if fmt == "txt":
         return _from_txt(text)
@@ -259,11 +269,13 @@ def segments_to_dicts(segments) -> list[dict]:
 
 def segments_from_dicts(items) -> list[Segment]:
     out = []
-    for d in items or []:
+    for d in items if isinstance(items, list) else []:
         try:
-            out.append(Segment(float(d["start"]), float(d.get("end", d["start"])), str(d.get("text", "")),
-                               str(d.get("speaker", "") or "")))
-        except (KeyError, TypeError, ValueError):
+            a, b = float(d["start"]), float(d.get("end", d["start"]))
+            if not (math.isfinite(a) and math.isfinite(b)):
+                continue
+            out.append(Segment(a, b, str(d.get("text", "")), str(d.get("speaker", "") or "")))
+        except (KeyError, TypeError, ValueError, OverflowError, AttributeError):
             continue
     return out
 
@@ -277,7 +289,10 @@ def load_transcript(path) -> list[Segment]:
     try:
         segs = parse_transcript_text(text, fmt)
     except json.JSONDecodeError as exc:
-        raise ValueError(f"{p.name}: kein gültiges JSON-Transkript ({exc})") from exc
+        raise ValueError(f"{p.name}: kein gültiges JSON-Transkript (Fehler in Zeile {exc.lineno}, "
+                         f"Spalte {exc.colno}).") from None
+    except RecursionError:
+        raise ValueError(f"{p.name}: kein gültiges JSON-Transkript (zu tief verschachtelt).") from None
     segs.sort(key=lambda s: s.start)
     return segs
 
