@@ -50,15 +50,30 @@ gleiche Bilder, jedes Mal.
    darum bleibt der Bestätigungsschritt. Transkribieren kann der Editor selbst, wenn
    `faster-whisper` installiert ist, sonst nimmt er ein fertiges Transkript (z. B. aus
    VEGAS, Premiere, YouTube-Untertiteln oder Whisper).
-3. **KI liefert nur die Daten (Max' Idee).** Menü *KI › Prompt für KI kopieren* legt einen
-   fertigen Prompt mit Format-Beschreibung und Transkript in die Zwischenablage. Den in
-   ChatGPT/Claude/Gemini einfügen, die JSON-Antwort per *KI › KI-Antwort einfügen…* zurück,
-   prüfen, übernehmen. Die KI macht also nur das „dynamische Element“ (wer gibt wann wie
-   viele Punkte); Gestaltung und Rendern bleiben im Programm. Kostet einen Chat, keinen
-   API-Schlüssel.
+3. **KI liefert eine Vorgabe (Max' Idee, seit 0.2.0 ausgebaut).** Der Reiter *KI* baut mit
+   dem Prompt-Baukasten (Säulen Rolle, Aufgabe, Kontext, Ausgabeformat, Grenzen + Two-Shot-
+   und Negativ-Beispiele + Selbstprüfung, speicherbar als Vorlage, eingebaut der
+   „Universalprompt“) einen einheitlichen Auftrag: die KI bekommt das Transkript **oder das Video selbst**
+   (KI mit Videoverständnis, z. B. Gemini), dazu freien Kontext vom Cutter und auf Wunsch
+   die bisherige Liste zum Prüfen/Ergänzen. Sie antwortet mit einer *Vorgabe* – Ereignisse
+   plus Projektangaben (Titel, Personen, Produktanzahl, Stil), je Ereignis mit Sicherheit
+   und Begründung – als JSON, XML oder Text. *KI › KI-Antwort einfügen…* erkennt das Format,
+   der Prüfdialog zeigt alles zum Abhaken. Die KI macht also nur das „dynamische Element“;
+   Gestaltung und Rendern bleiben im Programm. Kostet einen Chat, keinen API-Schlüssel.
 
-Alle drei Wege landen in derselben Ereignistabelle; mischen ist erlaubt (z. B. Vorschläge
+Alle drei Wege landen in derselben Ereignisliste; mischen ist erlaubt (z. B. Vorschläge
 übernehmen, dann zwei Zeiten per Hand korrigieren).
+
+## Nachbearbeiten wie in einem Editor
+
+Dieselbe Liste ist dreifach bearbeitbar, alles mit Rückgängig und Live-Vorschau:
+
+- **Tabelle** – Zelle für Zelle.
+- **Text-Editor** – die ganze Folge als Text (eine Zeile pro Ereignis, Kopfzeilen für
+  Titel/Personen/Produkte/Stil), gültige Änderungen werden live übernommen, Fehler je
+  Zeile angezeigt, Strg+T setzt die Abspielposition ein. Gleichzeitig das Text-Format,
+  das eine KI liefern kann – KI-Vorgabe und Handarbeit sind also dasselbe.
+- **Zeitleiste** – Ereignismarken mit der Maus verschieben.
 
 ## Gestaltung ohne KI: Stile als Vorlagen
 
