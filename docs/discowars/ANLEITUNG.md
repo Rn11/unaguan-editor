@@ -25,9 +25,9 @@ ffmpeg ist dabei. Startmenü: *DiscoWars Overlay-Editor*.
    | Strg+Z / Strg+Y | Rückgängig / Wiederholen |
 
    Korrigiert jemand seine Wertung, einfach nochmal Punkte erfassen – die spätere gilt.
-   Oder: **Transkript › Transkript importieren…** (Vorschläge nach festen Regeln) bzw.
-   eine KI die Arbeit machen lassen (siehe *Mit KI*). Oder alles als Text schreiben
-   (siehe *Text-Editor*).
+   Oder alles als Text schreiben (siehe *Text-Editor*) bzw. eine KI die Arbeit machen
+   lassen (siehe *Mit KI*). Selten gebraucht: *Transkript › Regel-Vorschläge (ohne KI) …*
+   schlägt aus einem importierten Transkript Ereignisse nach festen Regeln vor.
    Ist das Video nur ein Ausschnitt der Folge (oder beginnt später), passt **Bearbeiten ›
    Alle Zeiten verschieben …** (z. B. `-4:15`) alle Zeiten auf einmal an.
 4. **Prüfliste** unten rechts muss „Alles in Ordnung“ zeigen (Klick auf eine Warnung
@@ -89,6 +89,12 @@ API-Schlüssel nötig, jede Chat-KI geht (ChatGPT, Claude, Gemini …).
    - *Bisherige Ereignisliste mitschicken*: die KI prüft, korrigiert und ergänzt eine schon
      erfasste Liste.
    - *Kontext*: Hinweise zu dieser Folge (wird im Projekt gemerkt).
+   - *KI liefert auch das Transkript (SRT)*: die KI hängt nach der Ereignisliste das
+     komplette Transkript als SRT-Untertitel an (Zeile `=== TRANSKRIPT (SRT) ===`, Sprecher als
+     `[Sven]`, `[Lars]`, `[Sprecher]`). Der Editor speichert es im Projekt;
+     *Transkript › Als SRT speichern …* schreibt eine `.srt`-Datei (z. B. für Untertitel in
+     VEGAS oder YouTube). Ein Transkript braucht man also nicht vorher – der Transkript-Weg
+     ist der KI-Weg.
 2. **Prompt-Baukasten:** Der Prompt besteht aus Bausteinen nach den Säulen guter Prompts –
    **1 Rolle, 2 Aufgabe, 3 Kontext, 4 Ausgabeformat, 5 Grenzen** – plus **B** zwei
    Beispiele (Two-Shot) und Negativ-Beispiele („so nicht“) und **P** Selbstprüfung.
@@ -104,9 +110,10 @@ API-Schlüssel nötig, jede Chat-KI geht (ChatGPT, Claude, Gemini …).
    kopieren.
 5. Unten **Antwort einfügen** → *Prüfen und übernehmen …* (oder *KI › KI-Antwort einfügen …*,
    **Strg+Umschalt+V**). Format wird erkannt, Erklärtext drumherum stört nicht. Fehler stehen
-   direkt darunter.
+   direkt darunter. Eine Antwort nur mit SRT-Transkript geht auch (wird direkt übernommen).
 6. Im Prüfdialog stehen Sicherheit und Begründung der KI je Ereignis (unter 60 % nicht
-   vorausgewählt) und abweichende Projektangaben zum Ab- oder Anhaken.
+   vorausgewählt), abweichende Projektangaben und – falls mitgeliefert – das Transkript zum
+   Ab- oder Anhaken.
 7. Danach wie oben in Tabelle, Text-Editor oder Zeitleiste nachbessern.
 
 Die eigenen Prompt-Vorlagen liegen unter `%APPDATA%\DiscoWars\prompts\*.prompt.json` und

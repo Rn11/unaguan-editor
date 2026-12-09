@@ -232,6 +232,42 @@ def parse_transcript_text(text: str, fmt: str = "") -> list[Segment]:
     return _from_txt(text)
 
 
+def _srt_ts(t: float) -> str:
+    ms = int(round(max(0.0, float(t)) * 1000))
+    h, ms = divmod(ms, 3_600_000)
+    m, ms = divmod(ms, 60_000)
+    sec, ms = divmod(ms, 1000)
+    return f"{h:02d}:{m:02d}:{sec:02d},{ms:03d}"
+
+
+def to_srt(segments, names: dict | None = None) -> str:
+    """Segmente als SRT-Text (Sprecher als „[Name] “ vor dem Text; ``names``: Schlüssel -> Anzeigename)."""
+    out = []
+    segs = [s for s in segments if str(getattr(s, "text", "")).strip()]
+    for i, s in enumerate(segs, start=1):
+        end = s.end if s.end and s.end > s.start else s.start + 2.0
+        spk = (names or {}).get(s.speaker, s.speaker) if s.speaker else ""
+        out.append(f"{i}\n{_srt_ts(s.start)} --> {_srt_ts(end)}\n" + (f"[{spk}] " if spk else "")
+                   + " ".join(str(s.text).split()) + "\n")
+    return "\n".join(out)
+
+
+def segments_to_dicts(segments) -> list[dict]:
+    return [{"start": round(float(s.start), 3), "end": round(float(s.end), 3), "text": s.text,
+             "speaker": s.speaker} for s in segments]
+
+
+def segments_from_dicts(items) -> list[Segment]:
+    out = []
+    for d in items or []:
+        try:
+            out.append(Segment(float(d["start"]), float(d.get("end", d["start"])), str(d.get("text", "")),
+                               str(d.get("speaker", "") or "")))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
 def load_transcript(path) -> list[Segment]:
     """Whisper-JSON (Liste oder ``{"segments": [...]}``), SRT, VTT oder TXT laden."""
     p = Path(path)

@@ -3,6 +3,14 @@
 Jeder Abschnitt `## <Version>` wird Release-Notiz und (gekürzt) Discord-Nachricht. Erster Satz
 jedes Punkts: was neu ist und kurz, wie es geht.
 
+## 0.3.0
+
+Die KI liefert jetzt auch das Transkript – als SRT-Untertitel-Datei.
+
+- **Transkript von der KI:** Im Reiter „KI“ *KI liefert auch das Transkript (SRT)* anhaken (bei Video voreingestellt) – die KI hängt das komplette Transkript mit Sprechern wie `[Sven]` an ihre Antwort, beim Einfügen wird es mit ins Projekt übernommen. Ein eigenes Transkript vorher ist damit nicht mehr nötig.
+- **SRT speichern:** *Transkript › Als SRT speichern …* schreibt das Transkript des Projekts als `.srt`, z. B. für Untertitel in VEGAS oder YouTube. Das Transkript wird in der Projektdatei gespeichert und ist beim nächsten Öffnen wieder da.
+- **Einfacher:** Ein importiertes Transkript öffnet keinen Vorschlagsdialog mehr, sondern geht direkt in den KI-Prompt. Die Regel-Vorschläge ohne KI gibt es weiter unter *Transkript › Regel-Vorschläge (ohne KI) …*.
+
 ## 0.2.0
 
 KI-Vorgaben und ein Editor zum Nachbearbeiten – mit oder ganz ohne KI.

@@ -50,7 +50,7 @@ Im Bild oben steht die Vorschau bei 2:40. Links oben läuft gerade die Anzeige �
 
 ## 4. Erfassen: Tasten und Wege
 
-Du kannst die Ereignisse auf drei Wegen erfassen. Alle landen in derselben Ereignisliste, und du kannst sie mischen.
+Du kannst die Ereignisse auf zwei Wegen erfassen: von Hand (Tastatur oder Text-Editor) oder mit einer KI. Beide landen in derselben Ereignisliste, und du kannst sie mischen.
 
 ### 4.1 Von Hand mit der Tastatur (empfohlen)
 
@@ -74,25 +74,19 @@ Korrigiert jemand seine Wertung, drückst du einfach noch einmal die Punkte. Die
 
 Eine Folge braucht so etwa 30 Tastendrücke. Mit doppelter Abspielgeschwindigkeit und Sprüngen mit → dauert das ungefähr 10 bis 15 Minuten. Wenn eine Zeit daneben liegt, passt du sie in der Tabelle an.
 
-### 4.2 Aus dem Transkript (nur feste Regeln, ohne KI)
-
-Über *Transkript › Transkript importieren…* lädst du eine Textdatei mit Zeitstempeln (Whisper-JSON, SRT, VTT oder TXT). Der Editor erkennt Formulierungen wie „ich gebe dem eine Sieben“, „bin da bei einer 6“, „Nummer 3“ oder „Nummer eins ist Aldi“ und schlägt Ereignisse vor. Jeder Vorschlag zeigt, welche Formulierung erkannt wurde. Du hakst ab, was stimmt, und ordnest bei Bedarf die Person zu.
-
-Der Editor erkennt die Personen nicht über die Stimme. Die Zuordnung machst du im Vorschlagsdialog. Ein fertiges Transkript kommt zum Beispiel aus Whisper, VEGAS, Premiere oder YouTube-Untertiteln. Transkribieren kann der Editor selbst nur, wenn `faster-whisper` installiert ist. Das ist im Setup nicht enthalten.
-
-### 4.3 Mit einer KI (optional): Reiter „KI“
+### 4.2 Mit einer KI (optional): Reiter „KI“
 
 ![Reiter KI](images/discowars/05_ki_reiter.png)
 
 Die KI liefert eine *Vorgabe*: wer wann wie viele Punkte gibt, die Auflösung und auf Wunsch Titel, Personen und Produktanzahl. Gestaltung und Rendern bleiben im Programm. Du brauchst nur einen Chat (ChatGPT, Claude, Gemini …), keinen API-Schlüssel.
 
-1. Reiter **KI** öffnen (Strg+Umschalt+K). Wähle, was die KI bekommt: das **Video** (KI, die Videos ansehen kann, z. B. Gemini) oder das **Transkript**, dazu das Antwortformat (JSON empfohlen). Unter *Kontext* stehen Hinweise zur Folge, z. B. „Produkt 4 wurde zweimal probiert“.
+1. Reiter **KI** öffnen (Strg+Umschalt+K). Wähle, was die KI bekommt: das **Video** (KI, die Videos ansehen kann, z. B. Gemini) oder das **Transkript**, dazu das Antwortformat (JSON empfohlen). Unter *Kontext* stehen Hinweise zur Folge, z. B. „Produkt 4 wurde zweimal probiert“. Mit *KI liefert auch das Transkript (SRT)* hängt die KI das komplette Transkript als Untertitel-Datei an; der Editor speichert es im Projekt, und *Transkript › Als SRT speichern …* schreibt daraus eine `.srt`-Datei.
 2. Der **Prompt-Baukasten** setzt den Prompt aus Bausteinen nach den Säulen guter Prompts zusammen: **1 Rolle, 2 Aufgabe, 3 Kontext, 4 Ausgabeformat, 5 Grenzen**, dazu zwei Beispiele (Two-Shot), Negativ-Beispiele und eine Selbstprüfung. Bausteine lassen sich an- und abschalten, umschreiben, verschieben und um eigene ergänzen. Platzhalter wie `{produkte}` füllt der Editor aus dem Projekt.
 3. Mit *Speichern unter …* wird daraus eine eigene Vorlage. Die eingebaute Vorlage **Universalprompt** bleibt immer verfügbar; gleiche Vorlage und gleiches Projekt ergeben immer exakt denselben Prompt.
 4. **Prompt in Zwischenablage kopieren**, im KI-Tool zusammen mit dem Video einfügen, Antwort komplett kopieren.
-5. Unten **Antwort einfügen** und *Prüfen und übernehmen …*. JSON, XML oder Text wird automatisch erkannt. Im Prüfdialog stehen je Ereignis Sicherheit und Begründung der KI; unsichere (unter 60 %) sind nicht vorausgewählt.
+5. Unten **Antwort einfügen** und *Prüfen und übernehmen …*. JSON, XML oder Text wird automatisch erkannt. Im Prüfdialog stehen je Ereignis Sicherheit und Begründung der KI; unsichere (unter 60 %) sind nicht vorausgewählt. Ein mitgeliefertes Transkript übernimmst du mit dem Häkchen unten im Dialog.
 
-### 4.4 Nachbearbeiten: Text-Editor und Zeitleiste
+### 4.3 Nachbearbeiten: Text-Editor und Zeitleiste
 
 ![Text-Editor](images/discowars/04_text_editor.png)
 
@@ -110,9 +104,15 @@ Darüber stehen Kopfzeilen wie `titel:`, `personen: A=Sven, B=Lars`, `produkte: 
 
 Auf der **Zeitleiste** packst du eine farbige Marke und ziehst sie, um das Ereignis zu verschieben. Mit Umschalt wird nur gesprungen. Alles lässt sich mit Strg+Z rückgängig machen.
 
-### 4.5 Updates
+### 4.4 Updates
 
 Der Editor sucht beim Start nach einer neuen Version (abschaltbar im Menü *Hilfe*). Unten rechts erscheint dann **Jetzt aktualisieren**: ein Klick lädt, prüft und installiert das Update (Windows fragt nach Administratorrechten) und startet den Editor neu.
+
+### Nebenweg: Regel-Vorschläge aus dem Transkript (optional)
+
+Ein Transkript dient vor allem als Futter für den KI-Prompt. Über *Transkript › Transkript importieren…* lädst du eine Textdatei mit Zeitstempeln (Whisper-JSON, SRT, VTT oder TXT). Der Editor erkennt Formulierungen wie „ich gebe dem eine Sieben“, „bin da bei einer 6“, „Nummer 3“ oder „Nummer eins ist Aldi“ und schlägt unter *Transkript › Regel-Vorschläge (ohne KI) …* Ereignisse vor. Jeder Vorschlag zeigt, welche Formulierung erkannt wurde. Du hakst ab, was stimmt, und ordnest bei Bedarf die Person zu.
+
+Der Editor erkennt die Personen nicht über die Stimme. Die Zuordnung machst du im Vorschlagsdialog. Ein fertiges Transkript kommt zum Beispiel aus Whisper, VEGAS, Premiere oder YouTube-Untertiteln. Transkribieren kann der Editor selbst nur, wenn `faster-whisper` installiert ist. Das ist im Setup nicht enthalten.
 
 ## 5. Stile
 

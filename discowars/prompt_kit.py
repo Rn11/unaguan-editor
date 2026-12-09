@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .model import Event, Person, Project, format_points
-from .vorgabe import fmt_time, to_json, to_text, to_xml
+from .vorgabe import TRANSCRIPT_MARKER, fmt_time, to_json, to_text, to_xml
 
 PROMPT_FORMAT = "discowars-prompt"
 PROMPT_SUFFIX = ".prompt.json"
@@ -102,6 +102,19 @@ Ereignistypen:
 
 Zeiten: ab Videobeginn als m:ss,cc (z. B. 1:07,80; ab einer Stunde h:mm:ss,cc). Zeitpunkt ist der Moment, in dem die Zahl bzw. die Marke ausgesprochen wird – nicht der Anfang des Satzes.
 Optional je Ereignis: sicherheit (0 bis 1) und grund (kurz, warum du es so eingetragen hast)."""),
+    Block("transkript", "format", "Transkript mitliefern (SRT)", """\
+# TRANSKRIPT MITLIEFERN
+Gib NACH der Ereignisliste eine eigene Zeile {srt_trenner} aus und danach das vollständige Transkript des Videos als SRT (Untertitel-Datei, Endung .srt), zum Beispiel:
+1
+00:02:10,000 --> 00:02:12,400
+[Sven] So, weiter mit Nummer vier.
+
+2
+00:02:31,000 --> 00:02:34,800
+[Lars] Hm, schmeckt wässrig. Vielleicht eine Fünf … nee, ich gebe eine Vier.
+- Jede Äußerung ein Eintrag, fortlaufend nummeriert, Zeiten hh:mm:ss,mmm --> hh:mm:ss,mmm.
+- Sprecher in eckigen Klammern am Anfang: {personen_klammern}, [Sprecher] für die Stimme aus dem Off.
+- Wörtlich, nichts zusammenfassen oder weglassen; unverständliche Stellen als […]."""),
     Block("grenzen", "grenzen", "Grenzen und Regeln", """\
 # GRENZEN UND REGELN
 1. Nur echte Wertungen eintragen. KEINE Wertung sind: Überlegungen („vielleicht eine Sechs“, „zwischen 6 und 7“), Vergleiche mit anderen Folgen, Zahlen in anderem Zusammenhang (Preise, Gramm, Uhrzeit).
@@ -203,7 +216,7 @@ class PromptTemplate:
         # neue eingebaute Bausteine (aus späteren Versionen) ergänzen, abgeschaltet
         for b in _B:
             if b.id not in seen:
-                t.blocks.append(Block(b.id, b.pillar, b.title, b.text, b.id == "daten", b.default))
+                t.blocks.append(Block(b.id, b.pillar, b.title, b.text, b.id in ("daten", "transkript"), b.default))
         return t
 
 
@@ -333,13 +346,15 @@ def _data_section(project: Project, segments, fmt: str, include_events: bool, so
 
 
 def placeholders(project: Project, segments=None, *, source: str = "video", answer_format: str = "json",
-                 context: str = "", include_events: bool = False) -> dict:
+                 context: str = "", include_events: bool = False, with_transcript: bool = False) -> dict:
     fmt = answer_format if answer_format in FORMATS else "json"
     persons = project.persons
     pers = "\n".join(f'- "{p.key}" = {p.name}' + (" (links im Bild)" if i == 0 else " (rechts im Bild)"
                                                   if i == 1 else "") for i, p in enumerate(persons))
     ex1, ex2 = _examples(project, fmt)
     fname, fdesc = _format_description(project, fmt)
+    if with_transcript:
+        fname += f" und danach der Zeile {TRANSCRIPT_MARKER} mit dem Transkript (SRT)"
     if source == "video":
         q = ("Sieh dir das angehängte Video vollständig an – Bild UND Ton. Achte auf gesagte Zahlen, auf Namen, "
              "auf Nummernschilder und Verpackungen im Bild.")
@@ -364,6 +379,8 @@ def placeholders(project: Project, segments=None, *, source: str = "video", answ
         "beispiel1": ex1,
         "beispiel2": ex2,
         "daten": _data_section(project, segments, fmt, include_events, source),
+        "srt_trenner": TRANSCRIPT_MARKER,
+        "personen_klammern": ", ".join(f"[{p.name}]" for p in persons),
     }
 
 
@@ -374,21 +391,31 @@ PLACEHOLDER_HELP = {
     "aufgabe_pruefen": "Satz zur bisherigen Liste", "format_name": "Name des Antwortformats",
     "format_beschreibung": "exakte Formatbeschreibung", "beispiel1": "Beispielausgabe 1 im gewählten Format",
     "beispiel2": "Beispielausgabe 2 im gewählten Format", "daten": "bisherige Liste und Transkript",
+    "srt_trenner": "Trennzeile vor dem SRT-Transkript", "personen_klammern": "[Sven], [Lars] …",
 }
 
 
 def render(template: PromptTemplate, project: Project, segments: Iterable | None = None, *,
            source: str = "video", answer_format: str = "json", context: str = "",
-           include_events: bool = False) -> str:
-    """Prompt aus den eingeschalteten Bausteinen. Leere Bausteine (z. B. Kontext ohne Text) entfallen."""
+           include_events: bool = False, with_transcript: bool | None = None) -> str:
+    """Prompt aus den eingeschalteten Bausteinen. Leere Bausteine (z. B. Kontext ohne Text) entfallen.
+
+    ``with_transcript``: KI soll das Transkript als SRT mitliefern (Baustein „transkript“);
+    ``None`` = automatisch (ja bei Quelle Video ohne vorhandenes Transkript)."""
     segs = list(segments or [])
+    if with_transcript is None:
+        with_transcript = source == "video" and not segs
+    blk = template.block("transkript")
+    with_transcript = bool(with_transcript and blk is not None and blk.enabled)
     ph = placeholders(project, segs, source=source, answer_format=answer_format, context=context,
-                      include_events=include_events)
+                      include_events=include_events, with_transcript=with_transcript)
     parts = []
     for b in template.blocks:
         if not b.enabled:
             continue
         if b.id == "cutter" and not ph["kontext"]:
+            continue
+        if b.id == "transkript" and not with_transcript:
             continue
         text = b.text.format_map(_SafeDict(ph)) if "{" in b.text else b.text
         text = text.strip("\n")

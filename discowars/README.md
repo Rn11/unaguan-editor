@@ -79,6 +79,8 @@ class Suggestion: event: Event; confidence: float; reason: str
 def suggest_events(segments, project) -> list[Suggestion]   # rein regelbasiert, keine KI
 def transcription_available() -> bool       # faster-whisper installiert?
 def transcribe(video_path, model="small", progress=None, cancel=None) -> list[Segment]
+def to_srt(segments, names=None) -> str     # SRT, Sprecher als "[Name] "
+def segments_to_dicts(segments) / segments_from_dicts(items)   # für Project.transcript
 ```
 
 ### vorgabe.py (Vorgabe = Ereignisse + Projektangaben, z. B. von einer KI)
@@ -89,6 +91,8 @@ class Item: event: Event; confidence: float | None; reason: str; line: int
 class Vorgabe: meta: dict; items: list[Item]; fmt: str; errors: list[tuple[int, str]]
     # meta-Schlüssel: title, persons (list[Person]), product_count, style, blind_label, table_seconds
 def parse_vorgabe(text, project=None) -> Vorgabe   # JSON | XML | Text, automatisch erkannt; Fehler -> ValueError
+# optional danach "=== TRANSKRIPT (SRT) ===" + SRT -> Vorgabe.transcript (list[Segment], Sprecher = Personen-Schlüssel)
+def split_transcript(text) -> (ereignis_teil, srt_teil)
 def parse_text(text, persons=None, strict=False, skip_prose=False) -> Vorgabe   # Fehler je Zeile in .errors
 def to_text(project, events=None, meta=True) / to_json(project) / to_xml(project) -> str
 def meta_changes(project, meta) -> dict; apply_meta(project, meta)

@@ -66,6 +66,8 @@ class Project:
     video: str = ""
     #: Einstellungen für den KI-Auftrag: context (freier Text), source, format, include_events
     ai: dict = field(default_factory=dict)
+    #: Transkript der Folge (z. B. von der KI als SRT geliefert): Liste von {start, end, text, speaker}
+    transcript: list = field(default_factory=list)
     events: list[Event] = field(default_factory=list)
 
     # ------------------------------------------------------------ Helfer
@@ -105,6 +107,8 @@ class Project:
         for k in ("fps", "table_seconds"):
             if k in d and d[k] is not None:
                 setattr(p, k, float(d[k]))
+        if isinstance(d.get("transcript"), list):
+            p.transcript = [x for x in d["transcript"] if isinstance(x, dict)]
         if isinstance(d.get("ai"), dict):
             p.ai = dict(d["ai"])
         if isinstance(d.get("style_options"), dict):

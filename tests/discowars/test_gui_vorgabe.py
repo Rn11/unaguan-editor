@@ -168,7 +168,7 @@ def test_ai_panel_reply_errors_inline(qtbot, win, monkeypatch):
     panel.submit_reply()
     assert "weder gültiges JSON" in panel.reply_error.text()
     shown = {}
-    monkeypatch.setattr(win, "show_suggestions", lambda s, seg, title, meta=None: shown.update(s=s))
+    monkeypatch.setattr(win, "show_suggestions", lambda s, *a, **k: shown.update(s=s))
     panel.reply.setPlainText("0:05 test 1")
     panel.submit_reply()
     assert panel.reply_error.text() == "" and len(shown["s"]) == 1 and panel.reply.toPlainText() == ""
@@ -206,3 +206,63 @@ def test_update_banner_and_menu(win):
     assert "Setup herunterladen" in win.update_label.text()      # Quellcode-Start: kein Selbst-Update
     texts = [a.text() for m in win.menuBar().findChildren(type(win.recent_menu)) for a in m.actions()]
     assert "Jetzt nach Updates suchen" in texts and "Beim Start nach Updates suchen" in texts
+
+
+def test_transcript_import_feeds_prompt_without_popup(win, monkeypatch):
+    called = []
+    monkeypatch.setattr(win, "show_suggestions", lambda *a, **k: called.append(1))
+    win.open_any(str(Path(__file__).parent / "data" / "blindtest_auszug.json"))
+    assert win.segments and called == []          # Regel-Vorschläge nur noch über das Menü
+    win.ai_panel.source.setCurrentIndex(win.ai_panel.source.findData("transkript"))
+    assert "# TRANSKRIPT" in win.ai_panel.prompt()
+
+
+SRT_REPLY = """{"ereignisse": [{"t": "0:05", "typ": "test", "nr": 1}]}
+=== TRANSKRIPT (SRT) ===
+1
+00:00:04,000 --> 00:00:06,500
+[Sprecher] Produkt Nummer eins.
+
+2
+00:00:08,000 --> 00:00:09,000
+[Lars] Ich gebe eine Sieben.
+"""
+
+
+def test_ai_reply_with_srt_transcript_saved_and_exported(qtbot, win, monkeypatch, tmp_path):
+    from discowars.gui import main_window as MW
+    from discowars import model as M
+    seen = {}
+
+    def fake_exec(dlg):
+        seen["visible"] = not dlg.transcript_cb.isHidden()
+        return MW.SuggestionDialog.DialogCode.Accepted
+    monkeypatch.setattr(MW.SuggestionDialog, "exec", fake_exec)
+    assert win.apply_ai_text(SRT_REPLY) == ""
+    assert seen["visible"] and [e.kind for e in win.project.events] == ["test"]
+    assert [s.speaker for s in win.segments] == ["Sprecher", "B"]
+    assert win.project.transcript[1]["text"] == "Ich gebe eine Sieben."
+    # im Projekt gespeichert und beim Öffnen wieder da
+    path = tmp_path / "folge.punkte.json"
+    assert win.save_to(str(path))
+    assert M.load_any(str(path)).transcript[0]["speaker"] == "Sprecher"
+    win.segments = []
+    assert win.open_path(str(path)) and len(win.segments) == 2
+    out = tmp_path / "folge.srt"
+    assert win.export_srt(str(out))
+    assert "[Lars] Ich gebe eine Sieben." in out.read_text(encoding="utf-8")
+
+
+def test_ai_reply_transcript_only(win):
+    srt = SRT_REPLY.split("=== TRANSKRIPT (SRT) ===")[1]
+    assert win.apply_ai_text(srt) == ""
+    assert len(win.segments) == 2 and win.project.events == [] and win.dirty
+
+
+def test_ai_panel_asks_for_srt(win):
+    panel = win.ai_panel
+    panel.source.setCurrentIndex(panel.source.findData("video"))
+    panel.want_srt.setChecked(True)
+    assert "=== TRANSKRIPT (SRT) ===" in panel.prompt() and panel.options()["transcript"] is True
+    panel.want_srt.setChecked(False)
+    assert "TRANSKRIPT MITLIEFERN" not in panel.prompt()

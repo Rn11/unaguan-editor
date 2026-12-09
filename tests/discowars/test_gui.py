@@ -245,7 +245,7 @@ def test_ai_bridge_in_gui(qtbot, win, monkeypatch):
     from PySide6.QtWidgets import QApplication
     assert QApplication.clipboard().text() == text
     shown = {}
-    monkeypatch.setattr(win, "show_suggestions", lambda s, seg, title, meta=None: shown.update(s=s, meta=meta))
+    monkeypatch.setattr(win, "show_suggestions", lambda s, seg, title, meta=None, transcript=None: shown.update(s=s, meta=meta))
     from discowars.gui import main_window as MW
     monkeypatch.setattr(MW.AiReplyDialog, "exec", lambda self: MW.AiReplyDialog.DialogCode.Accepted)
     win.paste_ai_reply('```json\n{"events": [{"t": "0:05", "kind": "test", "product": 1}]}\n```')

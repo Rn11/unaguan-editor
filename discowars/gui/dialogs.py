@@ -194,7 +194,7 @@ class SuggestionDialog(QDialog):
     playRequested = Signal(float)
 
     def __init__(self, project: Project, suggestions, segments=None, parent=None, title="Vorschläge übernehmen",
-                 meta: dict | None = None):
+                 meta: dict | None = None, transcript_count: int = 0):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.resize(1100, 640)
@@ -271,6 +271,11 @@ class SuggestionDialog(QDialog):
         h.addWidget(self.replace_rb)
         h.addWidget(self.append_rb)
         v.addLayout(h)
+        self.transcript_cb = QCheckBox(f"Transkript aus der Antwort ({transcript_count} Zeilen) ins Projekt "
+                                       "übernehmen (ersetzt ein vorhandenes)")
+        self.transcript_cb.setChecked(transcript_count > 0)
+        self.transcript_cb.setVisible(transcript_count > 0)
+        v.addWidget(self.transcript_cb)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         bb.button(QDialogButtonBox.StandardButton.Ok).setText("Übernehmen")
         bb.button(QDialogButtonBox.StandardButton.Cancel).setText("Abbrechen")
@@ -327,6 +332,9 @@ class SuggestionDialog(QDialog):
 
     def selected_meta(self) -> dict:
         return {k: self.meta[k] for k, cb in self.meta_checks.items() if cb.isChecked()}
+
+    def take_transcript(self) -> bool:
+        return self.transcript_cb.isChecked() and not self.transcript_cb.isHidden()
 
     def replace_mode(self) -> bool:
         return self.replace_rb.isChecked()

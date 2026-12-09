@@ -19,7 +19,7 @@ from .prompt_kit import FORMATS, SOURCES, PromptTemplate, render  # noqa: E402,F
 
 def build_prompt(project: Project, segments: Iterable | None = None, *, source: str = "transkript",
                  context: str = "", answer_format: str = "json", include_events: bool = False,
-                 template: PromptTemplate | None = None) -> str:
+                 template: PromptTemplate | None = None, with_transcript: bool | None = None) -> str:
     """Deutscher Auftrag für ein Chat-KI-Tool (ChatGPT, Claude, Gemini …), gebaut aus den Bausteinen
     des Prompt-Baukastens (:mod:`discowars.prompt_kit`, Standard: Universalprompt).
 
@@ -29,7 +29,8 @@ def build_prompt(project: Project, segments: Iterable | None = None, *, source: 
     ``answer_format``: ``json`` | ``xml`` | ``text``. ``include_events``: bisherige Liste prüfen lassen.
     """
     return render(template or PromptTemplate.universal(), project, segments, source=source,
-                  answer_format=answer_format, context=context, include_events=include_events)
+                  answer_format=answer_format, context=context, include_events=include_events,
+                  with_transcript=with_transcript)
 
 
 def parse_ai_reply(text: str, project: Project | None = None) -> list[Event]:
