@@ -26,11 +26,12 @@ Der Text ist auch das Format des eingebauten Text-Editors (:func:`to_text` /
 from __future__ import annotations
 
 import json
+import math
 import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 
-from .model import EVENT_KINDS, Event, Person, Project, format_points
+from .model import EVENT_KINDS, MAX_PRODUCT, MAX_TIME, Event, Person, Project, _short, clean_text, format_points
 
 # ---------------------------------------------------------------- Bausteine
 #: Typ-Schreibweisen (klein, ohne Umlaute/Sonderzeichen verglichen)
@@ -61,7 +62,10 @@ def norm_kind(v) -> str:
 
 def fmt_time(t: float) -> str:
     """Sekunden -> ``m:ss,cc`` (``h:mm:ss,cc`` ab einer Stunde; Millisekunden nur, wenn nötig)."""
-    ms = int(round(max(0.0, float(t)) * 1000))
+    t = float(t)
+    if not math.isfinite(t):
+        return "?"
+    ms = int(round(max(0.0, t) * 1000))
     m, rest = divmod(ms, 60000)
     s, f = divmod(rest, 1000)
     frac = f"{f:03d}" if f % 10 else f"{f // 10:02d}"
@@ -72,12 +76,28 @@ def fmt_time(t: float) -> str:
 
 
 def parse_time(v) -> float:
-    """``75.9``, ``"1:15,9"``, ``"0:01:15.9"``, ``"75,9s"``, ``"[1:15]"`` -> Sekunden."""
+    """``75.9``, ``"1:15,9"``, ``"0:01:15.9"``, ``"75,9s"``, ``"[1:15]"`` -> Sekunden.
+
+    Unendlich, NaN und Zeiten über 100 Stunden -> ValueError."""
+    t = _parse_time(v)
+    if not math.isfinite(t) or t > MAX_TIME:
+        raise ValueError(f"ungültige Zeit {_short(v)}")
+    return t
+
+
+def _parse_time(v) -> float:
     if isinstance(v, bool) or v is None:
         raise ValueError(f"ungültige Zeit {v!r}")
     if isinstance(v, (int, float)):
-        return float(v)
-    s = str(v).strip().strip("[]()").replace(" ", "")
+        try:
+            return float(v)
+        except OverflowError:
+            raise ValueError(f"ungültige Zeit {_short(v)}") from None
+    if not isinstance(v, str):
+        raise ValueError(f"ungültige Zeit {_short(v)}")
+    s = v.strip().strip("[]()").replace(" ", "")
+    if len(s) > 40:
+        raise ValueError(f"ungültige Zeit {_short(v)}")
     if not s:
         raise ValueError("Zeit fehlt")
     if ":" in s:
@@ -113,10 +133,17 @@ def parse_points(v):
             return None if base is None else base + 0.5
         m = re.search(r"-?\d+(?:[.,]\d+)?", s)
         if not m:
-            raise ValueError(f"ungültige Punkte {v!r}")
+            raise ValueError(f"ungültige Punkte {_short(v)}")
         v = float(m.group(0).replace(",", "."))
-    v = float(v)
-    return int(v) if v.is_integer() else v
+    if not isinstance(v, (int, float)):
+        raise ValueError(f"ungültige Punkte {_short(v)}")
+    try:
+        v = float(v)
+    except OverflowError:
+        raise ValueError(f"ungültige Punkte {_short(v)}") from None
+    if not math.isfinite(v):
+        raise ValueError(f"ungültige Punkte {_short(v)}")
+    return int(v) if v.is_integer() and abs(v) < 10**15 else v
 
 
 def parse_product(v):
@@ -125,12 +152,18 @@ def parse_product(v):
     if isinstance(v, bool):
         raise ValueError(f"ungültige Produktnummer {v!r}")
     if isinstance(v, (int, float)):
-        if float(v) != int(v):
-            raise ValueError(f"ungültige Produktnummer {v!r}")
+        try:
+            ok = float(v).is_integer() and abs(v) <= MAX_PRODUCT
+        except OverflowError:
+            ok = False
+        if not ok:
+            raise ValueError(f"ungültige Produktnummer {_short(v)}")
         return int(v)
-    m = re.search(r"\d+", str(v))
-    if not m:
-        raise ValueError(f"ungültige Produktnummer {v!r}")
+    if not isinstance(v, str):
+        raise ValueError(f"ungültige Produktnummer {_short(v)}")
+    m = re.search(r"\d+", v)
+    if not m or len(m.group(0).lstrip("0")) > 3:
+        raise ValueError(f"ungültige Produktnummer {_short(v)}")
     return int(m.group(0))
 
 
@@ -167,10 +200,17 @@ def parse_confidence(v) -> float | None:
         x = float(m.group(0).replace(",", "."))
         if "%" in s or x > 1:
             x /= 100
-    else:
-        x = float(v)
+    elif isinstance(v, (int, float)):
+        try:
+            x = float(v)
+        except OverflowError:
+            return None
         if x > 1:
             x /= 100
+    else:
+        return None
+    if not math.isfinite(x):
+        return None
     return max(0.0, min(1.0, x))
 
 
@@ -394,6 +434,8 @@ def _extract_json(text: str):
                 return json.loads(variant)
             except json.JSONDecodeError as e:
                 last_err = e
+            except RecursionError:
+                raise ValueError("Das JSON ist zu tief verschachtelt.") from None
     raise ValueError("In der Antwort wurde kein gültiges JSON gefunden"
                      + (f" ({last_err.msg}, Zeile {last_err.lineno})" if last_err else "") + ".\n"
                      "Erwartet wird ein Objekt wie {\"events\": [ … ]}.")
@@ -584,7 +626,7 @@ def parse_text(text: str, persons: list[Person] | None = None, strict: bool = Fa
     meta: dict = {}
     items: list[Item] = []
     errors: list[tuple[int, str]] = []
-    lines = (text or "").splitlines()
+    lines = clean_text(text or "").splitlines()
     # Personen zuerst, damit Namen in Ereigniszeilen davor schon bekannt sind
     for ln, raw in enumerate(lines, start=1):
         line = raw.strip()
@@ -717,7 +759,7 @@ def parse_vorgabe(text: str, project: Project | None = None) -> Vorgabe:
     Fehler -> ``ValueError`` mit deutscher Meldung. Unbekannte Felder werden ignoriert.
     Eine Antwort nur mit Transkript (ohne Ereignisse) ist erlaubt.
     """
-    text = (text or "").strip()
+    text = clean_text(text or "").strip()
     if not text:
         raise ValueError("Die Antwort ist leer.")
     persons = project.persons if project is not None else None

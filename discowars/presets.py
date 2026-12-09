@@ -80,13 +80,10 @@ def preset_name_from_path(path) -> str:
 
 
 def _num(d: dict, key: str, typ, lo, hi):
-    v = d[key]
-    if isinstance(v, bool) or not isinstance(v, (int, float)):
-        raise ValueError(f"„{key}“ muss eine Zahl sein, gefunden: {v!r}")
-    v = typ(v)
-    if not math.isfinite(v) or not lo <= v <= hi:
-        raise ValueError(f"„{key}“ liegt außerhalb des erlaubten Bereichs ({v!r})")
-    return v
+    from .model import checked_number
+    if isinstance(d[key], str):      # Vorlagen enthalten echte Zahlen, keinen Text
+        raise ValueError(f"„{key}“ muss eine Zahl sein, gefunden: {d[key][:40]!r}")
+    return checked_number(d[key], typ, lo, hi, f"„{key}“")
 
 
 def validate_preset(d) -> dict:
@@ -150,14 +147,20 @@ def validate_preset(d) -> dict:
 
 def load_preset(path) -> dict:
     """Lädt eine Vorlage. Kaputte/fremde Dateien -> ValueError mit deutscher Meldung."""
+    from .model import MAX_FILE_BYTES, decode_text
+    with open(path, "rb") as f:
+        raw = f.read(MAX_FILE_BYTES + 1)
+    if len(raw) > MAX_FILE_BYTES:
+        raise ValueError("Die Datei ist zu groß für eine Vorlage.")
     try:
-        with open(path, encoding="utf-8-sig") as f:
-            d = json.load(f)
+        d = json.loads(decode_text(raw, fallback=None))
     except json.JSONDecodeError as exc:
         raise ValueError(f"Die Vorlage ist beschädigt (Fehler in Zeile {exc.lineno}, "
                          f"Spalte {exc.colno}).") from None
-    except UnicodeDecodeError:
-        raise ValueError("Die Datei ist keine Vorlage (kein Text im UTF-8-Format).") from None
+    except RecursionError:
+        raise ValueError("Die Vorlage ist beschädigt (zu tief verschachtelt).") from None
+    except ValueError as exc:
+        raise ValueError(f"Die Datei ist keine Vorlage ({str(exc).rstrip('.')}).") from None
     out = validate_preset(d)
     if not out["name"]:
         out["name"] = preset_name_from_path(path)

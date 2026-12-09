@@ -5,11 +5,7 @@ jedes Punkts: was neu ist und kurz, wie es geht.
 
 ## Unveröffentlicht
 
-- **KI ist der empfohlene Weg:** Der Reiter „KI (empfohlen)“ steht jetzt vorn und öffnet sich bei einem neuen Projekt von selbst; ein Hinweis über der leeren Ereignisliste führt dorthin. Per Tastatur erfassen geht weiterhin genauso.
-
-## Unveröffentlicht
-
-Farben, Größen und Texte jedes Stils lassen sich jetzt einzeln anpassen – mit Live-Vorschau.
+Farben, Größen und Texte jedes Stils lassen sich jetzt einzeln anpassen – mit Live-Vorschau. Außerdem: robuster bei kaputten oder unsinnigen Eingaben – Fehler werden verständlich auf Deutsch gemeldet statt das Programm abstürzen oder hängen zu lassen.
 
 - **Aussehen-Editor:** Unter *Einstellungen › Aussehen* hat jede Farbe des Stils ein eigenes Farbfeld (z. B. Kästen Anthrazit, Schrift Weiß, Akzent Orange, bei der Kreidetafel Tafel, Rahmen und Kreide). Farbfeld anklicken – die Vorschau ändert sich schon beim Aussuchen; ↺ setzt eine Farbe zurück.
 - **Farbschemata:** Fertige Kombinationen wie *Blau / Nachtblau* oder *Hell* mit einem Klick übernehmen und danach einzeln nachjustieren.
@@ -17,6 +13,10 @@ Farben, Größen und Texte jedes Stils lassen sich jetzt einzeln anpassen – mi
 - **Größen:** Regler für Tabelle, „Jetzt im Test“ und Produktleiste, dazu Deckkraft der Kästen.
 - **Beispiel-Vorschau:** Bei leerem Projekt zeigt die Vorschau im Reiter *Einstellungen* Beispieldaten, damit man alles gleichzeitig sieht.
 - **Vorlage überschreiben:** Vorlage anwenden, anpassen, *Überschreiben* – fertig bearbeitet.
+- **KI ist der empfohlene Weg:** Der Reiter „KI (empfohlen)“ steht jetzt vorn und öffnet sich bei einem neuen Projekt von selbst; ein Hinweis über der leeren Ereignisliste führt dorthin. Per Tastatur erfassen geht weiterhin genauso.
+- **Kaputte Projektdateien:** Beschädigte, leere, fremde oder unsinnige Dateien (z. B. 1 Milliarde Produkte, Bildgröße 0, Zeit „unendlich“) werden beim Öffnen mit einer klaren Meldung abgelehnt; vorher konnte der Editor dabei hängen bleiben oder abstürzen. Dateien im Format „Unicode“ (UTF-16, z. B. aus dem Windows-Editor oder Excel „Unicode-Text“) lassen sich jetzt öffnen.
+- **KI-Antworten und Text-Editor:** Riesige Zahlen, „unendlich“ oder „NaN“ in einer KI-Antwort oder im Text-Editor ergeben jetzt eine Fehlerzeile statt eines Absturzes. Ebenso eine Produktbezeichnung wie `{n.x}` oder mit riesiger Breite.
+- **Kontrollvideo mit kaputtem Video:** Ist das Video beschädigt, unvollständig oder kein Video, sagt der Editor das direkt und hinterlässt keine leere MP4 mehr. Volle Platte und fehlende Schreibrechte werden als solche gemeldet.
 
 ## 0.3.0
 

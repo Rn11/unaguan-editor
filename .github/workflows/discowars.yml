@@ -31,7 +31,7 @@ jobs:
       - name: Abhängigkeiten
         run: |
           python -m pip install --upgrade pip
-          pip install -r packaging/discowars-requirements.txt pytest pytest-qt pytest-timeout pyinstaller
+          pip install -r packaging/discowars-requirements.txt pytest pytest-qt pytest-timeout hypothesis pyinstaller
       - name: ffmpeg laden (Checksumme geprüft)
         run: python scripts/fetch_ffmpeg.py ffmpeg
       - name: Tests

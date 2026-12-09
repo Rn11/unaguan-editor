@@ -1146,7 +1146,8 @@ class MainWindow(QMainWindow):
         try:
             segs = load_transcript(path)
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "Transkript", f"{Path(path).name} konnte nicht gelesen werden:\n{exc}")
+            QMessageBox.critical(self, "Transkript", f"{Path(path).name} konnte nicht gelesen werden:\n"
+                                 f"{U.friendly_error(exc)}")
             return None
         if not segs:
             QMessageBox.warning(self, "Transkript", "Das Transkript enthält keine Segmente.")
