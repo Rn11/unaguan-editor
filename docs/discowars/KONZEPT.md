@@ -13,7 +13,7 @@ eine KI dabei Bilder entwirft oder Folgen „versteht“. Die KI-Arbeit vom 8. D
 
 ```
  Video ──► Ereignisse erfassen ──► Ereignisliste (.punkte.json) ──► Renderer ──► Overlay-Paket ──► VEGAS
-           (3 Wege, siehe unten)    das EINZIGE, was pro Folge       deterministisch,  PNG-Ebenen +
+           (2 Wege, siehe unten)    das EINZIGE, was pro Folge       deterministisch,  PNG-Ebenen +
                                     neu entsteht                     10 Stile          VEGAS-Skript
 ```
 
@@ -34,7 +34,10 @@ gleiche Bilder, jedes Mal.
 
 ## Zwei Wege, die Ereignisse zu erfassen
 
-1. **Von Hand per Tastatur (0 % KI, empfohlen).** Video im Editor laden, abspielen und
+Empfohlen ist Weg 2 (KI). Das Programm zeigt den Reiter *KI (empfohlen)* als ersten und
+öffnet ihn bei einem leeren Projekt; der Tastatur-Weg bleibt vollständig nutzbar.
+
+1. **Von Hand per Tastatur (0 % KI, vollwertige Alternative).** Video im Editor laden, abspielen und
    an der richtigen Stelle eine Taste drücken: `N` = nächstes Produkt im Test,
    `Q` + Ziffer = Punkte für die Person links, `P` + Ziffer = Person rechts (`0` = 10,
    `+` danach = halber Punkt), `E` = Ende der Verkostung, `A` = Auflösung (Markenname),
@@ -42,7 +45,7 @@ gleiche Bilder, jedes Mal.
    und Springen (`→` = +5 s) dauert das 10–15 Minuten. Zeiten lassen sich in der Tabelle
    nachjustieren („Zeit = aktuelle Position“). Alternativ alles im *Text-Editor* tippen
    (`1:07,8  punkte 2 Sven 7`, Strg+T setzt die Abspielposition ein).
-2. **KI liefert eine Vorgabe (Max' Idee, seit 0.2.0 ausgebaut).** Der Reiter *KI* baut mit
+2. **KI liefert eine Vorgabe – der empfohlene Weg (Max, 2026-12-09).** Der Reiter *KI* baut mit
    dem Prompt-Baukasten (Säulen Rolle, Aufgabe, Kontext, Ausgabeformat, Grenzen + Two-Shot-
    und Negativ-Beispiele + Selbstprüfung, speicherbar als Vorlage, eingebaut der
    „Universalprompt“) einen einheitlichen Auftrag: die KI bekommt das Transkript **oder das Video selbst**

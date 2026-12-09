@@ -1,6 +1,6 @@
 # DiscoWars Overlay-Editor – Bedienungsanleitung
 
-Der DiscoWars Overlay-Editor erzeugt die Einblendungen für die Produktvergleiche der Serie **Discounter Wars** (kurz DiscoWars): die Punktetabelle, die Anzeige „Jetzt im Test“ und die Produktleiste mit der Auflösung. Du schaust dir die Folge im Editor an, drückst an den richtigen Stellen Tasten und exportierst am Ende ein Paket, das VEGAS automatisch einfügt.
+Der DiscoWars Overlay-Editor erzeugt die Einblendungen für die Produktvergleiche der Serie **Discounter Wars** (kurz DiscoWars): die Punktetabelle, die Anzeige „Jetzt im Test“ und die Produktleiste mit der Auflösung. Empfohlen ist, die Wertungen von einer KI erfassen zu lassen: Der Editor baut den Prompt, du gibst ihn mit dem Video in eine Chat-KI und fügst die Antwort ein. Ohne KI geht es genauso vollständig per Tastatur beim Anschauen. Am Ende exportierst du ein Paket, das VEGAS automatisch einfügt.
 
 Das Programm ist ein Schwester-Tool zum CS2 Clipper. Es hat eigene Releases (Tags `discowars-v…`) und ist mit dem CS2 Clipper nicht verbunden.
 
@@ -23,7 +23,7 @@ Das Programm ist ein Schwester-Tool zum CS2 Clipper. Es hat eigene Releases (Tag
 
 Pro Folge entsteht nur eine kleine **Ereignisliste**: wann ein Produkt im Test ist, wer wie viele Punkte gibt, wann die Verkostung endet und welche Marke sich hinter einer Nummer verbirgt. Alles andere rechnet das Programm selbst aus: Rangfolge, Summen, Animationen und wann welche Einblendung erscheint. Die Gestaltung ist fest eingebaut. Gleiche Ereignisliste ergibt immer genau die gleichen Bilder.
 
-Eine künstliche Intelligenz zeichnet also keine Bilder und „versteht“ die Folge nicht. Sie ist höchstens eine optionale Hilfe beim Erfassen (siehe Abschnitt 4).
+Die KI zeichnet also keine Bilder. Sie liefert nur die Ereignisliste (und auf Wunsch das Transkript) – das ist der empfohlene Weg zum Erfassen (Abschnitt 4.1). Alles Weitere macht der Editor.
 
 ## 2. Installation
 
@@ -37,7 +37,7 @@ Alternativ gibt es `DiscoWars-<Version>-win64.zip` für einen Ordner ohne Instal
 
 1. **Video laden:** *Datei › Video wählen…* oder das Video direkt in das Fenster ziehen. Ohne Video geht es auch. Dann läuft die Zeitleiste über einen grauen Hintergrund.
 2. **Einstellungen:** Im Reiter *Einstellungen* stellst du Titel, Personen (links und rechts), die Anzahl der Produkte und den Stil ein.
-3. **Erfassen:** Video abspielen und die Ereignisse eintragen (Abschnitt 4).
+3. **Erfassen – empfohlen mit KI:** Reiter **KI (empfohlen)** (öffnet sich bei einem neuen Projekt von selbst), Prompt kopieren, mit dem Video in eine Chat-KI geben, Antwort einfügen und abhaken (Abschnitt 4.1). Ohne KI: Video abspielen und per Tastatur erfassen (Abschnitt 4.2).
 4. **Prüfliste:** Unten rechts muss *Alles in Ordnung* stehen. Ein Klick auf eine Warnung springt zur Stelle, an der etwas fehlt.
 5. **Speichern:** *Datei › Speichern* legt eine `.punkte.json` an.
 6. **Exportieren:** *Export › Overlay-Paket…* wählt einen Ordner. Zur Kontrolle vorher *Export › Kontrollvideo…* nutzen.
@@ -50,9 +50,21 @@ Im Bild oben steht die Vorschau bei 2:40. Links oben läuft gerade die Anzeige �
 
 ## 4. Erfassen: Tasten und Wege
 
-Du kannst die Ereignisse auf zwei Wegen erfassen: von Hand (Tastatur oder Text-Editor) oder mit einer KI. Beide landen in derselben Ereignisliste, und du kannst sie mischen.
+Du kannst die Ereignisse auf zwei Wegen erfassen: **mit einer KI (empfohlen)** oder von Hand (Tastatur oder Text-Editor). Beide landen in derselben Ereignisliste, und du kannst sie mischen – z. B. KI-Vorgabe übernehmen und zwei Zeiten per Hand korrigieren.
 
-### 4.1 Von Hand mit der Tastatur (empfohlen)
+### 4.1 Mit einer KI (empfohlen): Reiter „KI (empfohlen)“
+
+![Reiter KI](images/discowars/05_ki_reiter.png)
+
+Die KI liefert eine *Vorgabe*: wer wann wie viele Punkte gibt, die Auflösung und auf Wunsch Titel, Personen und Produktanzahl. Gestaltung und Rendern bleiben im Programm. Du brauchst nur einen Chat (ChatGPT, Claude, Gemini …), keinen API-Schlüssel.
+
+1. Reiter **KI (empfohlen)** öffnen (erster Reiter, Strg+Umschalt+K; bei einem neuen Projekt schon offen). Wähle, was die KI bekommt: das **Video** (KI, die Videos ansehen kann, z. B. Gemini) oder das **Transkript**, dazu das Antwortformat (JSON empfohlen). Unter *Kontext* stehen Hinweise zur Folge, z. B. „Produkt 4 wurde zweimal probiert“. Mit *KI liefert auch das Transkript (SRT)* hängt die KI das komplette Transkript als Untertitel-Datei an; der Editor speichert es im Projekt, und *Transkript › Als SRT speichern …* schreibt daraus eine `.srt`-Datei.
+2. Der **Prompt-Baukasten** setzt den Prompt aus Bausteinen nach den Säulen guter Prompts zusammen: **1 Rolle, 2 Aufgabe, 3 Kontext, 4 Ausgabeformat, 5 Grenzen**, dazu zwei Beispiele (Two-Shot), Negativ-Beispiele und eine Selbstprüfung. Bausteine lassen sich an- und abschalten, umschreiben, verschieben und um eigene ergänzen. Platzhalter wie `{produkte}` füllt der Editor aus dem Projekt.
+3. Mit *Speichern unter …* wird daraus eine eigene Vorlage. Die eingebaute Vorlage **Universalprompt** bleibt immer verfügbar; gleiche Vorlage und gleiches Projekt ergeben immer exakt denselben Prompt.
+4. **Prompt in Zwischenablage kopieren**, im KI-Tool zusammen mit dem Video einfügen, Antwort komplett kopieren.
+5. Unten **Antwort einfügen** und *Prüfen und übernehmen …*. JSON, XML oder Text wird automatisch erkannt. Im Prüfdialog stehen je Ereignis Sicherheit und Begründung der KI; unsichere (unter 60 %) sind nicht vorausgewählt. Ein mitgeliefertes Transkript übernimmst du mit dem Häkchen unten im Dialog.
+
+### 4.2 Ohne KI: von Hand mit der Tastatur
 
 Klicke einmal in die Vorschau, damit das Fenster den Fokus hat. Die Tasten wirken auch, wenn eine Tabelle markiert ist. Nicht wirken sie beim Tippen in einer Zelle oder einem Eingabefeld.
 
@@ -73,18 +85,6 @@ Klicke einmal in die Vorschau, damit das Fenster den Fokus hat. Die Tasten wirke
 Korrigiert jemand seine Wertung, drückst du einfach noch einmal die Punkte. Die spätere Eingabe gilt.
 
 Eine Folge braucht so etwa 30 Tastendrücke. Mit doppelter Abspielgeschwindigkeit und Sprüngen mit → dauert das ungefähr 10 bis 15 Minuten. Wenn eine Zeit daneben liegt, passt du sie in der Tabelle an.
-
-### 4.2 Mit einer KI (optional): Reiter „KI“
-
-![Reiter KI](images/discowars/05_ki_reiter.png)
-
-Die KI liefert eine *Vorgabe*: wer wann wie viele Punkte gibt, die Auflösung und auf Wunsch Titel, Personen und Produktanzahl. Gestaltung und Rendern bleiben im Programm. Du brauchst nur einen Chat (ChatGPT, Claude, Gemini …), keinen API-Schlüssel.
-
-1. Reiter **KI** öffnen (Strg+Umschalt+K). Wähle, was die KI bekommt: das **Video** (KI, die Videos ansehen kann, z. B. Gemini) oder das **Transkript**, dazu das Antwortformat (JSON empfohlen). Unter *Kontext* stehen Hinweise zur Folge, z. B. „Produkt 4 wurde zweimal probiert“. Mit *KI liefert auch das Transkript (SRT)* hängt die KI das komplette Transkript als Untertitel-Datei an; der Editor speichert es im Projekt, und *Transkript › Als SRT speichern …* schreibt daraus eine `.srt`-Datei.
-2. Der **Prompt-Baukasten** setzt den Prompt aus Bausteinen nach den Säulen guter Prompts zusammen: **1 Rolle, 2 Aufgabe, 3 Kontext, 4 Ausgabeformat, 5 Grenzen**, dazu zwei Beispiele (Two-Shot), Negativ-Beispiele und eine Selbstprüfung. Bausteine lassen sich an- und abschalten, umschreiben, verschieben und um eigene ergänzen. Platzhalter wie `{produkte}` füllt der Editor aus dem Projekt.
-3. Mit *Speichern unter …* wird daraus eine eigene Vorlage. Die eingebaute Vorlage **Universalprompt** bleibt immer verfügbar; gleiche Vorlage und gleiches Projekt ergeben immer exakt denselben Prompt.
-4. **Prompt in Zwischenablage kopieren**, im KI-Tool zusammen mit dem Video einfügen, Antwort komplett kopieren.
-5. Unten **Antwort einfügen** und *Prüfen und übernehmen …*. JSON, XML oder Text wird automatisch erkannt. Im Prüfdialog stehen je Ereignis Sicherheit und Begründung der KI; unsichere (unter 60 %) sind nicht vorausgewählt. Ein mitgeliefertes Transkript übernimmst du mit dem Häkchen unten im Dialog.
 
 ### 4.3 Nachbearbeiten: Text-Editor und Zeitleiste
 
@@ -126,11 +126,26 @@ Der aktuell genutzte Stil ist **Kreidetafel**. Dazu gehört dieses Bild, das bei
 
 ![Kreidetafel-Overlay](images/discowars/02_overlay_kreidetafel.png)
 
+### Farben, Größen und Texte anpassen
+
+Unter *Einstellungen › Aussehen* passt du jeden Stil an. Die Vorschau zeigt jede Änderung sofort; bei einem leeren Projekt mit Beispieldaten, damit Tabelle, „Jetzt im Test“ und Produktleiste gleichzeitig zu sehen sind.
+
+![Aussehen bearbeiten](images/discowars/aussehen.png)
+
+1. **Farbschema** wählen, zum Beispiel *Orange / Anthrazit (Standard)*, *Blau / Nachtblau* oder *Hell*. Das setzt Akzent, Platz 1, Kästen und Schrift auf einmal.
+2. Danach jede Farbe einzeln anpassen: Farbfeld anklicken und Farbe aussuchen. Die Vorschau ändert sich schon beim Aussuchen.
+3. Nicht sicher, wo eine Farbe wirkt? Maus über das Farbfeld halten, die Stellen leuchten in der Vorschau pink.
+4. Mit ↺ setzt du eine einzelne Farbe zurück. Geänderte Farben stehen fett.
+5. Unter *Größe & Position* stellst du mit Reglern die Größe von Tabelle, „Jetzt im Test“ und Produktleiste ein.
+
+Alles wird in der Vorlage gespeichert und lässt sich mit Strg+Z rückgängig machen.
+
 ## 6. Vorlagen
 
 Eine Vorlage speichert den Look einer Sendung: Stil mit allen Einstellungen, Titel, Personen, Produktanzahl, Beschriftung, Ebenen, Dauer der Tabelle, Bildrate und Auflösung. **Nicht** gespeichert werden Ereignisse und Video.
 
 - *Einstellungen › Vorlage › Speichern unter…* sichert die aktuellen Einstellungen unter einem Namen.
+- Eine Vorlage bearbeiten: Vorlage wählen, **Anwenden**, unter *Aussehen* anpassen und **Überschreiben** drücken.
 - Vorlage in der Liste wählen und **Anwenden**. Die Einstellungen werden übernommen, die Ereignisse bleiben. Strg+Z macht das Anwenden rückgängig.
 - **Als Standard** legt fest, welche Vorlage *Datei › Neu* und den Programmstart bestimmt. Mit „Werkseinstellung“ kommst du zum Auslieferungszustand zurück.
 - Zum Weitergeben nutzt du *Datei › Vorlage exportieren…*. Der Empfänger lädt die `*.vorlage.json` mit *Datei › Vorlage importieren…*.
@@ -158,7 +173,7 @@ Zum Einfügen in VEGAS setzt du den Cursor an den Videostart und wählst *Extras
 
 **Ich habe eine falsche Taste gedrückt.** Strg+Z macht es rückgängig.
 
-**Die Schriftgröße passt nicht.** Im Stil stellst du die Größe der Tabelle ein. Die Vorschau zeigt sofort, wie es aussieht.
+**Die Schriftgröße passt nicht.** Unter *Aussehen › Größe & Position* stellst du die Größe von Tabelle, „Jetzt im Test“ und Produktleiste ein. Die Vorschau zeigt sofort, wie es aussieht.
 
 ---
 

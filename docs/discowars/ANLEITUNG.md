@@ -10,7 +10,15 @@ ffmpeg ist dabei. Startmenü: *DiscoWars Overlay-Editor*.
 1. **Datei › Video wählen…** (oder Video aufs Fenster ziehen). Ohne Video geht es auch,
    dann läuft die Zeitleiste über einen grauen Hintergrund.
 2. **Einstellungen**: Titel, Personen (links/rechts), Produkte (Anzahl), Stil.
-3. **Erfassen** beim Abspielen (in die Vorschau klicken; die Tasten wirken auch bei markierter Tabelle, nur nicht beim Tippen in eine Zelle oder ein Eingabefeld):
+3. **Erfassen – empfohlen mit KI:** Reiter **KI (empfohlen)** (öffnet sich bei einem neuen
+   Projekt von selbst) → *Prompt in Zwischenablage kopieren* → zusammen mit dem Video in eine
+   Chat-KI (z. B. Gemini) geben → Antwort unten einfügen → im Prüfdialog abhaken. Die KI
+   liefert alle Wertungen samt Zeiten und auf Wunsch das Transkript (SRT); danach nur noch
+   in Tabelle, Text-Editor oder Zeitleiste nachbessern. Details: *Mit KI (empfohlen)* unten.
+
+   **Ohne KI** geht es genauso vollständig per Tastatur beim Abspielen (in die Vorschau
+   klicken; die Tasten wirken auch bei markierter Tabelle, nur nicht beim Tippen in eine
+   Zelle oder ein Eingabefeld):
 
    | Taste | Wirkung |
    |---|---|
@@ -25,8 +33,7 @@ ffmpeg ist dabei. Startmenü: *DiscoWars Overlay-Editor*.
    | Strg+Z / Strg+Y | Rückgängig / Wiederholen |
 
    Korrigiert jemand seine Wertung, einfach nochmal Punkte erfassen – die spätere gilt.
-   Oder alles als Text schreiben (siehe *Text-Editor*) bzw. eine KI die Arbeit machen
-   lassen (siehe *Mit KI*). Selten gebraucht: *Transkript › Regel-Vorschläge (ohne KI) …*
+   Oder alles als Text schreiben (siehe *Text-Editor*). Selten gebraucht: *Transkript › Regel-Vorschläge (ohne KI) …*
    schlägt aus einem importierten Transkript Ereignisse nach festen Regeln vor.
    Ist das Video nur ein Ausschnitt der Folge (oder beginnt später), passt **Bearbeiten ›
    Alle Zeiten verschieben …** (z. B. `-4:15`) alle Zeiten auf einmal an.
@@ -74,7 +81,7 @@ anderen und in der Vorschau. Alles lässt sich mit **Strg+Z** rückgängig mache
   **Strg+Leertaste** spielt ab/hält an, **Doppelklick** auf eine Zeile springt hin.
   *Kopieren als …* legt die Liste als Text, JSON oder XML in die Zwischenablage.
 
-## Mit KI (optional): Reiter „KI“
+## Mit KI (empfohlen): Reiter „KI (empfohlen)“
 ![Reiter KI mit Prompt-Baukasten](ki-reiter.png)
 
 Die KI liefert nur die *Vorgabe* (wer gibt wann wie viele Punkte, Auflösung, auf Wunsch
@@ -126,12 +133,37 @@ das Setup, prüft die Prüfsumme, schließt den Editor (vorher speichern), insta
 Windows-Abfrage nach Administratorrechten und startet neu. *Hilfe › Jetzt nach Updates suchen*
 prüft sofort.
 
+## Aussehen anpassen (Farben, Größen, Texte)
+Im Reiter **Einstellungen › Aussehen** stellst du den Look ein. Die Vorschau zeigt jede
+Änderung sofort – bei einem leeren Projekt mit Beispieldaten (Tabelle, „Jetzt im Test“ und
+Produktleiste gleichzeitig; Schalter *Beispiel in der Vorschau zeigen*).
+
+![Aussehen bearbeiten](aussehen.png)
+
+- **Farbschema:** fertige Kombination (z. B. *Orange / Anthrazit*, *Blau / Nachtblau*, *Hell*)
+  für Akzent, Platz 1, Kästen und Schrift. Danach lässt sich jede Farbe einzeln ändern.
+- **Farben der Tabelle:** jede Farbe des gewählten Stils hat ein eigenes Farbfeld (z. B. bei
+  der Kreidetafel Tafel, Holzrahmen, Kreide, Kreide je Person). Farbfeld anklicken – die
+  Vorschau ändert sich schon beim Aussuchen.
+- **Farben für „Jetzt im Test“ und Produktleiste:** Akzent (Orange), Kästen (Anthrazit),
+  Schrift (Weiß), Nebenschrift und Deckkraft der Kästen.
+- **Wo wirkt eine Farbe?** Maus über ein Farbfeld halten: die betroffenen Stellen leuchten in
+  der Vorschau pink. ↺ setzt eine einzelne Farbe zurück, geänderte Farben stehen fett.
+- **Größe & Position:** Regler für die Größe von Tabelle, „Jetzt im Test“ und Produktleiste,
+  dazu feste Positionen (leer = automatisch).
+- **Texte:** Überschriften und Beschriftungen des Stils.
+- **Alles auf Stil-Standard zurücksetzen** stellt den Auslieferungszustand des Stils her.
+
+Alles lässt sich mit Strg+Z rückgängig machen und wird in der Vorlage gespeichert.
+
 ## Vorlagen
 Eine Vorlage merkt sich den Look einer Sendung: Stil mit allen Stil-Optionen, Titel,
 Personen, Produktanzahl, Beschriftung, Ebenen, Tabellen-Dauer, Bildrate und Auflösung –
 **keine** Ereignisse und kein Video.
 
 - **Einstellungen › Vorlage › Speichern unter…**: aktuelle Einstellungen unter einem Namen sichern.
+- **Vorlage bearbeiten:** Vorlage wählen, **Anwenden**, unter *Aussehen* anpassen, dann
+  **Überschreiben** – die Vorlage hat jetzt den neuen Look.
 - Vorlage in der Liste wählen und **Anwenden**: Einstellungen werden übernommen, die
   Ereignisse bleiben unverändert. **Strg+Z** macht das Anwenden rückgängig.
 - **Als Standard**: die gewählte Vorlage wird für **Datei › Neu** (und den Programmstart)
