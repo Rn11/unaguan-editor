@@ -79,6 +79,10 @@ class AiPanel(QWidget):
         form.addRow("KI bekommt:", row)
         self.include = QCheckBox("Bisherige Ereignisliste mitschicken (KI prüft, korrigiert, ergänzt)")
         form.addRow("", self.include)
+        self.want_srt = QCheckBox("KI liefert auch das Transkript (SRT-Untertitel) – wird ins Projekt übernommen")
+        self.want_srt.setToolTip("Die KI hängt nach der Ereignisliste das komplette Transkript als SRT an. Der Editor "
+                                 "speichert es im Projekt; es lässt sich als .srt exportieren (z. B. für Untertitel).")
+        form.addRow("", self.want_srt)
         self.context = QPlainTextEdit()
         self.context.setPlaceholderText("Hinweise zu dieser Folge, z. B. „Folge Eiskaffee. Produkt 4 wurde zweimal "
                                         "probiert, gewertet wird nur das zweite Mal.“ (wird im Projekt gemerkt)")
@@ -188,6 +192,7 @@ class AiPanel(QWidget):
         for w in (self.source, self.fmt):
             w.currentIndexChanged.connect(self._changed)
         self.include.toggled.connect(self._changed)
+        self.want_srt.toggled.connect(self._changed)
         self.context.textChanged.connect(self._changed)
         self.set_project(project)
 
@@ -200,6 +205,7 @@ class AiPanel(QWidget):
             self.source.setCurrentIndex(max(0, self.source.findData(ai.get("source", "video"))))
             self.fmt.setCurrentIndex(max(0, self.fmt.findData(ai.get("format", "json"))))
             self.include.setChecked(bool(ai.get("include_events", False)))
+            self.want_srt.setChecked(bool(ai.get("transcript", True)))
             self.context.setPlainText(str(ai.get("context", "")))
             tpl = None
             if isinstance(ai.get("vorlage"), dict):
@@ -216,7 +222,8 @@ class AiPanel(QWidget):
 
     def options(self) -> dict:
         return {"source": self.source.currentData(), "format": self.fmt.currentData(),
-                "include_events": self.include.isChecked(), "context": self.context.toPlainText().strip(),
+                "include_events": self.include.isChecked(), "transcript": self.want_srt.isChecked(),
+                "context": self.context.toPlainText().strip(),
                 "vorlage": self.template.to_dict()}
 
     def _changed(self, *_):
@@ -400,7 +407,8 @@ class AiPanel(QWidget):
     def prompt(self) -> str:
         o = self.options()
         return PK.render(self.template, self.project, self.segments_fn() or None, source=o["source"],
-                         answer_format=o["format"], context=o["context"], include_events=o["include_events"])
+                         answer_format=o["format"], context=o["context"], include_events=o["include_events"],
+                         with_transcript=o["transcript"])
 
     def update_preview(self):
         text = self.prompt()

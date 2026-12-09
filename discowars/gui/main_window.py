@@ -298,9 +298,15 @@ class MainWindow(QMainWindow):
 
         t = mb.addMenu("&Transkript")
         act(t, "Transkript importieren …", self.import_transcript_dialog,
-            tip="Whisper-JSON, SRT, VTT oder TXT laden und Ereignisse vorschlagen lassen")
+            tip="Whisper-JSON, SRT, VTT oder TXT laden – geht in den KI-Prompt mit")
         self.whisper_act = act(t, "Mit Whisper transkribieren …", self.transcribe_dialog)
-        self.suggest_again_act = act(t, "Vorschläge erneut anzeigen …", self.show_transcript_suggestions)
+        t.addSeparator()
+        act(t, "Als SRT speichern …", self.export_srt_dialog,
+            tip="Transkript des Projekts als Untertitel-Datei (.srt) speichern, Sprecher als [Name]")
+        t.addSeparator()
+        self.suggest_again_act = act(t, "Regel-Vorschläge (ohne KI) …", self.show_transcript_suggestions,
+                                     tip="Ereignisse nach festen Regeln aus dem Transkript vorschlagen (Fallback "
+                                         "ohne KI)")
         self._update_whisper_action()
 
         k = mb.addMenu("&KI")
@@ -900,7 +906,7 @@ class MainWindow(QMainWindow):
             return
         self.project = PR.new_project(U.presets_dir())
         self.path = None
-        self.segments = []
+        self.segments = self._project_segments()
         self._project_replaced()
         self.notify("Neues Projekt")
 
@@ -959,7 +965,7 @@ class MainWindow(QMainWindow):
         self.project = proj
         is_csv = str(path).lower().endswith(".csv")
         self.path = None if is_csv else str(path)
-        self.segments = []
+        self.segments = self._project_segments()
         self._project_replaced()
         if is_csv:
             self.set_dirty(True)
@@ -1110,7 +1116,7 @@ class MainWindow(QMainWindow):
         if p:
             self.import_transcript(p)
 
-    def import_transcript(self, path: str, show: bool = True):
+    def import_transcript(self, path: str, show: bool = False):
         from ..transcript import load_transcript
         try:
             segs = load_transcript(path)
@@ -1120,12 +1126,50 @@ class MainWindow(QMainWindow):
         if not segs:
             QMessageBox.warning(self, "Transkript", "Das Transkript enthält keine Segmente.")
             return None
-        self.segments = segs
-        self.ai_panel.project_changed()
-        self.notify(f"Transkript geladen: {len(segs)} Segmente")
+        self.set_transcript(segs)
+        self.notify(f"Transkript geladen: {len(segs)} Segmente – geht im Reiter KI in den Prompt mit "
+                    "(Regel-Vorschläge ohne KI: Menü Transkript)", ms=4500)
         if show:
             self.show_transcript_suggestions()
         return segs
+
+    def _project_segments(self) -> list:
+        from ..transcript import segments_from_dicts
+        return segments_from_dicts(getattr(self.project, "transcript", None) or [])
+
+    def set_transcript(self, segs):
+        """Transkript fürs Projekt setzen (wird in der .punkte.json gespeichert und geht in den KI-Prompt)."""
+        from ..transcript import segments_to_dicts
+        self.segments = list(segs or [])
+        data = segments_to_dicts(self.segments)
+        if data != (self.project.transcript or []):
+            self.project.transcript = data
+            self.set_dirty(True)
+        self.ai_panel.project_changed()
+
+    def export_srt_dialog(self):
+        if not self.segments:
+            QMessageBox.information(self, "Transkript", "Das Projekt hat noch kein Transkript (importieren, mit "
+                                    "Whisper erzeugen oder von der KI mitliefern lassen).")
+            return
+        base = (Path(self.path).name.split(".")[0] if self.path else "") or "Transkript"
+        start = str((Path(self.path).parent if self.path else Path.home()) / (base + ".srt"))
+        p, _ = QFileDialog.getSaveFileName(self, "Transkript als SRT speichern", start, "Untertitel (*.srt)")
+        if p:
+            self.export_srt(p)
+
+    def export_srt(self, path: str) -> bool:
+        from ..transcript import to_srt
+        if not path.lower().endswith(".srt"):
+            path += ".srt"
+        names = {p.key: p.name for p in self.project.persons}
+        try:
+            Path(path).write_text(to_srt(self.segments, names), encoding="utf-8")
+        except OSError as exc:
+            QMessageBox.critical(self, "Transkript", U.friendly_error(exc))
+            return False
+        self.notify(f"SRT gespeichert: {Path(path).name} ({len(self.segments)} Zeilen)")
+        return True
 
     def show_transcript_suggestions(self):
         if not self.segments:
@@ -1139,16 +1183,21 @@ class MainWindow(QMainWindow):
             return
         self.show_suggestions(sugg, self.segments, "Vorschläge aus dem Transkript")
 
-    def make_suggestion_dialog(self, suggestions, segments=None, title="Vorschläge übernehmen", meta=None):
-        dlg = SuggestionDialog(self.project, suggestions, segments, self, title, meta=meta)
+    def make_suggestion_dialog(self, suggestions, segments=None, title="Vorschläge übernehmen", meta=None,
+                               transcript=None):
+        dlg = SuggestionDialog(self.project, suggestions, segments, self, title, meta=meta,
+                               transcript_count=len(transcript or []))
         if meta is not None and (self.project.ai or {}).get("include_events") and self.project.events:
             dlg.replace_rb.setChecked(True)      # KI hat die vollständige, korrigierte Liste geliefert
         dlg.playRequested.connect(lambda t: (self.seek(t), self.transport.play()))
         return dlg
 
-    def show_suggestions(self, suggestions, segments=None, title="Vorschläge übernehmen", meta=None):
-        dlg = self.make_suggestion_dialog(suggestions, segments, title, meta)
+    def show_suggestions(self, suggestions, segments=None, title="Vorschläge übernehmen", meta=None,
+                         transcript=None):
+        dlg = self.make_suggestion_dialog(suggestions, segments, title, meta, transcript)
         if dlg.exec() == SuggestionDialog.DialogCode.Accepted:
+            if transcript and dlg.take_transcript():
+                self.set_transcript(transcript)
             self.apply_events(dlg.selected_events(), dlg.replace_mode(), dlg.selected_meta())
 
     def apply_events(self, events: list[Event], replace: bool, meta: dict | None = None):
@@ -1201,9 +1250,10 @@ class MainWindow(QMainWindow):
         video = self.project.video
 
         def done(segs):
-            self.segments = list(segs or [])
-            if self.segments:
-                self.show_transcript_suggestions()
+            if segs:
+                self.set_transcript(segs)
+                self.notify(f"Transkript fertig: {len(self.segments)} Segmente – geht im Reiter KI in den "
+                            "Prompt mit", ms=4500)
             else:
                 QMessageBox.warning(self, "Whisper", "Kein Text erkannt.")
         self.run_task("Transkription läuft …", lambda prog, canc: transcribe(video, m, prog, canc), done)
@@ -1247,11 +1297,16 @@ class MainWindow(QMainWindow):
             return str(exc)
         meta = meta_changes(self.project, v.meta)
         if not v.items and not meta:
+            if v.transcript:
+                self.set_transcript(v.transcript)
+                self.notify(f"Transkript aus der KI-Antwort übernommen: {len(v.transcript)} Zeilen "
+                            "(Transkript › Als SRT speichern …)", ms=4500)
+                return ""
             return "Die Antwort enthält keine Ereignisse."
         names = {"json": "JSON", "xml": "XML", "text": "Text"}
         sugg = [Suggestion(it.event, it.confidence, it.reason or f"KI-Antwort ({names.get(v.fmt, v.fmt)})")
                 for it in v.items]
-        self.show_suggestions(sugg, None, "Vorgabe aus der KI-Antwort", meta)
+        self.show_suggestions(sugg, None, "Vorgabe aus der KI-Antwort", meta, v.transcript)
         return ""
 
     # ================================================================ Export

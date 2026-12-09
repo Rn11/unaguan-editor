@@ -193,6 +193,8 @@ class Vorgabe:
     fmt: str = ""               # "json" | "xml" | "text"
     #: (Zeile, Meldung) – nur beim Text-Format; leere Liste = fehlerfrei
     errors: list[tuple[int, str]] = field(default_factory=list)
+    #: von der KI mitgeliefertes Transkript (``transcript.Segment``), aus einem SRT-Teil der Antwort
+    transcript: list = field(default_factory=list)
 
     @property
     def events(self) -> list[Event]:
@@ -661,15 +663,82 @@ def detect_format(text: str) -> str:
     return "text"
 
 
+TRANSCRIPT_MARKER = "=== TRANSKRIPT (SRT) ==="
+_MARKER_RE = re.compile(r"^\s*=+\s*TRANSKRIPT[^\n]*$", re.IGNORECASE | re.MULTILINE)
+_SRT_FENCE_RE = re.compile(r"```\s*(?:srt|subrip)\s*\n(.*?)```", re.IGNORECASE | re.DOTALL)
+_SRT_CUE_RE = re.compile(r"^\s*\d+\s*\n\s*\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}\s*-->", re.MULTILINE)
+
+
+def split_transcript(text: str) -> tuple[str, str]:
+    """Trennt einen SRT-Transkript-Teil von der Ereignisliste: (Ereignis-Teil, SRT-Teil oder "").
+
+    Erkannt werden die Trennzeile ``=== TRANSKRIPT (SRT) ===``, ein ```srt-Codeblock oder
+    der erste SRT-Eintrag (``1`` / ``00:00:01,000 --> …``)."""
+    m = _SRT_FENCE_RE.search(text)
+    if m:
+        rest = text[:m.start()] + text[m.end():]
+        rest = _MARKER_RE.sub("", rest)
+        return rest, m.group(1)
+    m = _MARKER_RE.search(text)
+    if m:
+        return text[:m.start()], text[m.end():]
+    m = _SRT_CUE_RE.search(text)
+    if m:
+        return text[:m.start()], text[m.start():]
+    return text, ""
+
+
+def parse_transcript_part(srt: str, persons: list[Person] | None = None) -> list:
+    """SRT-Teil -> ``transcript.Segment``-Liste; Sprecher („[Sven] …“ oder „Sven: …“) -> Personen-Schlüssel."""
+    from .transcript import parse_transcript_text
+    srt = re.sub(r"```[a-zA-Z]*", "", srt or "").strip()
+    if not srt:
+        return []
+    segs = parse_transcript_text(srt, "srt")
+    names = {}
+    for p in persons or []:
+        names[p.key.lower()] = p.key
+        names[p.name.strip().lower()] = p.key
+    for seg in segs:
+        spk = seg.speaker
+        if not spk:
+            m = re.match(r"^\s*([A-Za-zÄÖÜäöüß][\wÄÖÜäöüß .-]{0,23}):\s+(.*)$", seg.text)
+            if m and (m.group(1).strip().lower() in names
+                      or m.group(1).strip().lower() in ("sprecher", "off", "stimme", "erzähler")):
+                spk, seg.text = m.group(1).strip(), m.group(2).strip()
+        seg.speaker = names.get(spk.strip().lower(), spk.strip()) if spk else ""
+    return segs
+
+
 def parse_vorgabe(text: str, project: Project | None = None) -> Vorgabe:
-    """Antwort einer KI (oder von Hand geschriebene Vorgabe) lesen – JSON, XML oder Text.
+    """Antwort einer KI (oder von Hand geschriebene Vorgabe) lesen – JSON, XML oder Text,
+    optional mit Transkript als SRT-Teil (siehe :func:`split_transcript`).
 
     Fehler -> ``ValueError`` mit deutscher Meldung. Unbekannte Felder werden ignoriert.
+    Eine Antwort nur mit Transkript (ohne Ereignisse) ist erlaubt.
     """
     text = (text or "").strip()
     if not text:
         raise ValueError("Die Antwort ist leer.")
     persons = project.persons if project is not None else None
+    body, srt = split_transcript(text)
+    segs = parse_transcript_part(srt, persons) if srt else []
+    body = body.strip()
+    if segs and not re.sub(r"```[a-zA-Z]*", "", body).strip():
+        return Vorgabe(fmt="srt", transcript=segs)
+    try:
+        v = _parse_events_part(body, persons)
+    except ValueError:
+        if segs and not re.search(r"[{<]|^\s*\[?\d+:\d", body, re.MULTILINE):
+            return Vorgabe(fmt="srt", transcript=segs)     # nur Erklärtext + Transkript
+        raise
+    v.transcript = segs
+    return v
+
+
+def _parse_events_part(text: str, persons) -> Vorgabe:
+    if not text:
+        raise ValueError("Die Antwort ist leer.")
     fmt = detect_format(text)
     if fmt == "xml":
         return parse_xml(text, persons)

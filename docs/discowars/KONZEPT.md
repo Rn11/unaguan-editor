@@ -32,7 +32,7 @@ Alles andere (Rangfolge, Summen, Animationen, wann die Tabelle ein- und ausblend
 Korrekturen, Aufdecken der Marken) rechnet der Renderer daraus aus. Gleiche Liste = exakt
 gleiche Bilder, jedes Mal.
 
-## Drei Wege, die Ereignisse zu erfassen
+## Zwei Wege, die Ereignisse zu erfassen
 
 1. **Von Hand per Tastatur (0 % KI, empfohlen).** Video im Editor laden, abspielen und
    an der richtigen Stelle eine Taste drücken: `N` = nächstes Produkt im Test,
@@ -40,17 +40,9 @@ gleiche Bilder, jedes Mal.
    `+` danach = halber Punkt), `E` = Ende der Verkostung, `A` = Auflösung (Markenname),
    `T` = Endstand. Eine Folge braucht so etwa 30 Tastendrücke; mit doppelter Geschwindigkeit
    und Springen (`→` = +5 s) dauert das 10–15 Minuten. Zeiten lassen sich in der Tabelle
-   nachjustieren („Zeit = aktuelle Position“).
-2. **Halbautomatisch aus dem Transkript (0 % KI, nur Regeln).** Ein Transkript
-   (Whisper-JSON, SRT, VTT oder TXT mit Zeitstempeln) importieren. Feste deutsche
-   Regeln erkennen „ich gebe dem eine Sieben“, „bin da bei einer 6“, „Nummer 3“,
-   „Nummer eins ist Aldi“ usw. und schlagen Ereignisse mit Sicherheit und Begründung vor.
-   Man hakt ab, ordnet bei Bedarf die Person zu, fertig. Im Testvideo (Eiskaffee) hat das
-   31 von 31 Ereignissen ohne Fehlalarm gefunden; bei neuen Folgen wird es weniger sein,
-   darum bleibt der Bestätigungsschritt. Transkribieren kann der Editor selbst, wenn
-   `faster-whisper` installiert ist, sonst nimmt er ein fertiges Transkript (z. B. aus
-   VEGAS, Premiere, YouTube-Untertiteln oder Whisper).
-3. **KI liefert eine Vorgabe (Max' Idee, seit 0.2.0 ausgebaut).** Der Reiter *KI* baut mit
+   nachjustieren („Zeit = aktuelle Position“). Alternativ alles im *Text-Editor* tippen
+   (`1:07,8  punkte 2 Sven 7`, Strg+T setzt die Abspielposition ein).
+2. **KI liefert eine Vorgabe (Max' Idee, seit 0.2.0 ausgebaut).** Der Reiter *KI* baut mit
    dem Prompt-Baukasten (Säulen Rolle, Aufgabe, Kontext, Ausgabeformat, Grenzen + Two-Shot-
    und Negativ-Beispiele + Selbstprüfung, speicherbar als Vorlage, eingebaut der
    „Universalprompt“) einen einheitlichen Auftrag: die KI bekommt das Transkript **oder das Video selbst**
@@ -60,9 +52,20 @@ gleiche Bilder, jedes Mal.
    und Begründung – als JSON, XML oder Text. *KI › KI-Antwort einfügen…* erkennt das Format,
    der Prüfdialog zeigt alles zum Abhaken. Die KI macht also nur das „dynamische Element“;
    Gestaltung und Rendern bleiben im Programm. Kostet einen Chat, keinen API-Schlüssel.
+   Seit 0.3.0 liefert die KI auf Wunsch auch das **Transkript als SRT** mit (Max: „der
+   Transkript-Weg IST der KI-Weg“); es wird im Projekt gespeichert (`transcript`) und lässt
+   sich als `.srt` exportieren. Ein vorhandenes Transkript (Import/Whisper) geht weiter als
+   Futter in den Prompt.
 
-Alle drei Wege landen in derselben Ereignisliste; mischen ist erlaubt (z. B. Vorschläge
+Beide Wege landen in derselben Ereignisliste; mischen ist erlaubt (z. B. KI-Vorgabe
 übernehmen, dann zwei Zeiten per Hand korrigieren).
+
+**Nebenweg (optional, eher selten): Regel-Vorschläge aus dem Transkript.** Ein importiertes
+Transkript (Whisper-JSON, SRT, VTT, TXT) dient vor allem als Futter für den KI-Prompt. Unter
+*Transkript › Regel-Vorschläge (ohne KI) …* erkennen zusätzlich feste deutsche Regeln
+Formulierungen wie „ich gebe dem eine Sieben“ oder „Nummer eins ist Aldi“ und schlagen
+Ereignisse zum Abhaken vor. Das bleibt als Fallback ohne KI drin, steht aber nicht mehr im
+Vordergrund.
 
 ## Nachbearbeiten wie in einem Editor
 
@@ -127,4 +130,5 @@ Import alles anzusehen.
 1. VEGAS-Import mit einer echten Folge testen, ggf. Skript anpassen.
 2. Eigene Stil-Vorlagen speichern/teilen (Farben, Position, Titel als Datei).
 3. Sprechererkennung (links/rechts) für die Transkript-Vorschläge.
-4. Optional: Transkription mitliefern (eigenes Zusatzpaket).
+4. Optional: Transkription lokal mitliefern (eigenes Zusatzpaket) – meist unnötig, da die KI
+   das SRT-Transkript liefert.

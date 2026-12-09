@@ -64,3 +64,16 @@ def test_broken_template_file(tmp_path):
     assert PK.list_templates(tmp_path) == []
     with pytest.raises(ValueError):
         PK.PromptTemplate.from_dict({"format": "etwas-anderes"})
+
+
+def test_transcript_block_auto_and_parse_roundtrip():
+    from discowars.vorgabe import TRANSCRIPT_MARKER, parse_vorgabe
+    p = Project()
+    t = PK.PromptTemplate.universal()
+    assert TRANSCRIPT_MARKER in PK.render(t, p, source="video")              # automatisch bei Video
+    assert TRANSCRIPT_MARKER not in PK.render(t, p, source="video", with_transcript=False)
+    old = PK.PromptTemplate.from_dict({"name": "alt", "blocks": [{"id": "rolle"}]})
+    assert old.block("transkript").enabled                                      # alte Vorlagen: Schalter wirkt
+    v = parse_vorgabe('{"ereignisse": []}\n' + TRANSCRIPT_MARKER + "\n1\n00:00:01,000 --> 00:00:02,000\n"
+                      "[Sven] Hallo\n", p)
+    assert v.transcript and v.transcript[0].speaker == "A"
