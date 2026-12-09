@@ -1345,8 +1345,8 @@ class MainWindow(QMainWindow):
     def export_package_dialog(self):
         if not self.project.events:
             QMessageBox.information(self, "Overlay-Paket", "Das Projekt enthält noch keine Ereignisse – das Paket "
-                                    "wäre leer. Erst Wertungen erfassen – empfohlen per KI (Reiter KI), oder per Tastatur "
-                                    "(N, Q/P + Ziffer …).")
+                                    "wäre leer. Erst Wertungen erfassen – empfohlen per KI (Reiter KI), "
+                                    "oder per Tastatur (N, Q/P + Ziffer …).")
             return
         start = str(Path(self.path).parent) if self.path else str(Path.home())
         d = QFileDialog.getExistingDirectory(self, "Ordner für das Overlay-Paket wählen", start)
