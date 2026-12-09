@@ -50,8 +50,10 @@ gleiche Bilder, jedes Mal.
    darum bleibt der Bestätigungsschritt. Transkribieren kann der Editor selbst, wenn
    `faster-whisper` installiert ist, sonst nimmt er ein fertiges Transkript (z. B. aus
    VEGAS, Premiere, YouTube-Untertiteln oder Whisper).
-3. **KI liefert eine Vorgabe (Max' Idee, seit 0.2.0 ausgebaut).** *KI › KI-Auftrag
-   erstellen…* baut einen Auftrag: die KI bekommt das Transkript **oder das Video selbst**
+3. **KI liefert eine Vorgabe (Max' Idee, seit 0.2.0 ausgebaut).** Der Reiter *KI* baut mit
+   dem Prompt-Baukasten (Säulen Rolle, Aufgabe, Kontext, Ausgabeformat, Grenzen + Two-Shot-
+   und Negativ-Beispiele + Selbstprüfung, speicherbar als Vorlage, eingebaut der
+   „Universalprompt“) einen einheitlichen Auftrag: die KI bekommt das Transkript **oder das Video selbst**
    (KI mit Videoverständnis, z. B. Gemini), dazu freien Kontext vom Cutter und auf Wunsch
    die bisherige Liste zum Prüfen/Ergänzen. Sie antwortet mit einer *Vorgabe* – Ereignisse
    plus Projektangaben (Titel, Personen, Produktanzahl, Stil), je Ereignis mit Sicherheit

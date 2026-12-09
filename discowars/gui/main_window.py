@@ -24,15 +24,18 @@ from .. import presets as PR
 from .. import render as R
 from ..model import Event, Project, format_points
 from . import util as U
-from .dialogs import (AiPromptDialog, AiReplyDialog, RevealDialog, ShortcutsDialog, SuggestionDialog, VideoExportDialog)
+from .dialogs import (AiReplyDialog, RevealDialog, ShortcutsDialog, SuggestionDialog, VideoExportDialog)
 from .events_table import EventDelegate, EventTableModel
 from .settings_panel import SettingsPanel
 from .text_editor import TextEditorPanel
 from .util import KIND_NAMES, fmt_time
+from . import update_check
+from .ai_panel import AiPanel
 from .widgets import PreviewWidget, TimelineWidget, Transport
 from .workers import TaskRunner
 
 APP_NAME = "DiscoWars Overlay-Editor"
+WIKI_URL = "https://github.com/Rn11/unaguan-editor/blob/main/docs/discowars/ANLEITUNG.md"
 PENDING_SECONDS = 1.5
 OVERLAY_INTERVAL_MS = 83          # max. ~12 Overlay-Renderings/s während der Wiedergabe
 AUTOSAVE_MS = 60_000
@@ -233,6 +236,10 @@ class MainWindow(QMainWindow):
         self.text_panel.playToggleRequested.connect(self.transport.toggle)
         self.tabs.addTab(self.text_panel, "Text-Editor")
 
+        self.ai_panel = AiPanel(self.project, lambda: self.segments, self.apply_ai_text, self._remember_ai_options)
+        self.ai_panel.notify = lambda text, error=False: self.notify(text, error=error, ms=4500)
+        self.tabs.addTab(self.ai_panel, "KI")
+
         self.settings = SettingsPanel(self.project, self.modify)
         self.settings.notify = self.notify
         self.tabs.addTab(self.settings, "Einstellungen")
@@ -297,11 +304,10 @@ class MainWindow(QMainWindow):
         self._update_whisper_action()
 
         k = mb.addMenu("&KI")
-        act(k, "KI-Auftrag erstellen …", self.ai_prompt_dialog, "Ctrl+Shift+K",
-            tip="Auftrag für ChatGPT/Claude/Gemini zusammenstellen: Transkript oder Video, eigener Kontext, "
-                "Antwortformat")
-        act(k, "Auftrag erneut kopieren", self.copy_ai_prompt,
-            tip="Auftrag mit den zuletzt gewählten Einstellungen in die Zwischenablage kopieren")
+        act(k, "Prompt-Baukasten öffnen", self.ai_prompt_dialog, "Ctrl+Shift+K",
+            tip="Reiter KI: Prompt aus Bausteinen zusammenstellen, Vorlagen, Kontext, Antwortformat")
+        act(k, "Prompt kopieren", self.copy_ai_prompt,
+            tip="Prompt mit den aktuellen Bausteinen und Einstellungen in die Zwischenablage kopieren")
         act(k, "KI-Antwort einfügen …", self.paste_ai_reply, "Ctrl+Shift+V",
             tip="Antwort der KI (JSON, XML oder Text) einlesen, prüfen und übernehmen")
 
@@ -312,8 +318,17 @@ class MainWindow(QMainWindow):
 
         h = mb.addMenu("&Hilfe")
         act(h, "Tastenkürzel (F1)", self.show_shortcuts)
+        act(h, "Bedienungsanleitung", lambda: QDesktopServices.openUrl(QUrl(WIKI_URL)))
+        h.addSeparator()
+        self.auto_update_action = QAction("Beim Start nach Updates suchen", self, checkable=True)
+        self.auto_update_action.setChecked(update_check.enabled())
+        self.auto_update_action.toggled.connect(update_check.set_enabled)
+        h.addAction(self.auto_update_action)
+        act(h, "Jetzt nach Updates suchen", lambda: self.check_updates(manual=True))
+        h.addSeparator()
         act(h, "Über …", self.show_about)
         self._rebuild_recent()
+        self._build_update_ui()
 
     def _update_whisper_action(self):
         try:
@@ -409,7 +424,9 @@ class MainWindow(QMainWindow):
         self.count_label.setText(f"{len(self.project.events)} Ereignisse")
         if reload_settings:
             self.settings.set_project(self.project)
+            self.ai_panel.set_project(self.project)
         self.text_panel.project_changed()
+        self.ai_panel.project_changed()
         self._overlay_key = None
         self.request_overlay(immediate=True)
         self._check_timer.start()
@@ -421,6 +438,7 @@ class MainWindow(QMainWindow):
         self.model.set_project(self.project)
         self.settings.set_project(self.project)
         self.text_panel.set_project(self.project)
+        self.ai_panel.set_project(self.project)
         self.set_dirty(False)
         video = self.project.video
         if video and os.path.exists(video):
@@ -1103,6 +1121,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Transkript", "Das Transkript enthält keine Segmente.")
             return None
         self.segments = segs
+        self.ai_panel.project_changed()
         self.notify(f"Transkript geladen: {len(segs)} Segmente")
         if show:
             self.show_transcript_suggestions()
@@ -1196,59 +1215,44 @@ class MainWindow(QMainWindow):
             self.set_dirty(True)
 
     def ai_prompt_dialog(self):
-        dlg = AiPromptDialog(self.project, self.segments, self)
-        accepted = dlg.exec() == AiPromptDialog.DialogCode.Accepted
-        self._remember_ai_options(dlg.options())
-        if accepted:
-            QApplication.clipboard().setText(dlg.prompt())
-            src = dlg.options()["source"]
-            self.notify("Auftrag kopiert – im KI-Tool einfügen"
-                        + (" und das Video hochladen" if src == "video" else "")
-                        + ", Antwort über KI › KI-Antwort einfügen zurück.", ms=5000)
+        self.tabs.setCurrentWidget(self.ai_panel)
+        self.ai_panel.bottom.setCurrentIndex(0)
 
     def copy_ai_prompt(self) -> str:
-        from ..ai_prompt import build_prompt
-        o = dict(self.project.ai or {})
-        text = build_prompt(self.project, self.segments or None, source=o.get("source", "transkript"),
-                            context=str(o.get("context", "")), answer_format=o.get("format", "json"),
-                            include_events=bool(o.get("include_events")))
-        QApplication.clipboard().setText(text)
-        extra = ("" if self.segments or o.get("source") == "video" else
-                 "\n\nHinweis: Es ist noch kein Transkript geladen – der Auftrag enthält "
-                 "nur die Formatbeschreibung. Füge das Transkript selbst an, importiere es vorher "
-                 "(Transkript > Transkript importieren …) oder wähle unter KI › KI-Auftrag erstellen "
-                 "„Video direkt“.")
-        self.info_box("Auftrag kopiert",
-                      "Der Auftrag liegt in der Zwischenablage. Füge ihn in ein Chat-KI-Tool ein und kopiere "
-                      "die Antwort zurück über „KI > KI-Antwort einfügen …“." + extra)
-        return text
+        return self.ai_panel.copy_prompt()
 
     def info_box(self, title: str, text: str):
         QMessageBox.information(self, title, text)
 
     def paste_ai_reply(self, text: str | None = None):
-        from ..transcript import Suggestion
-        from ..vorgabe import meta_changes, parse_vorgabe
         dlg = AiReplyDialog(self)
         if text:
             dlg.edit.setPlainText(text)
         while True:
             if dlg.exec() != AiReplyDialog.DialogCode.Accepted:
                 return
-            try:
-                v = parse_vorgabe(dlg.text(), self.project)
-            except ValueError as exc:
-                dlg.error.setText(str(exc))
+            err = self.apply_ai_text(dlg.text())
+            if err:
+                dlg.error.setText(err)
                 continue
-            break
+            return
+
+    def apply_ai_text(self, text: str) -> str:
+        """KI-Antwort lesen und im Prüfdialog zeigen. Liefert eine Fehlermeldung oder ``""``."""
+        from ..transcript import Suggestion
+        from ..vorgabe import meta_changes, parse_vorgabe
+        try:
+            v = parse_vorgabe(text, self.project)
+        except ValueError as exc:
+            return str(exc)
         meta = meta_changes(self.project, v.meta)
         if not v.items and not meta:
-            QMessageBox.information(self, "KI-Antwort", "Die Antwort enthält keine Ereignisse.")
-            return
+            return "Die Antwort enthält keine Ereignisse."
         names = {"json": "JSON", "xml": "XML", "text": "Text"}
         sugg = [Suggestion(it.event, it.confidence, it.reason or f"KI-Antwort ({names.get(v.fmt, v.fmt)})")
                 for it in v.items]
         self.show_suggestions(sugg, None, "Vorgabe aus der KI-Antwort", meta)
+        return ""
 
     # ================================================================ Export
     def run_task(self, title, fn, on_success=None, on_error=None, show_dialog=True) -> TaskRunner:
@@ -1334,6 +1338,128 @@ class MainWindow(QMainWindow):
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
     # ================================================================ Schließen
+    # ================================================================ Updates
+    def _build_update_ui(self) -> None:
+        from .. import updates
+        self.update_info = None
+        self.update_label = QLabel()
+        self.update_label.setTextFormat(Qt.TextFormat.RichText)
+        self.update_label.setOpenExternalLinks(False)
+        self.update_label.linkActivated.connect(self._update_link)
+        self.update_label.setVisible(False)
+        self.statusBar().addPermanentWidget(self.update_label)
+        self.update_checker = update_check.UpdateChecker(self)
+        self.update_checker.done.connect(self._update_result)
+        self.update_installer = update_check.UpdateInstaller(self)
+        self.update_installer.progress.connect(self._update_progress)
+        self.update_installer.done.connect(self._update_prepared)
+        self.update_dialog = None
+        self.update_kind = updates.install_kind()
+        self._launch_update = updates.launch
+        if update_check.enabled():
+            self.check_updates(manual=False)
+        QTimer.singleShot(0, self._report_previous_update)
+
+    def _report_previous_update(self) -> None:
+        from .. import updates
+        res = updates.pending_result()
+        if res is None:
+            return
+        status, detail = res
+        if status == "ok":
+            self.statusBar().showMessage(f"Update installiert: Du hast jetzt Version {detail}.", 15000)
+        else:
+            QMessageBox.warning(
+                self, "Update hat nicht geklappt",
+                "Das Update konnte nicht installiert werden. Du hast weiter die bisherige Version "
+                f"({__version__}). Über Hilfe › Jetzt nach Updates suchen kannst du es noch einmal versuchen "
+                "oder das Setup von der Release-Seite laden.\n\nDetails:\n" + (detail or "(kein Protokoll)"))
+
+    def check_updates(self, manual: bool = False) -> None:
+        if self.update_checker.start(manual) and manual:
+            self.statusBar().showMessage("Suche nach Updates …")
+
+    def _update_result(self, info, manual: bool, error: str) -> None:
+        from .. import updates
+        self.update_info = info
+        if info:
+            if updates.can_self_update(info, self.update_kind if self.update_kind != "source" else None):
+                action = '<a href="#install">Jetzt aktualisieren</a>'
+            else:
+                action = f'<a href="{info.url}">Setup herunterladen</a>'
+            self.update_label.setText(f'Neue Version {info.version} verfügbar: {action}'
+                                      f' · <a href="{info.page}">Was ist neu?</a>')
+            self.update_label.setVisible(True)
+            if manual:
+                self.statusBar().showMessage(f"Neue Version {info.version} verfügbar (Link unten rechts).")
+        elif manual:
+            QMessageBox.information(
+                self, "Updates",
+                f"Konnte nicht nach Updates suchen:\n{error}" if error
+                else f"Du hast die neueste Version ({__version__}).")
+            self.statusBar().clearMessage()
+
+    def _update_link(self, href: str) -> None:
+        if href == "#install":
+            self.install_update()
+        else:
+            QDesktopServices.openUrl(QUrl(href))
+
+    def install_update(self) -> None:
+        """Ein Klick: herunterladen, Prüfsumme prüfen, App schließen, installieren, neu starten."""
+        from PySide6.QtWidgets import QProgressDialog
+        info = self.update_info
+        if info is None or self.update_installer.running:
+            return
+        if self._runners and QMessageBox.question(
+                self, "Update", "Ein Export/eine Transkription läuft noch. Abbrechen und jetzt aktualisieren?") \
+                != QMessageBox.StandardButton.Yes:
+            return
+        if not self.maybe_save():
+            return
+        dlg = QProgressDialog(f"Lade Version {info.version} herunter …", "Abbrechen", 0, 0, self)
+        dlg.setWindowTitle("Update")
+        dlg.setMinimumDuration(0)
+        dlg.canceled.connect(self.update_installer.cancel)
+        self.update_dialog = dlg
+        if self.update_kind == "setup":
+            dlg.setLabelText(f"Lade Version {info.version} herunter …\n"
+                             "Zum Installieren fragt Windows danach nach Administratorrechten.")
+        dlg.show()
+        self.update_installer.start(info)
+
+    def _update_progress(self, done: int, total: int) -> None:
+        dlg = self.update_dialog
+        if dlg is None or total <= 0:
+            return
+        dlg.setMaximum(1000)
+        dlg.setValue(min(1000, done * 1000 // total))
+        extra = "\nZum Installieren fragt Windows danach nach Administratorrechten." \
+            if self.update_kind == "setup" else ""
+        dlg.setLabelText(f"Lade Update herunter … {done / 1e6:.0f} von {total / 1e6:.0f} MB{extra}")
+
+    def _update_prepared(self, prepared, error: str) -> None:
+        from .. import updates
+        if self.update_dialog is not None:
+            self.update_dialog.canceled.disconnect()
+            self.update_dialog.close()
+            self.update_dialog = None
+        if error == "abgebrochen":
+            self.statusBar().showMessage("Update abgebrochen.", 5000)
+            return
+        if error or prepared is None:
+            QMessageBox.warning(self, "Update", f"{error}\n\nDu kannst das Update auch von Hand laden: "
+                                f"{self.update_info.page if self.update_info else updates.RELEASES_PAGE}")
+            return
+        try:
+            self._launch_update(prepared)
+        except (updates.UpdateError, OSError) as e:
+            QMessageBox.warning(self, "Update", f"Update konnte nicht gestartet werden:\n{e}")
+            return
+        self.statusBar().showMessage("Update wird installiert, der Editor startet gleich neu …")
+        self.dirty = False        # schon gespeichert oder bewusst verworfen
+        self.close()
+
     def closeEvent(self, ev):
         if self._runners:
             r = QMessageBox.question(self, "Beenden", "Ein Export/eine Transkription läuft noch. Abbrechen und "

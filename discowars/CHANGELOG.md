@@ -9,10 +9,11 @@ KI-Vorgaben und ein Editor zum Nachbearbeiten – mit oder ganz ohne KI.
 
 - **Text-Editor:** Reiter „Text-Editor“ (Strg+Umschalt+T) zeigt die ganze Folge als Text, eine Zeile pro Ereignis wie `1:07,8 punkte 2 Sven 7` – einfach tippen, die Vorschau ändert sich live. Titel, Personen, Produktanzahl und Stil stehen als Kopfzeilen darüber, Fehler mit Zeilennummer darunter; Strg+T setzt die Abspielposition ein, Doppelklick springt zur Stelle, alles mit Rückgängig.
 - **Zeitleiste:** Ereignismarke mit der Maus packen und ziehen verschiebt das Ereignis. Mit Umschalt wird nur gesprungen.
-- **KI-Auftrag:** *KI › KI-Auftrag erstellen* kopiert einen fertigen Auftrag für ChatGPT, Claude oder Gemini – wahlweise mit Transkript oder fürs Video selbst (z. B. in Gemini hochladen). Dazu eigener Kontext zur Folge und auf Wunsch die bisherige Liste zum Prüfen und Ergänzen.
-- **KI-Antwort einfügen:** *KI › KI-Antwort einfügen* versteht JSON, XML oder Text, auch mit Erklärtext drumherum. Die KI kann Titel, Personen, Produktanzahl und Stil mitliefern und je Ereignis Sicherheit und Begründung nennen; im Prüfdialog einzeln abhaken.
+- **Prompt-Baukasten:** Neuer Reiter „KI“ baut einen einheitlichen, exakten Prompt für jede KI (ChatGPT, Claude, Gemini) – „Prompt kopieren“, zusammen mit dem Video oder Transkript einfügen, fertig. Die Bausteine folgen den Säulen guter Prompts (Rolle, Aufgabe, Kontext, Ausgabeformat, Grenzen) plus zwei Beispiele, Negativ-Beispiele und Selbstprüfung; jeder Baustein lässt sich an-/abschalten, umschreiben und um eigene ergänzen, als Vorlage speichern, und der eingebaute „Universalprompt“ bleibt immer da.
+- **Kontext und Prüfen lassen:** Im Reiter „KI“ Hinweise zur Folge eintragen und auf Wunsch die bisherige Liste mitschicken, damit die KI sie prüft und ergänzt. Alles wird im Projekt gemerkt.
+- **KI-Antwort einfügen:** Antwort im Reiter „KI“ unten einfügen (oder *KI › KI-Antwort einfügen*) – JSON, XML oder Text, auch mit Erklärtext drumherum. Die KI kann Titel, Personen, Produktanzahl und Stil mitliefern und je Ereignis Sicherheit und Begründung nennen; im Prüfdialog einzeln abhaken.
 - **Kopieren als:** Im Text-Editor legt *Kopieren als* die Liste als Text, JSON oder XML in die Zwischenablage, z. B. zum Weitergeben.
-- Die Einstellungen des KI-Auftrags (Kontext, Quelle, Format) werden im Projekt gespeichert.
+- **Updates:** Der Editor meldet beim Start neue Versionen, „Jetzt aktualisieren“ unten rechts installiert sie mit einem Klick (wie beim CS2 Clipper). Abschaltbar im Menü Hilfe.
 
 ## 0.1.0
 

@@ -123,26 +123,55 @@ def test_timeline_drag_moves_event(qtbot, win):
     assert win.position() != pytest.approx(30.0, abs=0.01)
 
 
-def test_ai_prompt_dialog_remembers_options(qtbot, win, monkeypatch):
-    from discowars.gui import main_window as MW
+def test_ai_panel_builds_copies_and_remembers(qtbot, win):
     win.project.events[:] = [Event(5.0, "test", product=1)]
     win.project_changed()
-
-    def fake_exec(dlg):
-        dlg.source.setCurrentIndex(dlg.source.findData("video"))
-        dlg.fmt.setCurrentIndex(dlg.fmt.findData("text"))
-        dlg.include.setChecked(True)
-        dlg.context.setPlainText("Folge Eiskaffee")
-        assert "Video" in dlg.note.text()
-        assert "Folge Eiskaffee" in dlg.preview.toPlainText()
-        return MW.AiPromptDialog.DialogCode.Accepted
-    monkeypatch.setattr(MW.AiPromptDialog, "exec", fake_exec)
     win.ai_prompt_dialog()
-    clip = QApplication.clipboard().text()
-    assert "angehängte Video" in clip and "Folge Eiskaffee" in clip and "Bisherige Ereignisliste" in clip
-    assert win.project.ai == {"source": "video", "format": "text", "include_events": True,
-                              "context": "Folge Eiskaffee"}
-    assert win.copy_ai_prompt() == clip
+    panel = win.ai_panel
+    assert win.tabs.currentWidget() is panel
+    panel.source.setCurrentIndex(panel.source.findData("video"))
+    panel.fmt.setCurrentIndex(panel.fmt.findData("text"))
+    panel.include.setChecked(True)
+    panel.context.setPlainText("Folge Eiskaffee")
+    panel._changed_now()
+    clip = win.copy_ai_prompt()
+    assert QApplication.clipboard().text() == clip
+    assert "angehängte Video" in clip and "Folge Eiskaffee" in clip and "BISHERIGE EREIGNISLISTE" in clip
+    assert win.project.ai["source"] == "video" and win.project.ai["format"] == "text"
+    assert win.project.ai["context"] == "Folge Eiskaffee" and win.dirty
+    # Baustein abschalten und Text ändern -> Prompt folgt
+    rows = [b.id for b in panel.template.blocks]
+    panel.blocks.item(rows.index("negativ")).setCheckState(Qt.CheckState.Unchecked)
+    panel.blocks.setCurrentRow(rows.index("rolle"))
+    panel.block_edit.setPlainText("# ROLLE\nDu bist ein sehr genauer Zähler.")
+    panel._changed_now()
+    text = panel.prompt()
+    assert "SO NICHT" not in text and "sehr genauer Zähler" in text
+    assert "✎" in panel.blocks.item(rows.index("rolle")).text()
+    # als Vorlage speichern, Universalprompt wählen, Vorlage wieder laden
+    path = panel.save_template_as("Meine Folge")
+    assert path and path.exists()
+    panel._template_chosen(0)
+    assert "SO NICHT" in panel.prompt()
+    idx = panel.tpl_combo.findText("Meine Folge")
+    panel._template_chosen(idx)
+    assert "sehr genauer Zähler" in panel.prompt() and "SO NICHT" not in panel.prompt()
+    # eigener Baustein
+    panel.add_block("Marken", "# MARKEN\nMögliche Marken: Aldi, Lidl, Netto.")
+    panel._changed_now()
+    assert "Mögliche Marken: Aldi" in panel.prompt()
+
+
+def test_ai_panel_reply_errors_inline(qtbot, win, monkeypatch):
+    panel = win.ai_panel
+    panel.reply.setPlainText("Das kann ich leider nicht.")
+    panel.submit_reply()
+    assert "weder gültiges JSON" in panel.reply_error.text()
+    shown = {}
+    monkeypatch.setattr(win, "show_suggestions", lambda s, seg, title, meta=None: shown.update(s=s))
+    panel.reply.setPlainText("0:05 test 1")
+    panel.submit_reply()
+    assert panel.reply_error.text() == "" and len(shown["s"]) == 1 and panel.reply.toPlainText() == ""
 
 
 def test_paste_ai_reply_applies_meta_and_events(qtbot, win, monkeypatch):
@@ -167,3 +196,13 @@ def test_paste_ai_reply_applies_meta_and_events(qtbot, win, monkeypatch):
     assert "titel: FINALE" in win.text_panel.edit.toPlainText()
     win.undo()
     assert win.project.title != "FINALE" and win.project.events == []
+
+
+def test_update_banner_and_menu(win):
+    from discowars import updates as U
+    info = U.newest([{"tag_name": "discowars-v99.0.0", "html_url": "https://github.com/x", "assets": []}], "0.1.0")
+    win._update_result(info, False, "")
+    assert win.update_label.isVisible() or "99.0.0" in win.update_label.text()
+    assert "Setup herunterladen" in win.update_label.text()      # Quellcode-Start: kein Selbst-Update
+    texts = [a.text() for m in win.menuBar().findChildren(type(win.recent_menu)) for a in m.actions()]
+    assert "Jetzt nach Updates suchen" in texts and "Beim Start nach Updates suchen" in texts

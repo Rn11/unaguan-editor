@@ -74,28 +74,50 @@ anderen und in der Vorschau. Alles lässt sich mit **Strg+Z** rückgängig mache
   **Strg+Leertaste** spielt ab/hält an, **Doppelklick** auf eine Zeile springt hin.
   *Kopieren als …* legt die Liste als Text, JSON oder XML in die Zwischenablage.
 
-## Mit KI (optional)
+## Mit KI (optional): Reiter „KI“
+![Reiter KI mit Prompt-Baukasten](ki-reiter.png)
+
 Die KI liefert nur die *Vorgabe* (wer gibt wann wie viele Punkte, Auflösung, auf Wunsch
 Titel/Personen/Produktanzahl); Gestaltung und Rendern macht der Editor. Kein
-API-Schlüssel nötig, es reicht ein normaler Chat.
+API-Schlüssel nötig, jede Chat-KI geht (ChatGPT, Claude, Gemini …).
 
-1. **KI › KI-Auftrag erstellen…** (**Strg+Umschalt+K**):
-   - *Die KI bekommt*: **Transkript** (jede Chat-KI; vorher *Transkript › importieren*
-     oder *Mit Whisper transkribieren*) oder **Video direkt** (KI, die Videos ansehen kann,
-     z. B. Gemini – dort das Video mit hochladen; ein vorhandenes Transkript geht als Hilfe mit).
-   - *Antwortformat*: JSON (am zuverlässigsten), XML oder Text (wie im Text-Editor).
-   - *Bisherige Ereignisliste mitschicken*: die KI prüft, korrigiert und ergänzt eine
-     schon erfasste Liste (z. B. nach schnellem Durchtippen).
-   - *Kontext*: freier Text, z. B. „Folge Eiskaffee, Sven links, Produkt 4 zweimal probiert“.
-     Wird im Projekt gemerkt.
-   - **In Zwischenablage kopieren** und im KI-Tool einfügen.
-2. Die Antwort komplett kopieren und **KI › KI-Antwort einfügen…** (**Strg+Umschalt+V**).
-   Format wird erkannt, Erklärtext drumherum stört nicht.
-3. Im Prüfdialog stehen Sicherheit und Begründung der KI je Ereignis (unter 60 % nicht
+1. Reiter **KI** (**Strg+Umschalt+K**). Oben wählen:
+   - *KI bekommt*: **Video** (KI, die Videos ansehen kann, z. B. Gemini – Video dort mit
+     hochladen) oder **Transkript** (vorher *Transkript › importieren* bzw. *Mit Whisper
+     transkribieren*). Ein vorhandenes Transkript geht beim Video als Hilfe mit.
+   - Antwortformat: JSON (am zuverlässigsten), XML oder Text.
+   - *Bisherige Ereignisliste mitschicken*: die KI prüft, korrigiert und ergänzt eine schon
+     erfasste Liste.
+   - *Kontext*: Hinweise zu dieser Folge (wird im Projekt gemerkt).
+2. **Prompt-Baukasten:** Der Prompt besteht aus Bausteinen nach den Säulen guter Prompts –
+   **1 Rolle, 2 Aufgabe, 3 Kontext, 4 Ausgabeformat, 5 Grenzen** – plus **B** zwei
+   Beispiele (Two-Shot) und Negativ-Beispiele („so nicht“) und **P** Selbstprüfung.
+   Häkchen schaltet einen Baustein an/aus, rechts lässt sich der Text ändern (✎ = geändert,
+   *Standardtext* setzt zurück), **+** fügt eigene Bausteine hinzu (z. B. „mögliche Marken“),
+   ↑/↓ ändert die Reihenfolge. Platzhalter wie `{produkte}`, `{personen_liste}`,
+   `{format_beschreibung}` oder `{beispiel1}` füllt der Editor aus dem Projekt; die Beispiele
+   erscheinen automatisch im gewählten Antwortformat.
+3. **Vorlagen:** *Speichern unter …* sichert den Baukasten als eigene Vorlage (für alle
+   Projekte). Die eingebaute Vorlage **Universalprompt** bleibt immer unverändert verfügbar.
+   Gleiche Vorlage + gleiches Projekt = exakt gleicher Prompt.
+4. **Prompt in Zwischenablage kopieren**, im KI-Tool einfügen (plus Video), Antwort komplett
+   kopieren.
+5. Unten **Antwort einfügen** → *Prüfen und übernehmen …* (oder *KI › KI-Antwort einfügen …*,
+   **Strg+Umschalt+V**). Format wird erkannt, Erklärtext drumherum stört nicht. Fehler stehen
+   direkt darunter.
+6. Im Prüfdialog stehen Sicherheit und Begründung der KI je Ereignis (unter 60 % nicht
    vorausgewählt) und abweichende Projektangaben zum Ab- oder Anhaken.
-4. Danach wie oben in Tabelle, Text-Editor oder Zeitleiste nachbessern.
+7. Danach wie oben in Tabelle, Text-Editor oder Zeitleiste nachbessern.
 
-*KI › Auftrag erneut kopieren* kopiert mit den zuletzt gewählten Einstellungen.
+Die eigenen Prompt-Vorlagen liegen unter `%APPDATA%\DiscoWars\prompts\*.prompt.json` und
+lassen sich als Datei weitergeben.
+
+## Updates
+Der Editor sucht beim Start nach einer neuen Version (abschaltbar unter *Hilfe › Beim Start
+nach Updates suchen*). Gibt es eine, steht unten rechts **Jetzt aktualisieren**: ein Klick lädt
+das Setup, prüft die Prüfsumme, schließt den Editor (vorher speichern), installiert mit
+Windows-Abfrage nach Administratorrechten und startet neu. *Hilfe › Jetzt nach Updates suchen*
+prüft sofort.
 
 ## Vorlagen
 Eine Vorlage merkt sich den Look einer Sendung: Stil mit allen Stil-Optionen, Titel,

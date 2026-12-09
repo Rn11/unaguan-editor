@@ -152,13 +152,15 @@ def test_prompt_variants():
     segs = [Segment(1.0, 2.0, "Nummer eins", "A")]
     t = build_prompt(p, segs, source="video", context="Folge Eiskaffee, Sven links.", answer_format="xml",
                      include_events=True)
-    assert "angehängte Video" in t and "Transkript ([m:ss]" in t and "als Hilfe" in t
+    assert "angehängte Video" in t and "TRANSKRIPT ([m:ss]" in t and "Video hat Vorrang" in t
     assert "Folge Eiskaffee, Sven links." in t
     assert "<discowars>" in t and "VOLLSTÄNDIGE" in t and 'typ="test"' in t
+    assert "BISHERIGE EREIGNISLISTE" in t
     t2 = build_prompt(p, None, source="video", answer_format="text")
     assert "Kein Transkript" not in t2 and "punkte <Nr.> <Person> <Punkte>" in t2
     t3 = build_prompt(p, segs, answer_format="json")
-    assert "Bisherige Ereignisliste" not in t3 and '"events"' in t3 and "Lies das Transkript" in t3
+    assert "BISHERIGE" not in t3 and '"events"' in t3 and "Lies das Transkript" in t3
+    assert "HINWEISE ZU DIESER FOLGE" not in t3          # leerer Kontext-Baustein entfällt
 
 
 def test_ai_options_saved_in_project(tmp_path):

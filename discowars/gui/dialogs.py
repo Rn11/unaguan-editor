@@ -42,7 +42,7 @@ SHORTCUTS_HTML = """
 </table>
 <h3>KI</h3>
 <table cellspacing=4>
-<tr><td><b>Strg+Umschalt+K</b></td><td>KI-Auftrag erstellen</td></tr>
+<tr><td><b>Strg+Umschalt+K</b></td><td>Reiter KI: Prompt-Baukasten</td></tr>
 <tr><td><b>Strg+Umschalt+V</b></td><td>KI-Antwort einfügen (JSON, XML oder Text)</td></tr>
 </table>
 <p>Die Ziffer muss innerhalb von 1,5 s nach Q/P kommen. Ereignisse landen immer an der aktuellen
@@ -98,100 +98,6 @@ class RevealDialog(QDialog):
 
     def values(self) -> tuple[int, str]:
         return self.nr.value(), self.name.text().strip()
-
-
-class AiPromptDialog(QDialog):
-    """KI-Auftrag zusammenstellen: Quelle, Kontext, Antwortformat; Vorschau und Kopieren."""
-
-    def __init__(self, project: Project, segments=None, parent=None):
-        super().__init__(parent)
-        from ..ai_prompt import FORMATS, SOURCES
-        self.setWindowTitle("KI-Auftrag erstellen")
-        self.resize(980, 760)
-        self.project = project
-        self.segments = list(segments or [])
-        ai = dict(project.ai or {})
-        v = QVBoxLayout(self)
-        intro = QLabel("Die KI analysiert die Folge und liefert eine <b>Vorgabe</b> (Ereignisse + Projektangaben). "
-                       "Daraus baut der Editor die Einblendungen; danach kannst du alles in der Tabelle, im "
-                       "Text-Editor oder auf der Zeitleiste anpassen. Kein API-Schlüssel nötig: Auftrag kopieren, "
-                       "in ChatGPT/Claude/Gemini einfügen, Antwort über <i>KI › KI-Antwort einfügen</i> zurück.")
-        intro.setWordWrap(True)
-        v.addWidget(intro)
-        form = QFormLayout()
-        self.source = QComboBox()
-        for k, label in SOURCES.items():
-            self.source.addItem(label, k)
-        self.source.setCurrentIndex(max(0, self.source.findData(ai.get("source", "transkript"))))
-        form.addRow("Die KI bekommt:", self.source)
-        self.fmt = QComboBox()
-        for k, label in FORMATS.items():
-            self.fmt.addItem(label, k)
-        self.fmt.setCurrentIndex(max(0, self.fmt.findData(ai.get("format", "json"))))
-        self.fmt.setToolTip("Alle drei Formate werden beim Einfügen automatisch erkannt. JSON ist am "
-                            "zuverlässigsten, Text am leichtesten selbst zu lesen.")
-        form.addRow("Antwortformat:", self.fmt)
-        self.include = QCheckBox("Bisherige Ereignisliste mitschicken – die KI soll sie prüfen, korrigieren "
-                                 "und ergänzen")
-        self.include.setChecked(bool(ai.get("include_events", False)) and bool(project.events))
-        self.include.setEnabled(bool(project.events))
-        form.addRow("", self.include)
-        v.addLayout(form)
-        v.addWidget(QLabel("Kontext für die KI (optional, wird im Projekt gemerkt) – z. B. Produkt der Folge, "
-                           "wer links/rechts sitzt, Besonderheiten:"))
-        self.context = QPlainTextEdit()
-        self.context.setPlaceholderText("Beispiel: Folge „Eiskaffee“. Sven sitzt links, Lars rechts. Produkt 4 wurde "
-                                        "zweimal probiert, gewertet wird nur das zweite Mal. Der Sprecher aus dem "
-                                        "Off löst ab ca. 40:00 auf.")
-        self.context.setPlainText(str(ai.get("context", "")))
-        self.context.setMaximumHeight(110)
-        v.addWidget(self.context)
-        self.note = QLabel("")
-        self.note.setWordWrap(True)
-        self.note.setStyleSheet("color:#FFC43D;")
-        v.addWidget(self.note)
-        v.addWidget(QLabel("Auftrag (Vorschau):"))
-        self.preview = QPlainTextEdit()
-        self.preview.setReadOnly(True)
-        self.preview.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
-        v.addWidget(self.preview, 1)
-        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
-        bb.button(QDialogButtonBox.StandardButton.Close).setText("Schließen")
-        self.copy_btn = bb.addButton("In Zwischenablage kopieren", QDialogButtonBox.ButtonRole.AcceptRole)
-        bb.accepted.connect(self.accept)
-        bb.rejected.connect(self.reject)
-        v.addWidget(bb)
-        for w in (self.source, self.fmt):
-            w.currentIndexChanged.connect(self.update_preview)
-        self.include.toggled.connect(self.update_preview)
-        self.context.textChanged.connect(self.update_preview)
-        self.update_preview()
-
-    def options(self) -> dict:
-        return {"source": self.source.currentData(), "format": self.fmt.currentData(),
-                "include_events": self.include.isChecked(), "context": self.context.toPlainText().strip()}
-
-    def prompt(self) -> str:
-        from ..ai_prompt import build_prompt
-        o = self.options()
-        return build_prompt(self.project, self.segments, source=o["source"], context=o["context"],
-                            answer_format=o["format"], include_events=o["include_events"])
-
-    def update_preview(self):
-        o = self.options()
-        notes = []
-        if o["source"] == "video":
-            vid = self.project.video
-            notes.append("Lade das Video zusammen mit dem Auftrag im KI-Tool hoch"
-                         + (f" ({vid})." if vid else ".")
-                         + " Lange Folgen ggf. vorher kürzen (nur Verkostung + Auflösung).")
-            if not self.segments:
-                notes.append("Tipp: Mit Transkript (Transkript › importieren) werden die Zeiten meist genauer.")
-        elif not self.segments:
-            notes.append("Es ist noch kein Transkript geladen – der Auftrag enthält nur die Beschreibung. "
-                         "Transkript › Transkript importieren … oder „Video direkt“ wählen.")
-        self.note.setText(" ".join(notes))
-        self.preview.setPlainText(self.prompt())
 
 
 class AiReplyDialog(QDialog):
