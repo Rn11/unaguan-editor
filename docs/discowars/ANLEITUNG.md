@@ -7,8 +7,8 @@ ffmpeg ist dabei. Startmenü: *DiscoWars Overlay-Editor*.
 ## Eine Folge in 6 Schritten
 1. **Datei › Video wählen…** (oder Video aufs Fenster ziehen). Ohne Video geht es auch,
    dann läuft die Zeitleiste über einen grauen Hintergrund.
-2. **Einstellungen**: Titel, Personen (links/rechts), Produktanzahl, Stil.
-3. **Erfassen** beim Abspielen (Fenster anklicken, nicht in einer Tabellenzelle stehen):
+2. **Einstellungen**: Titel, Personen (links/rechts), Produkte (Anzahl), Stil.
+3. **Erfassen** beim Abspielen (in die Vorschau klicken; die Tasten wirken auch bei markierter Tabelle, nur nicht beim Tippen in eine Zelle oder ein Eingabefeld):
 
    | Taste | Wirkung |
    |---|---|
@@ -25,6 +25,8 @@ ffmpeg ist dabei. Startmenü: *DiscoWars Overlay-Editor*.
    Korrigiert jemand seine Wertung, einfach nochmal Punkte erfassen – die spätere gilt.
    Oder: **Transkript › Transkript importieren…** bzw. **KI › Prompt für KI kopieren**
    und Vorschläge übernehmen.
+   Ist das Video nur ein Ausschnitt der Folge (oder beginnt später), passt **Bearbeiten ›
+   Alle Zeiten verschieben …** (z. B. `-4:15`) alle Zeiten auf einmal an.
 4. **Prüfliste** unten rechts muss „Alles in Ordnung“ zeigen (Klick auf eine Warnung
    springt zur Stelle).
 5. **Datei › Speichern** (`.punkte.json`).

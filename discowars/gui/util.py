@@ -120,3 +120,22 @@ def is_project_json(path: str) -> bool:
         return False
     head = head.lstrip()
     return head.startswith("{") and ('"discowars-punkte"' in head or '"events"' in head or '"persons"' in head)
+
+
+def friendly_error(exc: BaseException) -> str:
+    """Fehlermeldung für Nicht-Programmierer (deutsch, ohne Python-Fachbegriffe)."""
+    name = getattr(exc, "filename", None)
+    where = f"\n„{name}“" if name else ""
+    if isinstance(exc, PermissionError):
+        return ("Keine Berechtigung, dort zu schreiben oder zu lesen." + where
+                + "\nBitte einen anderen Ordner wählen (z. B. unter Dokumente) oder die Datei schließen, "
+                  "falls sie gerade in einem anderen Programm geöffnet ist.")
+    if isinstance(exc, FileNotFoundError):
+        return "Datei oder Ordner nicht gefunden." + where
+    if isinstance(exc, (NotADirectoryError, IsADirectoryError)):
+        return "Der Pfad ist ungültig (Ordner und Datei verwechselt?)." + where
+    if isinstance(exc, OSError) and getattr(exc, "errno", None) == 28:
+        return "Der Datenträger ist voll." + where
+    if isinstance(exc, OSError):
+        return f"Datei-Fehler: {exc.strerror or exc}{where}"
+    return str(exc) or type(exc).__name__

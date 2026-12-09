@@ -38,7 +38,7 @@ class Cancelled(Exception):
 
 def tc(t: float) -> str:
     """Zeit für Dateinamen: 340.75 -> ``05m40_75s``."""
-    m, s = divmod(t, 60)
+    m, s = divmod(max(0.0, t), 60)
     return f"{int(m):02d}m{s:05.2f}s".replace(".", "_")
 
 
@@ -62,6 +62,7 @@ def layer_intervals(project: Project, start: float | None = None, end: float | N
     for ly in R.enabled_layers(project):
         iv = []
         for a, b in lay[ly]:
+            a = max(a, 0.0)      # Ereignisse vor 0:00 (Zeitversatz) nicht rendern
             if start is not None:
                 a = max(a, start)
             if end is not None:
@@ -292,6 +293,9 @@ def export_preview_video(project: Project, out_path, video=None, start: float = 
     start = max(0.0, float(start))
     if end <= start:
         raise ValueError("Ende muss nach dem Start liegen")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(out_path, "ab"):      # Schreibrechte/gesperrte Datei früh und verständlich melden
+        pass
     fps = float(project.fps)
     rate = _rate(fps)
     W, H = project.width, project.height

@@ -44,7 +44,8 @@ class TaskThread(QThread):
         except CANCEL_TYPES:
             self.cancelled.emit()
         except Exception as exc:  # noqa: BLE001
-            msg = str(exc) or type(exc).__name__
+            from .util import friendly_error
+            msg = friendly_error(exc)
             traceback.print_exc()
             self.failed.emit(msg)
         else:

@@ -42,6 +42,13 @@ HINT = ("Leertaste ▶/❚❚  ←/→ ±5 s  N Jetzt im Test  Q/P + Ziffer Punk
         "T Endstand  Strg+Z Rückgängig  F1 Hilfe")
 
 
+def parse_signed_time(text: str) -> float:
+    """Wie ``parse_time``, aber mit Vorzeichen: ``"-4:15"`` -> -255.0."""
+    s = (text or "").strip().replace("−", "-")
+    sign = -1.0 if s.startswith("-") else 1.0
+    return sign * U.parse_time(s.lstrip("+-").strip())
+
+
 class MainWindow(QMainWindow):
     def __init__(self, project: Project | None = None, path: str | None = None):
         super().__init__()
@@ -106,6 +113,7 @@ class MainWindow(QMainWindow):
         lv.addWidget(self.preview, 1)
         self.timeline = TimelineWidget()
         self.timeline.seekRequested.connect(self.seek)
+        self.timeline.seekRequested.connect(lambda _t: self._focus_preview())
         lv.addWidget(self.timeline)
 
         row = QHBoxLayout()
@@ -117,6 +125,7 @@ class MainWindow(QMainWindow):
             b.setToolTip(tip)
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             b.clicked.connect(fn)
+            b.clicked.connect(self._focus_preview)
             b.setMinimumWidth(40)
             row.addWidget(b)
             return b
@@ -261,6 +270,9 @@ class MainWindow(QMainWindow):
         self.undo_act = act(e, "Rückgängig", self.undo, QKeySequence.StandardKey.Undo)
         self.redo_act = act(e, "Wiederholen", self.redo, "Ctrl+Y")
         self.redo_act.setShortcuts([QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")])
+        e.addSeparator()
+        act(e, "Alle Zeiten verschieben …", self.shift_times_dialog,
+            tip="Alle Ereignisse um einen festen Zeitversatz verschieben (z. B. wenn das Video gekürzt wurde)")
 
         t = mb.addMenu("&Transkript")
         act(t, "Transkript importieren …", self.import_transcript_dialog,
@@ -304,6 +316,13 @@ class MainWindow(QMainWindow):
             t_menu.setToolTipsVisible(True)
         for m in self.menuBar().findChildren(QMenu):
             m.setToolTipsVisible(True)
+
+    def _focus_preview(self):
+        """Nach Klick auf Wiedergabe-Knöpfe/Zeitleiste: Tasten sollen wieder als Befehle wirken
+        (sonst landet z. B. eine Ziffer im zuletzt benutzten Einstellungsfeld)."""
+        fw = QApplication.focusWidget()
+        if fw is not None and fw is not self.preview and fw.window() is self:
+            self.preview.setFocus(Qt.FocusReason.OtherFocusReason)
 
     # ================================================================ Projekt-Zustand
     def modify(self, label: str, fn: Callable[[], None]) -> None:
@@ -541,6 +560,45 @@ class MainWindow(QMainWindow):
         a.setEnabled(has)
         m.exec(self.table.viewport().mapToGlobal(pos))
 
+    def ask_shift(self) -> float | None:
+        """Fragt den Zeitversatz ab (in Tests ersetzbar). None = abgebrochen."""
+        text, ok = QInputDialog.getText(
+            self, "Alle Zeiten verschieben",
+            "Um wie viel sollen alle Ereignisse verschoben werden?\n"
+            "Positiv = später, negativ = früher. Format m:ss,cc oder Sekunden,\n"
+            "z. B. „-4:15“, wenn das Video 4:15 später beginnt als die Zeiten im Projekt.", text="0:00")
+        if not ok:
+            return None
+        return parse_signed_time(text)
+
+    def shift_times_dialog(self):
+        if not self.project.events:
+            self.notify("Keine Ereignisse zum Verschieben.")
+            return
+        while True:
+            try:
+                dt = self.ask_shift()
+            except ValueError as exc:
+                QMessageBox.warning(self, "Alle Zeiten verschieben", str(exc))
+                continue
+            break
+        if not dt:
+            return
+        self.shift_times(dt)
+
+    def shift_times(self, dt: float) -> int:
+        neg = [0]
+
+        def fn():
+            neg[0] = M.shift_events(self.project.events, dt)
+        self.modify("Zeiten verschieben", fn)
+        sign = "+" if dt > 0 else "−"
+        msg = f"Alle {len(self.project.events)} Ereignisse um {sign}{fmt_time(abs(dt))} verschoben"
+        if neg[0]:
+            msg += f" – {neg[0]} liegen jetzt vor 0:00"
+        self.notify(msg, error=bool(neg[0]), ms=4000)
+        return neg[0]
+
     # ================================================================ Erfassen per Tastatur
     def current_product(self, t: float | None = None) -> int | None:
         t = self.position() if t is None else t
@@ -682,6 +740,8 @@ class MainWindow(QMainWindow):
         elif key == K.Key_T:
             self.capture_final()
         elif key == K.Key_Delete:
+            if self.tabs.currentIndex() != 0:     # Tabelle nicht sichtbar -> nichts unbemerkt löschen
+                return False
             self.delete_selected()
         elif key == K.Key_Escape:
             self._pending_person = None
@@ -804,7 +864,8 @@ class MainWindow(QMainWindow):
         try:
             proj = M.load_any(path)
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "Öffnen fehlgeschlagen", f"{Path(path).name}:\n{exc}")
+            QMessageBox.critical(self, "Öffnen fehlgeschlagen",
+                                 f"{Path(path).name} konnte nicht geöffnet werden:\n{U.friendly_error(exc)}")
             return False
         self.project = proj
         is_csv = str(path).lower().endswith(".csv")
@@ -835,7 +896,7 @@ class MainWindow(QMainWindow):
         try:
             M.save_project(self.project, path)
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "Speichern fehlgeschlagen", str(exc))
+            QMessageBox.critical(self, "Speichern fehlgeschlagen", U.friendly_error(exc))
             return False
         self.path = str(path)
         self.set_dirty(False)
@@ -851,7 +912,7 @@ class MainWindow(QMainWindow):
                 M.export_csv(self.project.events, p)
                 self.notify(f"CSV gespeichert: {Path(p).name}")
             except Exception as exc:  # noqa: BLE001
-                QMessageBox.critical(self, "Export fehlgeschlagen", str(exc))
+                QMessageBox.critical(self, "Export fehlgeschlagen", U.friendly_error(exc))
 
     def choose_video(self):
         start = str(Path(self.project.video).parent) if self.project.video else (
@@ -1085,6 +1146,10 @@ class MainWindow(QMainWindow):
         return runner.start()
 
     def export_package_dialog(self):
+        if not self.project.events:
+            QMessageBox.information(self, "Overlay-Paket", "Das Projekt enthält noch keine Ereignisse – das Paket "
+                                    "wäre leer. Erst Wertungen erfassen (N, Q/P + Ziffer …).")
+            return
         start = str(Path(self.path).parent) if self.path else str(Path.home())
         d = QFileDialog.getExistingDirectory(self, "Ordner für das Overlay-Paket wählen", start)
         if not d:

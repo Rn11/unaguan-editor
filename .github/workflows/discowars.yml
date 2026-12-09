@@ -42,7 +42,7 @@ jobs:
       - name: Version bestimmen
         id: ver
         run: |
-          $pv = python -c "import re;print(re.search(r'__version__ = \"(.+?)\"', open('discowars/__init__.py', encoding='utf-8').read()).group(1))"
+          $pv = python -c "import discowars; print(discowars.__version__)"
           $release = "false"
           if ("${{ github.event_name }}" -eq "push" -and "${{ github.ref }}" -eq "refs/heads/main") {
             $existing = git ls-remote --tags origin "refs/tags/discowars-v$pv"

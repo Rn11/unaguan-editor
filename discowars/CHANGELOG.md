@@ -11,3 +11,5 @@ Erste Version des Overlay-Editors für DiscoWars (Discounter Wars).
 - Optional: Prompt für ein Chat-KI-Tool kopieren und dessen Antwort als Ereignisse übernehmen
 - Export als Overlay-Paket für VEGAS (PNG-Ebenen, platzierung.csv, Skript zum automatischen Einfügen) und als Kontrollvideo
 - Prüfliste für fehlende Punkte, doppelte Nummern und Ähnliches; automatische Sicherung
+- Bearbeiten › Alle Zeiten verschieben … (Zeitversatz, z. B. wenn das Video gekürzt wurde)
+- CSV aus Excel (Windows-Kodierung, Komma als Trennzeichen) wird gelesen; verständliche Fehlermeldungen bei kaputten Dateien und fehlenden Schreibrechten
