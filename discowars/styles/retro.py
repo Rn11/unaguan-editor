@@ -7,7 +7,8 @@ import random
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
-from .common import Ctx, back, composite, ease, fade, font, format_points, ft, mix, person_colors
+from .common import (Ctx, back, composite, draw_fit, ease, fade, fit_text, font, format_points, ft, mix,
+                     person_colors)
 
 
 def _pts(v, dash="-"):
@@ -42,9 +43,10 @@ def kassenbon(img, ctx: Ctx, t, alpha):
     zz = [(0, H - 14)] + [(x, H - (14 if (x // 12) % 2 == 0 else 0)) for x in range(0, 461, 12)] + [(460, H - 14)]
     mask = Image.new("L", L.size, 255)
     ImageDraw.Draw(mask).polygon([(0, H)] + zz + [(460, H)], fill=0)
-    d.text((230, 34), str(ctx.opt("ueberschrift", "DISCOUNTER-CHECK")), font=ft("CourierPrime-Bold.ttf", 30), fill=ink,
-           anchor="mm")
-    d.text((230, 66), str(ctx.opt("unterzeile", "Filiale: Wohnzimmer  *  Kasse 1")), font=mono, fill=ink, anchor="mm")
+    draw_fit(d, (230, 34), str(ctx.opt("ueberschrift", "DISCOUNTER-CHECK")), "CourierPrime-Bold.ttf", 30, 420,
+             fill=ink, anchor="mm")
+    draw_fit(d, (230, 66), str(ctx.opt("unterzeile", "Filiale: Wohnzimmer  *  Kasse 1")), "CourierPrime-Regular.ttf", 22,
+             420, fill=ink, anchor="mm")
     # Bon-Nr. hängt am letzten Ereignis (nicht an jedem Bild) -> ruhige Strecken bleiben Standbilder
     last = max([x for x in ctx.tl.times if x <= t], default=0.0)
     d.text((230, 92), f"Bon-Nr. {int(last * 10):05d}", font=mono, fill=ink, anchor="mm")
@@ -55,14 +57,20 @@ def kassenbon(img, ctx: Ctx, t, alpha):
     for z in Z:
         y = 182 + z["yi"] * RH
         name = z["name"].upper()
-        dots = "." * max(2, 14 - len(name))
-        line = f"{z['rank']:>2}  {name} {dots}"
+        pts = "+".join(_pts(z["pkt"][w]) for w in P)
+        room = 356 - d.textlength(pts, font=mono) - 12 - 24     # Platz für Rang + Artikel + Punkte-Leader
+        nd = max(2, 14 - len(name))
+        while nd > 2 and d.textlength(f"{z['rank']:>2}  {name} " + "." * nd, font=monob) > room:
+            nd -= 1
+        head = f"{z['rank']:>2}  "
+        name = fit_text(d, name, "CourierPrime-Bold.ttf", 24, room - d.textlength(head + " " + "." * nd, font=monob),
+                        min_scale=1.0)[1]
+        line = f"{head}{name} {'.' * nd}"
         nchar = int(len(line) * min(1, z["k"] * 1.2)) if z["k"] < 1 else len(line)
         col = mix(ink, (200, 30, 30), z["flip"])
         if z["cur"]:
             d.rectangle([14, y - 17, 446, y + 17], fill=(222, 220, 212, 255))
         d.text((24, y), line[:nchar], font=monob, fill=col + (255,), anchor="lm")
-        pts = "+".join(_pts(z["pkt"][w]) for w in P)
         pop = max(z["pop"].values())
         d.text((356, y), pts, font=mono, fill=mix(mix((248, 246, 240), ink, z["k"]), (200, 30, 30), pop) + (255,),
                anchor="rm")
@@ -70,8 +78,10 @@ def kassenbon(img, ctx: Ctx, t, alpha):
     y = 182 + len(Z) * RH - 10
     d.text((230, y), "=" * 34, font=mono, fill=ink, anchor="mm")
     best = min(Z, key=lambda z: z["rank"])
-    d.text((24, y + 30), str(ctx.opt("sieger_text", "TAGESSIEGER")), font=monob, fill=ink, anchor="lm")
-    d.text((436, y + 30), best["name"].upper(), font=monob, fill=ink, anchor="rm")
+    _, st = draw_fit(d, (24, y + 30), str(ctx.opt("sieger_text", "TAGESSIEGER")), "CourierPrime-Bold.ttf", 24, 200,
+                     fill=ink, anchor="lm", min_scale=1.0)
+    draw_fit(d, (436, y + 30), best["name"].upper(), "CourierPrime-Bold.ttf", 24,
+             436 - 24 - d.textlength(st, font=monob) - 16, fill=ink, anchor="rm", min_scale=1.0)
     r2 = random.Random(7)
     bx = 70
     while bx < 390:
@@ -104,8 +114,8 @@ def regaletikett(img, ctx: Ctx, t, alpha):
     L = Image.new("RGBA", (TW + 120, H + 40), (0, 0, 0, 0))
     d = ImageDraw.Draw(L)
     d.rectangle([20, 10, 20 + TW, 70], fill=rot)
-    d.text((40, 40), str(ctx.opt("ueberschrift", "BESTENLISTE")), font=ft("Anton-Regular.ttf", 38), fill=(255, 255, 255),
-           anchor="lm")
+    draw_fit(d, (40, 40), str(ctx.opt("ueberschrift", "BESTENLISTE")), "Anton-Regular.ttf", 38, TW - 140,
+             fill=(255, 255, 255), anchor="lm")
     d.text((20 + TW - 16, 40), "PUNKTE", font=ft("Anton-Regular.ttf", 22), fill=(255, 220, 0), anchor="rm")
     for z in Z:
         y = 86 + z["yi"] * (TH + GAP)
@@ -120,14 +130,21 @@ def regaletikett(img, ctx: Ctx, t, alpha):
         td.rectangle([6, 8, TW + 4, TH], fill=yel + (255,))
         td.text((22, TH / 2 + 4), str(z["rank"]), font=ft("Anton-Regular.ttf", 40), fill=rot, anchor="lm")
         td.line([62, 16, 62, TH - 6], fill=(0, 0, 0, 60), width=2)
-        td.text((76, TH / 2 - 8), z["name"].upper(), font=ft("ArchivoBlack-Regular.ttf", 28), fill=(20, 20, 20),
-                anchor="lm")
-        detail = "  ·  ".join(f"{ctx.names[w]} {_pts(z['pkt'][w])}" for w in P)
-        td.text((76, TH / 2 + 22), detail, font=font(16), fill=(60, 50, 0), anchor="lm")
+        # Preis-Optik: "14,–" bzw. "17,50" (Nachkommastellen klein)
+        euro, _, cent = z["tot_s"].partition(",")
+        cent = "," + (cent.ljust(2, "0") if cent else "–")
         pop = max(z["pop"].values())
         fz = int(56 + 14 * pop)
-        td.text((TW - 42, TH / 2 + 6), z["tot_s"], font=ft("Anton-Regular.ttf", fz), fill=rot, anchor="rm")
-        td.text((TW - 6, TH / 2 + 18), ",–", font=ft("Anton-Regular.ttf", 26), fill=rot, anchor="rm")
+        fs, euro = fit_text(td, euro, "Anton-Regular.ttf", fz, 110 * fz / 56, ellipsis=False)
+        td.text((TW - 42, TH / 2 + 6), euro, font=fs, fill=rot, anchor="rm")
+        td.text((TW - 6, TH / 2 + 18), cent, font=ft("Anton-Regular.ttf", 26), fill=rot, anchor="rm")
+        room = TW - 42 - td.textlength(euro, font=ft("Anton-Regular.ttf", 56)) - 12 - 76
+        draw_fit(td, (76, TH / 2 - 8), z["name"].upper(), "ArchivoBlack-Regular.ttf", 28, room, fill=(20, 20, 20),
+                 anchor="lm")
+        detail = "  ·  ".join(f"{ctx.names[w]} {_pts(z['pkt'][w])}" for w in P)
+        if td.textlength(detail, font=font(16)) > room:
+            detail = "  ·  ".join(f"{ctx.names[w]} {_pts(z['pkt'][w])}" for w in P).replace("  ·  ", " · ")
+        draw_fit(td, (76, TH / 2 + 22), detail, font, 16, room, fill=(60, 50, 0), anchor="lm", min_scale=0.75)
         if z["cur"]:
             td.rectangle([6, TH - 6, TW + 4, TH], fill=rot)
         ang = (1 - k) * 12 * math.cos((1 - k) * 6)
@@ -184,16 +201,23 @@ def led(img, ctx: Ctx, t, alpha):
     ld.line([0, 11, cols, 11], fill=60)
     red = Image.new("L", (cols, rows), 0)
     rd = ImageDraw.Draw(red)
+    # Punktespalten: Standard 10 px Raster; breitere Werte ("7,5") -> breiteres Raster, weiter links
+    wmax = max([ld.textlength(_pts(z["pkt"][w]), font=fnt) for z in Z for w in P] or [0])
+    pitch = 10 if wmax <= 10 else int(math.ceil(wmax)) + 5   # mind. eine LED-Zeichenbreite Abstand
+    swid = max(ld.textlength(f"{z['tot_s']:>2}", font=fnt) for z in Z)
     px0 = 72 - (n - 2) * 10
+    over = px0 + (n - 1) * pitch + wmax - (115 - swid - 5)
+    if over > 0:
+        px0 -= int(math.ceil(over))
     for z in Z:
         y = 13 + z["yi"] * 11
         if z["k"] < 1 and int(t * 12) % 2 == 0:
             continue
         b = 255 if z["cur"] else 200
         ld.text((1, y), f"{z['rank']}", font=fnt, fill=b)
-        ld.text((9, y), z["name"].upper()[:12], font=fnt, fill=b)
+        draw_fit(ld, (9, y), z["name"].upper(), "VT323-Regular.ttf", 12, px0 - 2 - 9, fill=b, min_scale=1.0)
         for i, w in enumerate(P):
-            (rd if z["pop"][w] > 0.2 else ld).text((px0 + i * 10, y), _pts(z["pkt"][w]), font=fnt, fill=b)
+            (rd if z["pop"][w] > 0.2 else ld).text((px0 + i * pitch, y), _pts(z["pkt"][w]), font=fnt, fill=b)
         (rd if z["rank"] == 1 else ld).text((115, y), f"{z['tot_s']:>2}", font=fnt, fill=255, anchor="ra")
     S = DOT
     big = low.resize((cols * S, rows * S), Image.NEAREST)
@@ -286,16 +310,28 @@ def kreidetafel(img, ctx: Ctx, t, alpha):
     B = tafel.crop((0, 0, Wt, H))
     C = Image.new("RGBA", (Wt, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(C)
-    kreide(d, (Wt / 2, 54), str(ctx.opt("ueberschrift", "Heute im Test")), 54, anchor="mm")
+    def kreide_fit(d, xy, txt, size, max_w, fill=weiss, anchor="lm", **kw):
+        return draw_fit(d, xy, txt, kreide_f, size, max_w, fill=fill, anchor=anchor, **kw)
+
+    kreide_fit(d, (Wt / 2, 54), str(ctx.opt("ueberschrift", "Heute im Test")), 54, Wt - 60, anchor="mm")
     d.line([150 + ext / 2, 86, 410 + ext / 2, 82], fill=gelb + (220,), width=4)
     xs = [Wt - 150 - ext + i * 60 for i in range(n)]
+    # Summe ("14,5") in den Kringel: Kringel ggf. breiter, Punktespalten ggf. etwas nach links
+    sum_f = [fit_text(d, z["tot_s"], kreide_f, 48, 56, min_scale=0.75, ellipsis=False) for z in Z]
+    sw = max(d.textlength(tx, font=f) for f, tx in sum_f)
+    sr = max(30, int(math.ceil(sw / 2)) + 5)
+    sx = Wt - 4 - sr
+    wp = max([d.textlength(_pts(z["pkt"][w], "–"), font=ft(kreide_f, 44)) for z in Z for w in P] or [0])
+    need = xs[-1] + min(52, wp) / 2 + 6 - (sx - sr)
+    if need > 0:
+        xs = [x - int(math.ceil(need)) for x in xs]
     for i, w in enumerate(P):
-        kreide(d, (xs[i], 118), ctx.names[w], 28, pcol[i], "mm")
+        kreide_fit(d, (xs[i], 118), ctx.names[w], 28, 56, pcol[i], "mm")
     for z in Z:
         y = 160 + z["yi"] * RH
         kk = z["k"]
         kreide(d, (30, y), f"{z['rank']}.", 40, gelb)
-        kreide(d, (78, y), z["name"], 46, mix(weiss, (250, 230, 120), z["flip"]))
+        nf, nm = kreide_fit(d, (78, y), z["name"], 46, xs[0] - 28 - 10 - 78, mix(weiss, (250, 230, 120), z["flip"]))
         for i, w in enumerate(P):
             hist = ctx.tl.verlauf(z["p"], w, t)
             x = xs[i]
@@ -303,12 +339,14 @@ def kreidetafel(img, ctx: Ctx, t, alpha):
                 kreide(d, (x - 14, y - 16), format_points(hist[-2]), 30, (170, 170, 165), "mm")
                 d.line([x - 26, y - 6, x - 2, y - 26], fill=(240, 120, 120, 230), width=3)
             pop = z["pop"][w]
-            kreide(d, (x, y), _pts(z["pkt"][w], "–"), int(44 + 10 * pop), pcol[i], "mm")
-        kreide(d, (Wt - 34, y), z["tot_s"], 48, (250, 250, 245), "mm")
+            fz = int(44 + 10 * pop)
+            kreide_fit(d, (x, y), _pts(z["pkt"][w], "–"), fz, 52 * fz / 44, pcol[i], "mm", ellipsis=False)
+        # Summe: in den Kringel und mit Abstand zur letzten Punktespalte
+        kreide_fit(d, (sx, y), z["tot_s"], 48, 56, (250, 250, 245), "mm", min_scale=0.75, ellipsis=False)
         if z["rank"] == 1 and z["tot"] > 0:     # Kringel um den Sieger
-            d.ellipse([Wt - 64, y - 30, Wt - 4, y + 30], outline=gelb + (230,), width=4)
+            d.ellipse([sx - sr, y - 30, sx + sr, y + 30], outline=gelb + (230,), width=4)
         if z["cur"]:
-            d.line([78, y + 26, 78 + d.textlength(z["name"], font=ft(kreide_f, 46)), y + 24], fill=gelb + (200,), width=3)
+            d.line([78, y + 26, 78 + d.textlength(nm, font=nf), y + 24], fill=gelb + (200,), width=3)
         if kk < 1:   # Wischen beim Einblenden: Zeile von links aufdecken
             cut = int(Wt * kk)
             d.rectangle([cut, y - RH / 2, Wt, y + RH / 2], fill=(0, 0, 0, 0))
@@ -347,8 +385,8 @@ def popart(img, ctx: Ctx, t, alpha):
         d.rounded_rectangle([x0, y0, x1, y1], r, fill=fill, outline=(0, 0, 0, 255), width=4)
 
     box(10, 10, 360, 78, (255, 255, 255, 255))
-    d.text((30, 46), str(ctx.opt("ueberschrift", "PUNKTESTAND")), font=ft("RubikMonoOne-Regular.ttf", 28), fill=(0, 0, 0),
-           anchor="lm")
+    draw_fit(d, (30, 46), str(ctx.opt("ueberschrift", "PUNKTESTAND")), "RubikMonoOne-Regular.ttf", 28, 360 - 30 - 14,
+             fill=(0, 0, 0), anchor="lm")
     for z in Z:
         col = PAST[(z["p"] - 1) % len(PAST)]
         kb = back(z["k"]) if z["k"] < 1 else 1
@@ -358,21 +396,23 @@ def popart(img, ctx: Ctx, t, alpha):
         box(x0, y, x0 + W - 60, y + h, col + (255,), sh=6 if not z["cur"] else 10)
         d.ellipse([x0 + 14, y + 11, x0 + 62, y + 59], fill=(0, 0, 0))
         d.text((x0 + 38, y + 35), str(z["rank"]), font=ft("Bungee-Regular.ttf", 26), fill=(255, 255, 255), anchor="mm")
-        d.text((x0 + 78, y + 37), z["name"].upper(), font=ft("Bungee-Regular.ttf", 30), fill=(0, 0, 0), anchor="lm")
+        draw_fit(d, (x0 + 78, y + 37), z["name"].upper(), "Bungee-Regular.ttf", 30, W - 290 - ext - 30 - 12 - 78,
+                 fill=(0, 0, 0), anchor="lm")
         for i, w in enumerate(P):
             cx = x0 + W - 290 - ext + i * 58
             pp = z["pop"][w]
             r = 22 + 8 * pp
             d.ellipse([cx - r, y + 35 - r, cx + r, y + 35 + r], fill=(255, 255, 255), outline=(0, 0, 0), width=3)
-            d.text((cx, y + 36), _pts(z["pkt"][w]), font=font(int(24 + 8 * pp)), fill=(0, 0, 0), anchor="mm")
+            fz = int(24 + 8 * pp)
+            draw_fit(d, (cx, y + 36), _pts(z["pkt"][w]), font, fz, 2 * r - 8, fill=(0, 0, 0), anchor="mm", ellipsis=False)
         d.text((x0 + W - 200, y + 36), "=", font=ft("Bungee-Regular.ttf", 26), fill=(0, 0, 0), anchor="mm")
         S = Image.new("RGBA", (110, 80), (0, 0, 0, 0))
         sd = ImageDraw.Draw(S)
         sd.rounded_rectangle([6, 6, 104, 74], 12, fill=(0, 0, 0))
         sd.rounded_rectangle([0, 0, 98, 68], 12, fill=(255, 255, 255) if z["rank"] != 1 else (255, 60, 90),
                              outline=(0, 0, 0), width=4)
-        sd.text((49, 35), z["tot_s"], font=ft("Bungee-Regular.ttf", 36),
-                fill=(0, 0, 0) if z["rank"] != 1 else (255, 255, 255), anchor="mm")
+        draw_fit(sd, (49, 35), z["tot_s"], "Bungee-Regular.ttf", 36, 84,
+                 fill=(0, 0, 0) if z["rank"] != 1 else (255, 255, 255), anchor="mm", ellipsis=False)
         S = S.rotate(-6 if z["rank"] % 2 else 5, resample=Image.BICUBIC, expand=True)
         composite(L, S, (int(x0 + W - 170), int(y - 8)))
     k = back(alpha) if alpha < 1 else 1

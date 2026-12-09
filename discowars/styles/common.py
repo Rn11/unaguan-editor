@@ -173,3 +173,66 @@ def person_colors(n, base):
         out.append(extra[i % len(extra)])
         i += 1
     return out[:n]
+
+
+# ---------------------------------------------------------------- Text einpassen
+#: Test-Hook: ist hier eine Liste gesetzt, hängt :func:`draw_fit` jeden gezeichneten
+#: Text als ``(draw, text, bbox)`` an (zum Prüfen auf Überlappungen).
+FIT_HOOK: list | None = None
+
+ELLIPSIS = "…"
+
+
+def _font_factory(font_spec, var=None):
+    if callable(font_spec):
+        return font_spec
+    return lambda s: ft(font_spec, s, var)
+
+
+def fit_text(draw, text, font_spec, size, max_width, min_scale=0.7, min_size=None, var=None, ellipsis=True):
+    """Schrift für ``text`` so wählen, dass er höchstens ``max_width`` px breit ist.
+
+    ``font_spec``: Funktion ``size -> Font`` (z. B. :func:`font`) oder Dateiname für
+    :func:`ft`. Passt der Text in Originalgröße, kommt genau ``font_spec(size)``
+    zurück (Standardfall bleibt pixelgleich). Sonst wird die Schrift schrittweise bis
+    ``min_size`` (Standard: ``min_scale`` * size) verkleinert und danach mit „…“
+    gekürzt. ``ellipsis=False`` (Zahlen): nie kürzen, notfalls weiter verkleinern.
+    Rückgabe: ``(font, text)``.
+    """
+    make = _font_factory(font_spec, var)
+    size = int(size)
+    text = str(text)
+    f = make(size)
+    if max_width is None or draw.textlength(text, font=f) <= max_width:
+        return f, text
+    lo = max(1, int(round(size * min_scale)) if min_size is None else int(min_size))
+    for s in range(size - 1, lo - 1, -1):
+        f = make(s)
+        if draw.textlength(text, font=f) <= max_width:
+            return f, text
+    f = make(min(lo, size))
+    if not ellipsis:
+        s = min(lo, size)
+        while s > 1 and draw.textlength(text, font=f) > max_width:
+            s -= 1
+            f = make(s)
+        return f, text
+    cut = text.rstrip()
+    while cut:
+        cut = cut[:-1].rstrip(" .-·&+,")
+        if draw.textlength(cut + ELLIPSIS, font=f) <= max_width:
+            return f, cut + ELLIPSIS
+    return f, ELLIPSIS
+
+
+def draw_fit(draw, xy, text, font_spec, size, max_width, fill=None, anchor=None, min_scale=0.7,
+             min_size=None, var=None, ellipsis=True, **kw):
+    """:func:`fit_text` + ``draw.text``. Gibt ``(font, text)`` zurück."""
+    f, txt = fit_text(draw, text, font_spec, size, max_width, min_scale, min_size, var, ellipsis)
+    draw.text(xy, txt, font=f, fill=fill, anchor=anchor, **kw)
+    if FIT_HOOK is not None:
+        try:
+            FIT_HOOK.append((draw, txt, draw.textbbox(xy, txt, font=f, anchor=anchor)))
+        except Exception:  # pragma: no cover
+            pass
+    return f, txt
