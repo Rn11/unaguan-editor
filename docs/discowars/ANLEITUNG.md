@@ -10,7 +10,15 @@ ffmpeg ist dabei. Startmenü: *DiscoWars Overlay-Editor*.
 1. **Datei › Video wählen…** (oder Video aufs Fenster ziehen). Ohne Video geht es auch,
    dann läuft die Zeitleiste über einen grauen Hintergrund.
 2. **Einstellungen**: Titel, Personen (links/rechts), Produkte (Anzahl), Stil.
-3. **Erfassen** beim Abspielen (in die Vorschau klicken; die Tasten wirken auch bei markierter Tabelle, nur nicht beim Tippen in eine Zelle oder ein Eingabefeld):
+3. **Erfassen – empfohlen mit KI:** Reiter **KI (empfohlen)** (öffnet sich bei einem neuen
+   Projekt von selbst) → *Prompt in Zwischenablage kopieren* → zusammen mit dem Video in eine
+   Chat-KI (z. B. Gemini) geben → Antwort unten einfügen → im Prüfdialog abhaken. Die KI
+   liefert alle Wertungen samt Zeiten und auf Wunsch das Transkript (SRT); danach nur noch
+   in Tabelle, Text-Editor oder Zeitleiste nachbessern. Details: *Mit KI (empfohlen)* unten.
+
+   **Ohne KI** geht es genauso vollständig per Tastatur beim Abspielen (in die Vorschau
+   klicken; die Tasten wirken auch bei markierter Tabelle, nur nicht beim Tippen in eine
+   Zelle oder ein Eingabefeld):
 
    | Taste | Wirkung |
    |---|---|
@@ -25,8 +33,7 @@ ffmpeg ist dabei. Startmenü: *DiscoWars Overlay-Editor*.
    | Strg+Z / Strg+Y | Rückgängig / Wiederholen |
 
    Korrigiert jemand seine Wertung, einfach nochmal Punkte erfassen – die spätere gilt.
-   Oder alles als Text schreiben (siehe *Text-Editor*) bzw. eine KI die Arbeit machen
-   lassen (siehe *Mit KI*). Selten gebraucht: *Transkript › Regel-Vorschläge (ohne KI) …*
+   Oder alles als Text schreiben (siehe *Text-Editor*). Selten gebraucht: *Transkript › Regel-Vorschläge (ohne KI) …*
    schlägt aus einem importierten Transkript Ereignisse nach festen Regeln vor.
    Ist das Video nur ein Ausschnitt der Folge (oder beginnt später), passt **Bearbeiten ›
    Alle Zeiten verschieben …** (z. B. `-4:15`) alle Zeiten auf einmal an.
@@ -74,7 +81,7 @@ anderen und in der Vorschau. Alles lässt sich mit **Strg+Z** rückgängig mache
   **Strg+Leertaste** spielt ab/hält an, **Doppelklick** auf eine Zeile springt hin.
   *Kopieren als …* legt die Liste als Text, JSON oder XML in die Zwischenablage.
 
-## Mit KI (optional): Reiter „KI“
+## Mit KI (empfohlen): Reiter „KI (empfohlen)“
 ![Reiter KI mit Prompt-Baukasten](ki-reiter.png)
 
 Die KI liefert nur die *Vorgabe* (wer gibt wann wie viele Punkte, Auflösung, auf Wunsch

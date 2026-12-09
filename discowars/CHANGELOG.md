@@ -3,6 +3,10 @@
 Jeder Abschnitt `## <Version>` wird Release-Notiz und (gekürzt) Discord-Nachricht. Erster Satz
 jedes Punkts: was neu ist und kurz, wie es geht.
 
+## Unveröffentlicht
+
+- **KI ist der empfohlene Weg:** Der Reiter „KI (empfohlen)“ steht jetzt vorn und öffnet sich bei einem neuen Projekt von selbst; ein Hinweis über der leeren Ereignisliste führt dorthin. Per Tastatur erfassen geht weiterhin genauso.
+
 ## 0.3.0
 
 Die KI liefert jetzt auch das Transkript – als SRT-Untertitel-Datei.
