@@ -110,6 +110,27 @@ wiederholen. Bewusst kein Zwei-Pass: ffmpeg 6.1 brach mit fps-Filter + Tonmischu
 `start`/`duration` komprimiert einen Abschnitt direkt aus der Aufnahme. GUI: `backend.discord_jobs/compress_job`,
 Zielgröße in Einstellung `discord_mb`.
 
+## TikTok / Hochformat (`tiktok.py`, `subtitles.py`, `whisper.py`)
+
+```python
+sets = tiktok.TikTokSettings(tiktok.Framing(zoom=1.0, pan_x=0, pan_y=0, background="schwarz"),
+                             tiktok.PRESETS["Gelb-Pop"])
+r = tiktok.export(src, out, words, sets, start=..., duration=..., encoder="auto", cancel=None)  # wirft nie
+png = tiktok.preview_frame(src, t_src, t_sub, words, sets)      # exakt wie der Export
+words = whisper.transcribe(src, start=..., duration=..., language="de", key="genau")  # lädt bei Bedarf
+words = subtitles.words_from_srt(text);  cues = tiktok.cues_for(words, style)
+```
+`Framing.zoom`: 0 = ganzes Bild + Balken, 1 = füllt die Höhe (Standard), bis 2,5; dazwischen geometrisch
+interpoliert. `geometry()` rechnet Ausschnitt im Quellbild + Platz im 1080x1920-Bild (erst crop, dann scale,
+`pan_*` -1..1). Balken: `pad` (schwarz/Farbe) oder unscharfes Video (klein skaliert + boxblur).
+Untertitel = ASS (PlayRes 1080x1920) mit einem Dialogue je Wort (aktuelles Wort per `\c`/`\fscx`), libass
+über den ffmpeg-Filter `ass`. ffmpeg läuft im Temp-Ordner mit `untertitel.ass` + `fonts/` (keine Windows-Pfade
+im Filter). Schriften: `cs2clipper/assets/fonts` (OFL, auch in der PyInstaller-Spec und package-data).
+`whisper.py`: whisper.cpp `v1.9.6` `whisper-bin-x64.zip` + ggml-Modell (SHA-256 fest) nach
+`%LOCALAPPDATA%\CS2Clipper\whisper`; Aufruf `-ml 1 -sow -oj` = ein Segment je Wort. `CS2CLIPPER_WHISPER_CLI`
+/ `CS2CLIPPER_WHISPER_DIR` für Tests. Echter Test nur in Windows-CI (`CS2CLIPPER_SPEECH_WAV`, Windows-TTS).
+GUI: `gui/tiktok_editor.py`, Einstellungen in Zustand `tiktok`, Wörter je Clip in `tiktok/<Name>.woerter.json`.
+
 ## VEGAS-Importliste (`vegas.py`)
 
 `write_group_edls(jobs, mode="clips"|"original", gap=0.0)` → je Video `<Video>_vegas[_original].txt`

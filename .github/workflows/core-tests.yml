@@ -2,9 +2,9 @@ name: Core-Tests
 on:
   push:
     branches: [main]
-    paths: ["cs2clipper/core/**", "tests/core/**", ".github/workflows/core-tests.yml", "scripts/fetch_ffmpeg.py"]
+    paths: ["cs2clipper/core/**", "cs2clipper/assets/**", "tests/core/**", ".github/workflows/core-tests.yml", "scripts/fetch_ffmpeg.py"]
   pull_request:
-    paths: ["cs2clipper/core/**", "tests/core/**", ".github/workflows/core-tests.yml", "scripts/fetch_ffmpeg.py"]
+    paths: ["cs2clipper/core/**", "cs2clipper/assets/**", "tests/core/**", ".github/workflows/core-tests.yml", "scripts/fetch_ffmpeg.py"]
   workflow_dispatch:
 jobs:
   test:
@@ -29,6 +29,15 @@ jobs:
           "CS2CLIPPER_TOOL_DIR=$pwd\ffmpeg-bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "$pwd\ffmpeg-bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
       - run: python -m pip install pytest hypothesis
+      - name: Sprachaufnahme für den echten Whisper-Test (Windows-Sprachausgabe)
+        if: runner.os == 'Windows'
+        run: |
+          Add-Type -AssemblyName System.Speech
+          $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $s.SetOutputToWaveFile("$pwd\speech.wav")
+          $s.Speak("This is Counter Strike two. What a clutch! He killed three enemies with the Deagle. Unbelievable round, guys.")
+          $s.Dispose()
+          "CS2CLIPPER_SPEECH_WAV=$pwd\speech.wav" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - run: ffmpeg -version
       - name: Tests (ffmpeg-Tests dürfen nicht übersprungen werden)
         run: python -m pytest tests/core -v -rs

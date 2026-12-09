@@ -58,6 +58,22 @@ def selftest(base: Path | None = None) -> int:
         except Exception as exc:  # noqa: BLE001
             lines.append(f"FEHLER {name}: {path} | {exc}")
             ok = False
+    # Schriften für die TikTok-Untertitel müssen mitgeliefert sein
+    fonts = sorted((Path(__file__).resolve().parent / "assets" / "fonts").glob("*.ttf"))
+    if len(fonts) >= 8:
+        lines.append(f"OK Schriften: {len(fonts)}")
+    else:
+        lines.append(f"FEHLT Schriften für Untertitel (nur {len(fonts)} gefunden)")
+        ok = False
+    ff = find_tool("ffmpeg", base)
+    if ff is not None:
+        try:
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            out = subprocess.run([str(ff), "-hide_banner", "-filters"], capture_output=True, text=True,
+                                 timeout=30, creationflags=flags).stdout
+            lines.append(("OK" if " ass " in out else "HINWEIS kein") + " ffmpeg-Filter ass (Untertitel)")
+        except Exception as exc:  # noqa: BLE001
+            lines.append(f"HINWEIS ffmpeg -filters: {exc}")
     lines.append("SELFTEST " + ("OK" if ok else "FEHLGESCHLAGEN"))
     text = "\n".join(lines)
     if sys.stdout is not None:

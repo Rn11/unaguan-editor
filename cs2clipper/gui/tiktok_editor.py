@@ -1,0 +1,787 @@
+"""TikTok-/Shorts-Editor: Hochformat einstellen, Untertitel erzeugen/bearbeiten, Stil wählen, exportieren.
+
+Die Vorschau ist ein echtes Einzelbild aus ffmpeg mit demselben Filter wie der Export,
+sieht also genau so aus wie das fertige Video.
+"""
+from __future__ import annotations
+
+import threading
+from dataclasses import replace
+from pathlib import Path
+
+from PySide6.QtCore import QCoreApplication, QObject, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QPixmap
+from PySide6.QtWidgets import (
+    QAbstractItemView, QCheckBox, QColorDialog, QComboBox, QDialog, QFileDialog, QFormLayout, QGroupBox,
+    QApplication, QHBoxLayout, QHeaderView, QLabel, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
+    QSlider, QSpinBox,
+    QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+)
+
+from cs2clipper.core import state, subtitles, tiktok, whisper
+from cs2clipper.core.compress import video_props
+from cs2clipper.core.cutting import _ffprobe_for
+from cs2clipper.core.tools import require_tool
+
+from . import backend
+from .worker import start_in_thread
+
+SETTINGS_KEY = "tiktok"
+INFO_KEY = "tiktok_untertitel_info_gelesen"
+INFO_TEXT = (
+    "<h3>Untertitel automatisch erzeugen: zwei Wege</h3>"
+    "<p><b>Whisper (lokal auf deinem PC)</b><br>"
+    "Whisper ist eine Spracherkennung (freie Software, ursprünglich von OpenAI). Sie läuft hier "
+    "<b>komplett auf deinem Computer</b>: Nichts wird hochgeladen, es kostet nichts und geht offline. "
+    "Dafür rechnet dein Prozessor. Auf schnellen PCs dauert ein 30-Sekunden-Clip ein paar Sekunden, "
+    "auf schwächeren auch mal ein bis zwei Minuten. Beim ersten Mal lädt die App die Spracherkennung "
+    "einmalig herunter (ca. 580 MB, Modell „Schnell“ ca. 195 MB). Bei Slang, Geschrei oder mehreren "
+    "Leuten gleichzeitig macht sie Fehler.</p>"
+    "<p><b>Online-KI (z. B. Gemini oder ChatGPT)</b><br>"
+    "Ist Whisper zu langsam oder zu ungenau, nimm eine Online-KI: Die App speichert den Ton des Clips "
+    "als kleine MP3 und kopiert einen fertigen Auftrag (Prompt). Beides gibst du der KI im Browser, "
+    "deren Antwort fügst du hier ein. Meist genauer, braucht aber ein Konto beim Anbieter, und der Ton "
+    "landet dort. Am besten klappt es mit Gemini (gemini.google.com oder aistudio.google.com).</p>"
+    "<p>Egal welcher Weg: Danach die Liste kurz durchlesen und Fehler per Doppelklick korrigieren. "
+    "Eine fertige SRT-Datei (z. B. aus CapCut) kannst du auch direkt importieren.</p>"
+    "<p>Diese Erklärung kommt nur einmal. Mit dem Knopf <b>?</b> kannst du sie wieder aufrufen.</p>"
+)
+LANGS = [("de", "Deutsch"), ("en", "Englisch"), ("auto", "Automatisch erkennen")]
+
+
+def load_settings() -> tiktok.TikTokSettings:
+    return tiktok.TikTokSettings.from_json(state.get_setting(SETTINGS_KEY))
+
+
+def save_settings(s: tiktok.TikTokSettings) -> None:
+    state.set_setting(SETTINGS_KEY, s.to_json())
+
+
+def words_file(out: Path) -> Path:
+    return out.with_suffix(".woerter.json")
+
+
+class FuncWorker(QObject):
+    """Führt ``func(progress, cancel)`` im Hintergrund aus."""
+    progress = Signal(float, str)
+    done = Signal(object, str)        # Ergebnis, Fehlertext
+    finished = Signal()
+
+    def __init__(self, func):
+        super().__init__()
+        self.func = func
+        self.cancel_event = threading.Event()
+
+    def run(self) -> None:
+        try:
+            res = self.func(lambda f, t: self.progress.emit(float(f), str(t)), self.cancel_event)
+            self.done.emit(res, "")
+        except whisper.Cancelled:
+            self.done.emit(None, "abgebrochen")
+        except Exception as e:  # noqa: BLE001 - Fehler in der Oberfläche anzeigen
+            self.done.emit(None, str(e) or e.__class__.__name__)
+        finally:
+            self.finished.emit()
+
+
+class ColorButton(QPushButton):
+    changed = Signal(str)
+
+    def __init__(self, color: str, title: str):
+        super().__init__()
+        self.title = title
+        self.setFixedWidth(64)
+        self.set_color(color)
+        self.clicked.connect(self._pick)
+
+    def set_color(self, c: str) -> None:
+        self.color = QColor(c).name().upper() if QColor(c).isValid() else "#000000"
+        light = QColor(self.color).lightness() > 140
+        self.setStyleSheet(f"background:{self.color};color:{'#000' if light else '#fff'};")
+        self.setText(self.color)
+
+    def _pick(self) -> None:
+        c = QColorDialog.getColor(QColor(self.color), self, self.title)
+        if c.isValid():
+            self.set_color(c.name())
+            self.changed.emit(self.color)
+
+
+def _slider(lo: int, hi: int, val: int) -> QSlider:
+    s = QSlider(Qt.Horizontal)
+    s.setRange(lo, hi)
+    s.setValue(val)
+    return s
+
+
+class TikTokEditor(QDialog):
+    """Editor für einen Clip (``job`` = CutJob mit Quelle, Start, Dauer, Ausgabename)."""
+
+    def __init__(self, job, parent=None, ffmpeg: str | Path | None = None):
+        super().__init__(parent)
+        self.job = job
+        self.setWindowTitle(f"Für TikTok / Shorts – {job.output.stem}")
+        self.setWindowFlag(Qt.WindowMaximizeButtonHint, True)
+        self.resize(1200, 860)
+        self.ffmpeg = ffmpeg or require_tool("ffmpeg")
+        self.props = video_props(job.source, _ffprobe_for(self.ffmpeg))
+        self.out = tiktok.output_for(job.output)
+        self.settings = load_settings()
+        self.words: list[subtitles.Word] = subtitles.load_words(words_file(self.out))
+        self._job_worker: FuncWorker | None = None
+        self._preview_busy = False
+        self._preview_again = False
+        self._loading = False
+
+        self.preview = QLabel("Vorschau wird erstellt …")
+        self.preview.setAlignment(Qt.AlignCenter)
+        self.preview.setMinimumSize(360, 640)
+        self.preview.setStyleSheet("background:#111;color:#aaa;")
+        self.time_slider = _slider(0, max(1, int(job.duration * 10)), min(int(job.duration * 10), 20))
+        self.time_lbl = QLabel()
+        self.time_slider.valueChanged.connect(self._time_changed)
+
+        left = QVBoxLayout()
+        left.addWidget(self.preview, 1)
+        tr = QHBoxLayout()
+        tr.addWidget(QLabel("Stelle:"))
+        tr.addWidget(self.time_slider, 1)
+        tr.addWidget(self.time_lbl)
+        left.addLayout(tr)
+
+        tabs = QTabWidget()
+        tabs.addTab(self._build_frame_tab(), "Bildausschnitt")
+        tabs.addTab(self._build_subs_tab(), "Untertitel")
+        tabs.addTab(self._build_style_tab(), "Stil")
+        tabs.currentChanged.connect(lambda i: self._explain_once() if i == 1 else None)
+        self.tabs = tabs
+
+        self.export_btn = QPushButton("Als Hochformat-Video exportieren")
+        self.export_btn.setDefault(True)
+        self.export_btn.clicked.connect(self.export)
+        self.open_btn = QPushButton("Ordner öffnen")
+        self.open_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.out.parent))))
+        self.open_btn.setEnabled(self.out.parent.exists())
+        self.cancel_btn = QPushButton("Abbrechen")
+        self.cancel_btn.clicked.connect(self._cancel_job)
+        self.cancel_btn.setVisible(False)
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 1000)
+        self.bar.setVisible(False)
+        self.status = QLabel(f"Ziel: {self.out}")
+        self.status.setWordWrap(True)
+        self.status.setTextInteractionFlags(Qt.TextSelectableByMouse)
+
+        right = QVBoxLayout()
+        right.addWidget(tabs, 1)
+        right.addWidget(self.status)
+        right.addWidget(self.bar)
+        br = QHBoxLayout()
+        br.addWidget(self.cancel_btn)
+        br.addStretch(1)
+        br.addWidget(self.open_btn)
+        br.addWidget(self.export_btn)
+        right.addLayout(br)
+
+        lay = QHBoxLayout(self)
+        lay.addLayout(left, 2)
+        lay.addLayout(right, 3)
+
+        self._timer = QTimer(self, singleShot=True, interval=120)
+        self._timer.timeout.connect(self._render_preview)
+        self._load_into_widgets()
+        self._fill_cues()
+        self._time_changed()
+
+    # ------------------------------------------------------------------ Bildausschnitt
+    def _build_frame_tab(self) -> QWidget:
+        w = QWidget()
+        f = QFormLayout(w)
+        info = QLabel("Querformat (16:9) passt nicht aufs Handy. Standard: Bild füllt die Höhe und wird seitlich "
+                      "zugeschnitten. Mit dem Zoom stufenlos bis zum ganzen Bild mit Balken oder weiter hinein.")
+        info.setWordWrap(True)
+        f.addRow(info)
+        self.zoom = _slider(0, int(tiktok.ZOOM_MAX * 100), 100)
+        self.zoom_lbl = QLabel()
+        zr = QHBoxLayout()
+        zr.addWidget(self.zoom, 1)
+        zr.addWidget(self.zoom_lbl)
+        f.addRow("Zoom:", zr)
+        quick = QHBoxLayout()
+        for text, val in (("Ganzes Bild (Balken)", 0), ("Halb", 50), ("Zuschneiden (Standard)", 100),
+                          ("Nah dran", 140)):
+            b = QPushButton(text)
+            b.clicked.connect(lambda _=False, v=val: self.zoom.setValue(v))
+            quick.addWidget(b)
+        f.addRow("", quick)
+        self.pan_x = _slider(-100, 100, 0)
+        self.pan_y = _slider(-100, 100, 0)
+        cx = QPushButton("Mitte")
+        cx.clicked.connect(lambda: (self.pan_x.setValue(0), self.pan_y.setValue(0)))
+        px = QHBoxLayout()
+        px.addWidget(QLabel("links"))
+        px.addWidget(self.pan_x, 1)
+        px.addWidget(QLabel("rechts"))
+        px.addWidget(cx)
+        f.addRow("Waagerecht:", px)
+        py = QHBoxLayout()
+        py.addWidget(QLabel("oben"))
+        py.addWidget(self.pan_y, 1)
+        py.addWidget(QLabel("unten"))
+        f.addRow("Senkrecht:", py)
+        self.bg = QComboBox()
+        for key, text in (("schwarz", "Schwarze Balken"), ("unscharf", "Unscharfes Video"), ("farbe", "Farbe")):
+            self.bg.addItem(text, key)
+        self.bg_color = ColorButton("#000000", "Hintergrundfarbe")
+        bgr = QHBoxLayout()
+        bgr.addWidget(self.bg, 1)
+        bgr.addWidget(self.bg_color)
+        f.addRow("Balken-Hintergrund:", bgr)
+        for s in (self.zoom, self.pan_x, self.pan_y):
+            s.valueChanged.connect(self._changed)
+        self.bg.currentIndexChanged.connect(self._changed)
+        self.bg_color.changed.connect(self._changed)
+        return w
+
+    # ------------------------------------------------------------------ Untertitel
+    def _build_subs_tab(self) -> QWidget:
+        w = QWidget()
+        v = QVBoxLayout(w)
+        self.subs_on = QCheckBox("Untertitel einblenden")
+        self.subs_on.toggled.connect(self._changed)
+        v.addWidget(self.subs_on)
+        g = QGroupBox("Lokal mit Whisper (läuft auf deinem PC, nichts wird hochgeladen)")
+        gf = QFormLayout(g)
+        self.model = QComboBox()
+        for key in ("genau", "schnell"):
+            self.model.addItem(whisper.MODELS[key].label, key)
+        self.lang = QComboBox()
+        for key, text in LANGS:
+            self.lang.addItem(text, key)
+        self.gen_btn = QPushButton("Untertitel erzeugen")
+        self.gen_btn.clicked.connect(self.generate)
+        self.import_btn = QPushButton("SRT/VTT importieren …")
+        self.import_btn.clicked.connect(self.import_srt)
+        gf.addRow("Modell:", self.model)
+        gf.addRow("Sprache:", self.lang)
+        hr = QHBoxLayout()
+        hr.addWidget(self.gen_btn)
+        hr.addWidget(self.import_btn)
+        hr.addStretch(1)
+        self.info_btn = QPushButton("?")
+        self.info_btn.setFixedWidth(32)
+        self.info_btn.setToolTip("Was ist Whisper, und wann lohnt sich eine Online-KI?")
+        self.info_btn.clicked.connect(self.show_info)
+        hr.addWidget(self.info_btn)
+        gf.addRow(hr)
+        self.dl_hint = QLabel()
+        self.dl_hint.setWordWrap(True)
+        gf.addRow(self.dl_hint)
+        self.model.currentIndexChanged.connect(self._update_dl_hint)
+        v.addWidget(g)
+        ai = QGroupBox("Mit Online-KI (Gemini, ChatGPT): genauer, Ton wird beim Anbieter hochgeladen")
+        av = QVBoxLayout(ai)
+        ar = QHBoxLayout()
+        self.ai_audio_btn = QPushButton("1. Ton als MP3 speichern")
+        self.ai_audio_btn.setToolTip("Speichert den Ton des Clips als kleine MP3 und öffnet den Ordner. "
+                                     "Die Datei in den Chat der KI ziehen.")
+        self.ai_audio_btn.clicked.connect(self.save_ai_audio)
+        self.ai_prompt_btn = QPushButton("2. Auftrag (Prompt) kopieren")
+        self.ai_prompt_btn.clicked.connect(self.copy_ai_prompt)
+        ar.addWidget(self.ai_audio_btn)
+        ar.addWidget(self.ai_prompt_btn)
+        ar.addStretch(1)
+        av.addLayout(ar)
+        self.ai_answer = QPlainTextEdit()
+        self.ai_answer.setPlaceholderText("3. Antwort der KI (SRT) hier einfügen …")
+        self.ai_answer.setMaximumHeight(90)
+        av.addWidget(self.ai_answer)
+        self.ai_apply_btn = QPushButton("4. Übernehmen")
+        self.ai_apply_btn.clicked.connect(self.apply_ai_answer)
+        a2 = QHBoxLayout()
+        a2.addStretch(1)
+        a2.addWidget(self.ai_apply_btn)
+        av.addLayout(a2)
+        v.addWidget(ai)
+        lbl = QLabel("Text korrigieren: Doppelklick auf eine Zeile. Gleiche Wortzahl behält die Wortzeiten.")
+        lbl.setWordWrap(True)
+        v.addWidget(lbl)
+        self.cues = QTableWidget(0, 2)
+        self.cues.setHorizontalHeaderLabels(["Zeit", "Text"])
+        self.cues.verticalHeader().setVisible(False)
+        self.cues.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        self.cues.horizontalHeader().setStretchLastSection(True)
+        self.cues.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.cues.itemChanged.connect(self._cue_edited)
+        self.cues.currentCellChanged.connect(self._cue_selected)
+        v.addWidget(self.cues, 1)
+        rr = QHBoxLayout()
+        self.del_cue = QPushButton("Zeile löschen")
+        self.del_cue.clicked.connect(self._delete_cue)
+        self.clear_subs = QPushButton("Alle löschen")
+        self.clear_subs.clicked.connect(self._clear_words)
+        rr.addWidget(self.del_cue)
+        rr.addWidget(self.clear_subs)
+        rr.addStretch(1)
+        v.addLayout(rr)
+        self._update_dl_hint()
+        return w
+
+    # ------------------------------------------------------------------ Stil
+    def _build_style_tab(self) -> QWidget:
+        w = QWidget()
+        f = QFormLayout(w)
+        self.preset = QComboBox()
+        self.preset.addItems(list(tiktok.PRESETS))
+        self.preset.addItem("Eigener Stil")
+        self.preset.activated.connect(self._preset_chosen)
+        f.addRow("Vorlage:", self.preset)
+        self.font = QComboBox()
+        for key, text in tiktok.FONTS.items():
+            self.font.addItem(text, key)
+        f.addRow("Schrift:", self.font)
+        self.size = QSpinBox(minimum=30, maximum=220, suffix=" px")
+        self.upper = QCheckBox("GROSSBUCHSTABEN")
+        sr = QHBoxLayout()
+        sr.addWidget(self.size)
+        sr.addWidget(self.upper)
+        sr.addStretch(1)
+        f.addRow("Größe:", sr)
+        self.mode = QComboBox()
+        for key, text in tiktok.MODES.items():
+            self.mode.addItem(text, key)
+        f.addRow("Hervorhebung:", self.mode)
+        self.nwords = QSpinBox(minimum=1, maximum=8, suffix=" Wörter")
+        f.addRow("Pro Einblendung höchstens:", self.nwords)
+        self.c_text = ColorButton("#FFFFFF", "Textfarbe")
+        self.c_hl = ColorButton("#FFE500", "Farbe aktuelles Wort")
+        cr = QHBoxLayout()
+        cr.addWidget(QLabel("Text"))
+        cr.addWidget(self.c_text)
+        cr.addWidget(QLabel("Aktuelles Wort"))
+        cr.addWidget(self.c_hl)
+        cr.addStretch(1)
+        f.addRow("Farben:", cr)
+        self.outline = QSpinBox(minimum=0, maximum=20, suffix=" px")
+        self.c_outline = ColorButton("#000000", "Konturfarbe")
+        orow = QHBoxLayout()
+        orow.addWidget(self.outline)
+        orow.addWidget(self.c_outline)
+        orow.addStretch(1)
+        f.addRow("Kontur:", orow)
+        self.shadow = QSpinBox(minimum=0, maximum=20, suffix=" px")
+        self.c_shadow = ColorButton("#000000", "Schattenfarbe")
+        shr = QHBoxLayout()
+        shr.addWidget(self.shadow)
+        shr.addWidget(self.c_shadow)
+        shr.addStretch(1)
+        f.addRow("Schatten:", shr)
+        self.box = QCheckBox("Kasten hinter dem Text")
+        self.c_box = ColorButton("#000000", "Kastenfarbe")
+        self.box_op = QSpinBox(minimum=10, maximum=100, suffix=" % deckend")
+        bxr = QHBoxLayout()
+        bxr.addWidget(self.box)
+        bxr.addWidget(self.c_box)
+        bxr.addWidget(self.box_op)
+        bxr.addStretch(1)
+        f.addRow("Kasten:", bxr)
+        self.pos_y = _slider(5, 95, 68)
+        pr = QHBoxLayout()
+        pr.addWidget(QLabel("oben"))
+        pr.addWidget(self.pos_y, 1)
+        pr.addWidget(QLabel("unten"))
+        f.addRow("Position:", pr)
+        tip = QLabel("Tipp: Unten und rechts liegen bei TikTok Name, Beschreibung und Knöpfe. "
+                     "Untertitel am besten im unteren Drittel, aber über dem untersten Viertel.")
+        tip.setWordWrap(True)
+        f.addRow(tip)
+        for wdg in (self.size, self.nwords, self.outline, self.shadow, self.box_op):
+            wdg.valueChanged.connect(self._style_changed)
+        for wdg in (self.font, self.mode):
+            wdg.currentIndexChanged.connect(self._style_changed)
+        for wdg in (self.upper, self.box):
+            wdg.toggled.connect(self._style_changed)
+        for wdg in (self.c_text, self.c_hl, self.c_outline, self.c_shadow, self.c_box):
+            wdg.changed.connect(self._style_changed)
+        self.pos_y.valueChanged.connect(self._style_changed)
+        return w
+
+    # ------------------------------------------------------------------ Werte <-> Widgets
+    def _load_into_widgets(self) -> None:
+        self._loading = True
+        try:
+            fr, st = self.settings.framing, self.settings.style
+            self.zoom.setValue(int(round(fr.zoom * 100)))
+            self.pan_x.setValue(int(round(fr.pan_x * 100)))
+            self.pan_y.setValue(int(round(fr.pan_y * 100)))
+            self.bg.setCurrentIndex(max(0, self.bg.findData(fr.background)))
+            self.bg_color.set_color(fr.bg_color)
+            self.subs_on.setChecked(st.enabled)
+            self._style_into_widgets(st)
+            i = self.preset.findText(self.settings.preset)
+            self.preset.setCurrentIndex(i if i >= 0 else self.preset.count() - 1)
+        finally:
+            self._loading = False
+        self._update_labels()
+
+    def _style_into_widgets(self, st: tiktok.SubStyle) -> None:
+        old, self._loading = self._loading, True
+        try:
+            self.font.setCurrentIndex(max(0, self.font.findData(st.font)))
+            self.size.setValue(st.size)
+            self.upper.setChecked(st.uppercase)
+            self.mode.setCurrentIndex(max(0, self.mode.findData(st.mode)))
+            self.nwords.setValue(st.words)
+            self.c_text.set_color(st.color)
+            self.c_hl.set_color(st.highlight)
+            self.outline.setValue(int(round(st.outline)))
+            self.c_outline.set_color(st.outline_color)
+            self.shadow.setValue(int(round(st.shadow)))
+            self.c_shadow.set_color(st.shadow_color)
+            self.box.setChecked(st.box)
+            self.c_box.set_color(st.box_color)
+            self.box_op.setValue(int(round(st.box_opacity * 100)))
+            self.pos_y.setValue(int(round(st.pos_y * 100)))
+        finally:
+            self._loading = old
+
+    def current_settings(self) -> tiktok.TikTokSettings:
+        fr = tiktok.Framing(self.zoom.value() / 100, self.pan_x.value() / 100, self.pan_y.value() / 100,
+                            self.bg.currentData(), self.bg_color.color)
+        st = tiktok.SubStyle(
+            font=self.font.currentData(), size=self.size.value(), uppercase=self.upper.isChecked(),
+            color=self.c_text.color, highlight=self.c_hl.color, outline_color=self.c_outline.color,
+            outline=float(self.outline.value()), shadow=float(self.shadow.value()), shadow_color=self.c_shadow.color,
+            box=self.box.isChecked(), box_color=self.c_box.color, box_opacity=self.box_op.value() / 100,
+            mode=self.mode.currentData(), words=self.nwords.value(), pos_y=self.pos_y.value() / 100,
+            enabled=self.subs_on.isChecked())
+        return tiktok.TikTokSettings(fr, st, self.preset.currentText())
+
+    def _preset_chosen(self, _i: int = 0) -> None:
+        name = self.preset.currentText()
+        if name in tiktok.PRESETS:
+            self._style_into_widgets(replace(tiktok.PRESETS[name], enabled=self.subs_on.isChecked()))
+            self._changed()
+
+    def _style_changed(self) -> None:
+        if self._loading:
+            return
+        name = self.preset.currentText()
+        if name in tiktok.PRESETS:
+            cur = replace(self.current_settings().style, enabled=True)
+            if cur != replace(tiktok.PRESETS[name], enabled=True):
+                self._loading = True
+                self.preset.setCurrentIndex(self.preset.count() - 1)
+                self._loading = False
+        self._fill_cues()
+        self._changed()
+
+    def _update_labels(self) -> None:
+        z = self.zoom.value()
+        text = "ganzes Bild" if z == 0 else "füllt die Höhe" if z == 100 else f"{z} %"
+        self.zoom_lbl.setText(text)
+        self.bg_color.setEnabled(self.bg.currentData() == "farbe")
+        self.c_box.setEnabled(self.box.isChecked())
+        self.box_op.setEnabled(self.box.isChecked())
+
+    def _changed(self, *_a) -> None:
+        if self._loading:
+            return
+        self._update_labels()
+        self.settings = self.current_settings()
+        save_settings(self.settings)
+        self._timer.start()
+
+    # ------------------------------------------------------------------ Vorschau
+    def _time_changed(self, *_a) -> None:
+        t = self.time_slider.value() / 10
+        self.time_lbl.setText(f"{t:5.1f} s / {self.job.duration:.1f} s".replace(".", ","))
+        self._timer.start()
+
+    def _render_preview(self) -> None:
+        if self._preview_busy:
+            self._preview_again = True
+            return
+        self._preview_busy = True
+        t = self.time_slider.value() / 10
+        words = list(self.words)
+        sets = self.current_settings()
+        src, start, props, ff = self.job.source, self.job.start, self.props, self.ffmpeg
+        h = max(480, min(1280, self.preview.height()))
+
+        def work(_p, _c):
+            return tiktok.preview_frame(src, start + t, t, words, sets, props=props, ffmpeg=ff, height=h)
+
+        wk = FuncWorker(work)
+        wk.done.connect(self._preview_done)
+        self._preview_thread = start_in_thread(wk, QCoreApplication.instance())
+
+    def _preview_done(self, png, err: str) -> None:
+        self._preview_busy = False
+        if png:
+            pm = QPixmap()
+            pm.loadFromData(png, "PNG")
+            self._pixmap = pm
+            self._show_pixmap()
+        elif err:
+            self.preview.setText("Vorschau fehlgeschlagen:\n" + err[-300:])
+        if self._preview_again:
+            self._preview_again = False
+            self._render_preview()
+
+    def _show_pixmap(self) -> None:
+        pm = getattr(self, "_pixmap", None)
+        if pm is not None and not pm.isNull():
+            self.preview.setPixmap(pm.scaled(self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+
+    def resizeEvent(self, ev) -> None:  # noqa: N802
+        super().resizeEvent(ev)
+        self._show_pixmap()
+
+    # ------------------------------------------------------------------ Untertitel-Liste
+    def _fill_cues(self) -> None:
+        self._loading_cues = True
+        try:
+            cues = tiktok.cues_for(self.words, self.current_settings().style)
+            self._cue_list = cues
+            self.cues.setRowCount(len(cues))
+            for r, c in enumerate(cues):
+                ti = QTableWidgetItem(f"{c.start:5.1f}–{c.end:5.1f} s".replace(".", ","))
+                ti.setFlags(ti.flags() & ~Qt.ItemIsEditable)
+                self.cues.setItem(r, 0, ti)
+                self.cues.setItem(r, 1, QTableWidgetItem(c.text))
+        finally:
+            self._loading_cues = False
+        has = bool(self.words)
+        self.del_cue.setEnabled(has)
+        self.clear_subs.setEnabled(has)
+
+    def _set_words(self, words: list[subtitles.Word]) -> None:
+        self.words = sorted(words, key=lambda w: w.start)
+        try:
+            subtitles.save_words(words_file(self.out), self.words)
+        except OSError as e:
+            self.status.setText(f"Untertitel konnten nicht gespeichert werden: {e}")
+        self._fill_cues()
+        self._timer.start()
+
+    def _cue_edited(self, item: QTableWidgetItem) -> None:
+        if getattr(self, "_loading_cues", False) or item.column() != 1:
+            return
+        r = item.row()
+        cues = list(self._cue_list)
+        if r >= len(cues):
+            return
+        new = item.text().strip()
+        cues[r] = subtitles.retext_cue(cues[r], new) if new else subtitles.Cue([])
+        self._set_words(subtitles.words_from_cues(cues))
+
+    def _cue_selected(self, row: int, *_a) -> None:
+        if 0 <= row < len(getattr(self, "_cue_list", [])):
+            c = self._cue_list[row]
+            self.time_slider.setValue(int(((c.start + c.end) / 2) * 10))
+
+    def _delete_cue(self) -> None:
+        rows = sorted({i.row() for i in self.cues.selectedIndexes()})
+        if not rows:
+            return
+        cues = [c for i, c in enumerate(self._cue_list) if i not in rows]
+        self._set_words(subtitles.words_from_cues(cues))
+
+    def _clear_words(self) -> None:
+        if QMessageBox.question(self, "Untertitel löschen", "Alle Untertitel dieses Clips löschen?") \
+                == QMessageBox.Yes:
+            self._set_words([])
+
+    def _update_dl_hint(self) -> None:
+        key = self.model.currentData() or whisper.DEFAULT_MODEL
+        try:
+            mb = whisper.missing_download_mb(key)
+        except Exception:  # noqa: BLE001
+            mb = 0
+        self.dl_hint.setText(
+            f"Beim ersten Mal werden ca. {mb} MB heruntergeladen (Spracherkennung whisper.cpp + Modell), "
+            "danach geht es ohne Internet. Nichts wird hochgeladen." if mb else
+            "Spracherkennung ist eingerichtet. Nichts wird hochgeladen.")
+
+    # ------------------------------------------------------------------ Erklärung + Online-KI
+    def show_info(self) -> None:
+        state.set_setting(INFO_KEY, True)   # vorher, damit es auch bei Fehlern nur einmal kommt
+        QMessageBox.information(self, "Untertitel: Whisper oder Online-KI?", INFO_TEXT)
+
+    def _explain_once(self) -> None:
+        if not state.get_setting(INFO_KEY, False):
+            self.show_info()
+
+    def _ai_audio_path(self) -> Path:
+        return self.out.with_name(self.out.stem + ".ton.mp3")
+
+    def save_ai_audio(self) -> None:
+        if self.props.audio_streams == 0:
+            QMessageBox.information(self, "Untertitel", "Das Video hat keine Tonspur.")
+            return
+        job, streams, ff, mp3 = self.job, self.props.audio_streams, self.ffmpeg, self._ai_audio_path()
+
+        def work(_p, _c):
+            return whisper.export_audio_mp3(job.source, mp3, job.start, job.duration, ff, streams)
+
+        self._run(work, self._ai_audio_saved, "Ton wird gespeichert …")
+
+    def _ai_audio_saved(self, path, err: str) -> None:
+        if err or path is None:
+            self.status.setText("Ton speichern fehlgeschlagen: " + (err or "unbekannt"))
+            return
+        self.status.setText(f"Gespeichert: {path}  Diese Datei in den Chat der KI ziehen, dann den Auftrag "
+                            "kopieren und einfügen.")
+        self.open_btn.setEnabled(True)
+        if not getattr(self, "_no_open", False):
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).parent)))
+
+    def ai_prompt_text(self) -> str:
+        lang = {"de": "Deutsch", "en": "Englisch"}.get(self.lang.currentData(), "wie gesprochen")
+        return subtitles.ai_prompt(self.job.duration, lang)
+
+    def copy_ai_prompt(self) -> None:
+        QApplication.clipboard().setText(self.ai_prompt_text())
+        self.status.setText("Auftrag kopiert. In der KI mit Strg+V einfügen, die MP3 anhängen und abschicken. "
+                            "Die Antwort dann unten einfügen.")
+
+    def apply_ai_answer(self) -> None:
+        words = subtitles.words_from_ai_answer(self.ai_answer.toPlainText())
+        if not words:
+            QMessageBox.warning(self, "Online-KI", "In der Antwort wurden keine Untertitel (SRT) gefunden. "
+                                "Bitte die komplette Antwort der KI einfügen.")
+            return
+        words = subtitles.shift(words, 0.0, self.job.duration)
+        self.subs_on.setChecked(True)
+        self._set_words(words)
+        self.ai_answer.clear()
+        self.status.setText(f"{len(words)} Wörter von der KI übernommen. Bitte kurz durchlesen und Zeiten in "
+                            "der Vorschau prüfen.")
+
+    def import_srt(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Untertitel importieren", str(self.job.source.parent),
+                                              "Untertitel (*.srt *.vtt);;Alle Dateien (*)")
+        if not path:
+            return
+        try:
+            raw = Path(path).read_bytes()
+            text = raw.decode("utf-8-sig") if not raw.startswith((b"\xff\xfe", b"\xfe\xff")) else raw.decode("utf-16")
+        except (OSError, UnicodeDecodeError):
+            try:
+                text = Path(path).read_text(encoding="cp1252")
+            except OSError as e:
+                QMessageBox.warning(self, "Import", f"Datei konnte nicht gelesen werden: {e}")
+                return
+        words = subtitles.words_from_srt(text)
+        if not words:
+            QMessageBox.warning(self, "Import", "In der Datei wurden keine Untertitel gefunden.")
+            return
+        # passt die Datei zur ganzen Aufnahme (Zeiten weit hinter dem Clip)? Dann auf den Clip verschieben.
+        if words[-1].end > self.job.duration + 5 and any(
+                self.job.start <= w.start <= self.job.start + self.job.duration for w in words):
+            words = subtitles.shift(words, -self.job.start, self.job.duration)
+        else:
+            words = subtitles.shift(words, 0.0, self.job.duration)
+        self.subs_on.setChecked(True)
+        self._set_words(words)
+        self.status.setText(f"{len(words)} Wörter importiert.")
+
+    # ------------------------------------------------------------------ Hintergrund-Aufgaben
+    def _run(self, func, on_done, label: str) -> None:
+        if self._job_worker is not None:
+            return
+        self._job_worker = wk = FuncWorker(func)
+        wk.progress.connect(self._job_progress)
+        wk.done.connect(on_done)
+        wk.done.connect(self._job_finished)
+        for b in (self.export_btn, self.gen_btn, self.import_btn, self.ai_audio_btn):
+            b.setEnabled(False)
+        self.cancel_btn.setVisible(True)
+        self.bar.setVisible(True)
+        self.bar.setRange(0, 0)
+        self.status.setText(label)
+        self._job_thread = start_in_thread(wk, QCoreApplication.instance())
+
+    def _job_progress(self, frac: float, text: str) -> None:
+        if frac > 0:
+            self.bar.setRange(0, 1000)
+            self.bar.setValue(int(frac * 1000))
+        if text:
+            self.status.setText(text)
+
+    def _job_finished(self, *_a) -> None:
+        self._job_worker = None
+        for b in (self.export_btn, self.gen_btn, self.import_btn, self.ai_audio_btn):
+            b.setEnabled(True)
+        self.cancel_btn.setVisible(False)
+        self.bar.setVisible(False)
+        self._update_dl_hint()
+
+    def _cancel_job(self) -> None:
+        if self._job_worker is not None:
+            self._job_worker.cancel_event.set()
+            self.status.setText("Wird abgebrochen …")
+
+    def generate(self) -> None:
+        if self.props.audio_streams == 0:
+            QMessageBox.information(self, "Untertitel", "Das Video hat keine Tonspur.")
+            return
+        key = self.model.currentData() or whisper.DEFAULT_MODEL
+        lang = self.lang.currentData() or "de"
+        mb = whisper.missing_download_mb(key)
+        if mb and QMessageBox.question(
+                self, "Spracherkennung einrichten",
+                f"Für die automatischen Untertitel lädt die App einmalig ca. {mb} MB herunter "
+                "(whisper.cpp von GitHub, Sprachmodell von Hugging Face). Danach läuft alles offline auf "
+                "deinem PC.\n\nJetzt herunterladen?") != QMessageBox.Yes:
+            return
+        job, streams, ff = self.job, self.props.audio_streams, self.ffmpeg
+
+        def work(progress, cancel):
+            return whisper.transcribe(job.source, start=job.start, duration=job.duration, language=lang, key=key,
+                                      audio_streams=streams, ffmpeg=ff, progress=progress, cancel=cancel)
+
+        self._run(work, self._generated, "Untertitel werden erzeugt …")
+
+    def _generated(self, words, err: str) -> None:
+        if err:
+            if err != "abgebrochen":
+                QMessageBox.warning(self, "Untertitel", err)
+            self.status.setText("Untertitel: " + err)
+            return
+        if not words:
+            self.status.setText("Keine Sprache erkannt.")
+            return
+        self.subs_on.setChecked(True)
+        self._set_words(words)
+        self.status.setText(f"{len(words)} Wörter erkannt. Bitte kurz durchlesen und Fehler korrigieren.")
+
+    def export(self) -> None:
+        sets = self.current_settings()
+        save_settings(sets)
+        job, words, out, ff = self.job, list(self.words), self.out, self.ffmpeg
+        enc = getattr(self.parent(), "cut_options", lambda: backend.CutOptions())().encoder \
+            if self.parent() is not None else "auto"
+
+        def work(_progress, cancel):
+            return tiktok.export(job.source, out, words, sets, start=job.start, duration=job.duration,
+                                 ffmpeg=ff, encoder=enc, cancel=cancel)
+
+        self._run(work, self._exported, f"Exportiere {out.name} …")
+
+    def _exported(self, res, err: str) -> None:
+        if err or res is None:
+            self.status.setText("Export fehlgeschlagen: " + (err or "unbekannt"))
+            return
+        if res.ok:
+            self.status.setText(f"Fertig: {res.output}  ({res.note})")
+            self.open_btn.setEnabled(True)
+        else:
+            self.status.setText(res.error if res.error != "abgebrochen" else "Export abgebrochen.")
+
+    def closeEvent(self, ev) -> None:  # noqa: N802
+        if self._job_worker is not None:
+            self._job_worker.cancel_event.set()
+        save_settings(self.current_settings())
+        super().closeEvent(ev)

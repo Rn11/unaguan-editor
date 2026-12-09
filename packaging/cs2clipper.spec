@@ -10,6 +10,8 @@ a = Analysis(
     [str(ROOT / "cs2clipper" / "__main__.py")],
     pathex=[str(ROOT)],
     excludes=["tkinter"],
+    # Schriften für die TikTok-Untertitel (SIL OFL)
+    datas=[(str(ROOT / "cs2clipper" / "assets" / "fonts"), "cs2clipper/assets/fonts")],
     noarchive=False,
 )
 pyz = PYZ(a.pure)
