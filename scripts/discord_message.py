@@ -30,7 +30,8 @@ def blocks(body: str) -> list[str]:
         s = line.strip()
         if not s:
             out.append("")
-        elif s.startswith(("- ", "* ", "**", "#")) or not out or out[-1] == "":
+        elif s.startswith(("- ", "* ", "#")) or not out or out[-1] == "":
+            # „**…“ am Zeilenanfang ist nur nach einer Leerzeile eine Überschrift, sonst Fortsetzung
             out.append(s)
         else:
             out[-1] += " " + s
@@ -46,6 +47,9 @@ def blocks(body: str) -> list[str]:
 
 
 _SENTENCE = re.compile(r"(?<=[.!?“\"])\s+(?=[A-ZÄÖÜ„\"])")
+# Abkürzungen mit Punkt beenden keinen Satz („z. B.“, „d. h.“, „ca.“ …)
+_ABBREV = {"z.", "b.", "d.", "h.", "u.", "a.", "bzw.", "ca.", "evtl.", "ggf.", "inkl.", "usw.", "vgl.", "bspw.",
+           "(z.", "max.", "min.", "nr."}
 
 
 def first_sentence(item: str) -> str:
@@ -54,7 +58,11 @@ def first_sentence(item: str) -> str:
         prefix, item = item[:2], item[2:]
     # Sätze innerhalb von `code` nicht trennen: Positionen außerhalb von Backticks suchen
     for m in _SENTENCE.finditer(item):
-        if item[: m.start()].count("`") % 2 == 0:
+        before = item[: m.start()]
+        last_word = before.rsplit(None, 1)[-1].lower() if before.split() else ""
+        if last_word in _ABBREV:
+            continue
+        if before.count("`") % 2 == 0:
             short = item[: m.start()]
             return prefix + short
     return prefix + item

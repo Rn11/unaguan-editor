@@ -18,7 +18,7 @@ doc.issues: list[Issue]           # line, video, severity (FEHLER/WARNUNG/HINWEI
 Videonamen: Überschriften wie `cs2_045:` (mit Ziffer) oder eine Zeile, die nur aus einem Namen mit `_`/`-` besteht (`aufnahme_abend:`). Gleicher Name in mehreren Notizquellen -> Zuordnung `CHOICE` mit Warnung.
 
 `Issue.kind`: `name` (Tippfehler im Videonamen), `doppelt` (Name doppelt, Vorschlag aus Nachbarnummern),
-`ende_vor_start` (Vorschläge: Tausch, Zahlendreher, Ziffer), `ungueltige_zeit` (z.B. 12:75),
+`ende_vor_start` (Vorschläge zuerst: Ende um eine Ziffer später, dann Zahlendreher/Ziffer; kein Tausch mehr), `ungueltige_zeit` (z.B. 12:75),
 `alt_ausserhalb` (Alternativzeit im Kommentar außerhalb des Clips), `lang` (> 10 Min),
 `einzelzeit`, `unlesbare_zeit` (z.B. `12;30`), `ohne_name` (Clips vor dem ersten Videonamen).
 Ungültige Clips (`clip.valid == False`) und doppelte Gruppen werden nie geschnitten.

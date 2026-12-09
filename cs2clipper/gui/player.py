@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, Qt, QUrl, Signal
+from PySide6.QtCore import QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QKeySequence, QMouseEvent, QPainter, QPen, QShortcut
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
@@ -13,7 +13,11 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
+from cs2clipper.core import state
+
 from . import backend
+
+PAUSE_KEY = "player_pause_at_clip_end"
 
 
 @dataclass
@@ -288,9 +292,26 @@ class PlayerWidget(QWidget):
         self.audio_box.setToolTip("Tonspur (falls die Aufnahme mehrere hat)")
         self.play_btn = QPushButton("Abspielen")
         self.btn_prev_clip = QPushButton("◀ Vorheriger Clip")
-        self.btn_prev_clip.setToolTip("Zum Anfang des vorherigen Clips springen (Bild↑)")
+        self.btn_prev_clip.setToolTip("Zum Clip vor dem aktuellen springen (Bild↑ oder ↑)")
+        self.btn_restart_clip = QPushButton("↺ Clip von vorn")
+        self.btn_restart_clip.setToolTip("Den aktuellen Clip noch einmal von Anfang an zeigen (R)")
         self.btn_next_clip = QPushButton("Nächster Clip ▶")
-        self.btn_next_clip.setToolTip("Zum Anfang des nächsten Clips springen (Bild↓)")
+        self.btn_next_clip.setToolTip("Zum Anfang des nächsten Clips springen (Bild↓ oder ↓)")
+        self.pause_box = QCheckBox("Am Clipende anhalten")
+        self.pause_box.setToolTip("Hält das Video an, sobald ein Clip zu Ende ist. Weiter mit Leertaste,\n"
+                                  "nächster Clip mit Bild↓. Aus: Das Video läuft weiter, das Clipende wird\n"
+                                  "nur kurz über der Zeitleiste angezeigt.")
+        self.pause_box.setChecked(state.get_setting(PAUSE_KEY, True) is not False)
+        self.pause_box.toggled.connect(lambda on: state.set_setting(PAUSE_KEY, bool(on)))
+        self.end_lbl = QLabel("")
+        self.end_lbl.setAlignment(Qt.AlignCenter)
+        self.end_lbl.setStyleSheet("QLabel { background: #ffd23c; color: #191919; font-weight: bold; "
+                                   "padding: 3px; border-radius: 3px; }")
+        self.end_lbl.setVisible(False)
+        self._end_timer = QTimer(self)
+        self._end_timer.setSingleShot(True)
+        self._end_timer.timeout.connect(lambda: self.end_lbl.setVisible(False))
+        self._last_pos = 0.0   # für die Clipende-Erkennung beim Abspielen
         self.edit_box = QCheckBox("Bearbeiten (Strg+E)")
         self.edit_box.setToolTip("Edit-Modus: Clip-Zeiten ändern, neue Clips eintragen, beim Sichten behalten/"
                                  "aussortieren.\nAus (Standard) = nur ansehen, nichts kann versehentlich geändert werden.")
@@ -317,7 +338,9 @@ class PlayerWidget(QWidget):
             b.clicked.connect(lambda _=False, d=delta: self.skip(d))
             ctl.addWidget(b)
         ctl.addWidget(self.btn_prev_clip)
+        ctl.addWidget(self.btn_restart_clip)
         ctl.addWidget(self.btn_next_clip)
+        ctl.addWidget(self.pause_box)
         ctl.addStretch()
         ctl.addWidget(self.edit_box)
         ctl.addWidget(self.time_lbl)
@@ -363,6 +386,7 @@ class PlayerWidget(QWidget):
         lv = QVBoxLayout(left)
         lv.setContentsMargins(0, 0, 0, 0)
         lv.addWidget(self.video, 1)
+        lv.addWidget(self.end_lbl)
         lv.addWidget(self.timeline)
         lv.addLayout(ctl)
         lv.addLayout(edit)
@@ -385,7 +409,7 @@ class PlayerWidget(QWidget):
         self.player.errorOccurred.connect(lambda _e, msg: self.status.setText(f"Fehler beim Abspielen: {msg}"))
         self.audio_box.currentIndexChanged.connect(self._on_audio)
         self.timeline.seekRequested.connect(self.seek)
-        self.timeline.markerClicked.connect(self.clip_list.setCurrentRow)
+        self.timeline.markerClicked.connect(self.select_row)
         self.timeline.markerEdited.connect(self._on_marker_edited)
         self.clip_list.itemActivated.connect(self._on_clip_item)
         self.clip_list.itemClicked.connect(self._on_clip_item)
@@ -399,6 +423,7 @@ class PlayerWidget(QWidget):
         self.btn_undo.clicked.connect(self.request_undo)
         self.btn_prev_clip.clicked.connect(self.prev_clip)
         self.btn_next_clip.clicked.connect(self.next_clip)
+        self.btn_restart_clip.clicked.connect(self.restart_clip)
         self.edit_box.toggled.connect(self.set_edit_mode)
         self.btn_review.clicked.connect(lambda: self.reviewRequested.emit("start"))
         self.btn_yes.clicked.connect(lambda: self.reviewRequested.emit("ja"))
@@ -419,6 +444,7 @@ class PlayerWidget(QWidget):
             ("J", lambda: self._review_key("ja")), ("N", lambda: self._review_key("nein")),
             ("S", lambda: self._review_key("weiter")),
             ("PgDown", self.next_clip), ("PgUp", self.prev_clip),
+            ("Down", self.next_clip), ("Up", self.prev_clip), ("R", self.restart_clip),
             ("Ctrl+E", self.edit_box.toggle),
         ):
             sc = QShortcut(QKeySequence(key), self)
@@ -547,6 +573,9 @@ class PlayerWidget(QWidget):
         if self._pending_seek is None:
             self._pos = ms / 1000
         self.timeline.set_position(ms / 1000)
+        t = ms / 1000
+        self.check_clip_end(self._last_pos, t, self.player.playbackState() == QMediaPlayer.PlayingState)
+        self._last_pos = t
         self.time_lbl.setText(f"{backend.fmt(ms / 1000)} / {backend.fmt(self.player.duration() / 1000)}")
 
     def _on_clip_item(self, it: QListWidgetItem) -> None:
@@ -556,8 +585,39 @@ class PlayerWidget(QWidget):
         self.seek(it.data(Qt.UserRole))
 
     def _on_row_changed(self, row: int) -> None:
+        """Auswahl in der Liste geändert (Pfeiltasten, Klick): zum Clip springen."""
         self.timeline.selected = row
         self.timeline.update()
+        if self.group is not None and 0 <= row < len(self.group.clips):
+            self._jump_to_clip(row)
+
+    # ---- Clipende beim Abspielen
+    def check_clip_end(self, old: float, new: float, playing: bool) -> int | None:
+        """Ist beim Abspielen (old -> new, normales Weiterlaufen) ein Clipende überschritten worden?
+
+        Dann wird es über der Zeitleiste angezeigt und, wenn „Am Clipende anhalten“ an ist, das
+        Video angehalten. Gibt den Index des Clips zurück (sonst None). Springen zählt nicht."""
+        if not playing or self.group is None or not (0 < new - old < 1.5):
+            return None
+        hit = None
+        for i, c in enumerate(self.group.clips):
+            end = max(c.start, c.end)
+            if old < end <= new and not getattr(c, "rejected", False):
+                hit = i
+        if hit is None:
+            return None
+        c = self.group.clips[hit]
+        paused = self.pause_box.isChecked()
+        if paused:
+            self.player.pause()
+        self.select_row(hit)
+        self.end_lbl.setText(f"■  Clip {c.nr} ist zu Ende ({backend.fmt(min(c.start, c.end))}–"
+                             f"{backend.fmt(max(c.start, c.end))})"
+                             + ("  –  angehalten. Weiter mit Leertaste, nächster Clip mit Bild↓, "
+                                "noch mal mit R" if paused else ""))
+        self.end_lbl.setVisible(True)
+        self._end_timer.start(6000 if paused else 2500)
+        return hit
 
     # ---- Zum nächsten/vorherigen Clip
     def _clip_starts(self) -> list[tuple[float, int]]:
@@ -569,7 +629,21 @@ class PlayerWidget(QWidget):
         self.select_row(row)
         c = self.group.clips[row]
         self.seek(float(min(c.start, c.end)))
+        self._last_pos = self.position()
+        self.end_lbl.setVisible(False)
         self.status.setText(f"Clip {c.nr}: {backend.fmt(c.start)}–{backend.fmt(c.end)}  {c.comment}")
+
+    def current_clip(self) -> tuple[int | None, bool]:
+        """(Index des aktuellen Clips, Position liegt darin?).
+
+        Aktuell = der letzte Clip, der vor der Abspielposition beginnt. Liegt die Position hinter
+        seinem Ende (zwischen zwei Clips), ist der zweite Wert False."""
+        pos = self.position()
+        before = [i for t, i in self._clip_starts() if t <= pos + 0.25]
+        if not before:
+            return None, False
+        c = self.group.clips[before[-1]]
+        return before[-1], pos <= max(c.start, c.end) + 0.5
 
     def next_clip(self) -> None:
         """Zum Anfang des nächsten Clips nach der Abspielposition (Bild↓)."""
@@ -581,13 +655,30 @@ class PlayerWidget(QWidget):
         self._jump_to_clip(nxt)
 
     def prev_clip(self) -> None:
-        """Zum Anfang des vorherigen Clips (Bild↑): des letzten, der vor der Abspielposition beginnt."""
-        pos = self.position()
-        prv = [i for t, i in self._clip_starts() if t < pos - 0.25]
-        if not prv:
+        """Zum Clip vor dem aktuellen (Bild↑). Zwischen zwei Clips: zum gerade vergangenen.
+
+        Den aktuellen Clip noch mal von vorn zeigt :meth:`restart_clip` (R)."""
+        cur, inside = self.current_clip()
+        if cur is not None and not inside:
+            self._jump_to_clip(cur)
+            return
+        order = [i for _t, i in self._clip_starts()]
+        k = order.index(cur) if cur is not None else -1
+        if k <= 0:
             self.status.setText("Kein früherer Clip in diesem Video.")
             return
-        self._jump_to_clip(prv[-1])
+        self._jump_to_clip(order[k - 1])
+
+    def restart_clip(self) -> None:
+        """Den aktuellen Clip von vorn abspielen (R). Zwischen zwei Clips: den ausgewählten."""
+        cur, inside = self.current_clip()
+        row = cur if cur is not None and inside else self.clip_list.currentRow()
+        if self.group is None or not (0 <= row < len(self.group.clips)):
+            self.status.setText("Erst einen Clip auswählen.")
+            return
+        self._jump_to_clip(row)
+        if self.player.playbackState() != QMediaPlayer.PlayingState and self.player.source().isValid():
+            self.player.play()
 
     # ---- Edit-Modus
     def set_edit_mode(self, on: bool) -> None:
@@ -657,7 +748,7 @@ class PlayerWidget(QWidget):
         if self.group is None or not (0 <= idx < len(self.group.clips)):
             return
         c = self.group.clips[idx]
-        self.clip_list.setCurrentRow(idx)
+        self.select_row(idx)
         if not self._editing():
             self._fill_clips(keep_selection=True)   # gezogene Kante zurücksetzen
             self.select_row(idx)

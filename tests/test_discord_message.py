@@ -48,3 +48,13 @@ def test_real_changelogs_fit():
         text = cl.read_text(encoding="utf-8")
         for v in dm.re.findall(r"^## (\d[\w.\-]*)\s*$", text, dm.re.M):
             assert len(_build(text, v)) <= dm.LIMIT
+
+
+def test_abbreviations_and_bold_continuation_lines():
+    """„z. B.“ beendet keinen Satz, und eine umbrochene Zeile, die mit **fett** beginnt, gehört zum Punkt."""
+    cl = ("## 1.0.0\n\n**Neu**\n- **A:** Vorlagen (z. B. Gelb, Grün) zur Auswahl. Zweiter Satz.\n"
+          "- **B:** Im Tab X auswählen oder per Rechtsklick\n  **Nur diesen Clip …** wählen. Noch was.\n")
+    blocks = dm.blocks(dm.section("1.0.0", cl))
+    assert blocks == ["**Neu**", "- **A:** Vorlagen (z. B. Gelb, Grün) zur Auswahl. Zweiter Satz.",
+                      "- **B:** Im Tab X auswählen oder per Rechtsklick **Nur diesen Clip …** wählen. Noch was."]
+    assert dm.first_sentence(blocks[1]) == "- **A:** Vorlagen (z. B. Gelb, Grün) zur Auswahl."

@@ -180,3 +180,20 @@ def test_generic_header_only_whole_line_with_separator():
     doc = N.parse_text("*mein-clip:\n0:10 0:20 x\nok:\n0:30 0:40\nnix_lol: haha\n0:50 0:55\n")
     assert [(g.name, g.star, len(g.clips)) for g in doc.groups] == [("mein-clip", True, 3)]
     assert doc.groups[0].notes == ["ok:", "nix_lol: haha"]
+
+
+def _order_fixes(text):
+    doc = N.parse_text(text)
+    i = next(i for i in doc.issues if i.kind == "ende_vor_start")
+    return [f.description for f in [i.fix] + list(i.alternatives)]
+
+
+def test_end_before_start_prefers_later_end_and_never_swaps():
+    """Nutzer-Feedback 0.9.0: Das Ende soll fast immer eine Minute / 10 s später sein, Tauschen nie."""
+    assert _order_fixes("cs2_001:\n12:30 12:05\n")[0] == "Ende 12:05 → 13:05"          # 1 Minute später
+    assert _order_fixes("cs2_001:\n12:30 12:25\n")[0] == "Ende 12:25 → 12:35"          # 10 s später
+    assert _order_fixes("cs2_001:\n12:30 12:30\n")[0] == "Ende 12:30 → 12:40"          # gleich
+    assert _order_fixes("cs2_001:\n1:02:30 1:01:50 x\n")[0] == "Ende 1:01:50 → 1:02:50"
+    for t in ("cs2_001:\n12:30 12:05\n", "cs2_001:\n40:10 40:30\n[41:01 14:40]\n41:30 42:00\n",
+              "cs2_001:\n5:40 5:10\n"):
+        assert not any("tauschen" in d for d in _order_fixes(t))

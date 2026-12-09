@@ -87,7 +87,7 @@ Die App braucht außerdem Videonamen, die eine Zahl enthalten (z. B. `cs2_002`).
 
 So gehst du vor:
 
-1. **Videos**: Klicke auf **Videos hinzufügen …** oder **Ordner hinzufügen …**. Die App liest die Länge jedes Videos aus.
+1. **Videos**: Klicke auf **Videos hinzufügen …** oder **Ordner hinzufügen …**. Die App liest die Länge jedes Videos aus. Der Dialog öffnet sich im zuletzt benutzten Ordner (gilt auch für Notizdateien).
 2. **Notizen**: Klicke auf **Notizdatei(en) hinzufügen …**. Du kannst auch mehrere Dateien nehmen. Alternativ schreibst du Notizen direkt in das Feld **Freitext**.
 3. **Stern-Videos**: Die Checkbox **Videos mit Stern (* = schon in Vegas) einbeziehen** ist standardmäßig aus. Setze den Haken nur, wenn du diese Videos trotzdem schneiden willst.
 4. Klicke auf **Einlesen und zuordnen →**. Die App wechselt zu Tab 2.
@@ -113,6 +113,7 @@ Hier siehst du alle erkannten Clips.
 - **Rot**: Der Clip ist fehlerhaft und wird nicht geschnitten. Die Spalte **Hinweis** sagt dir warum.
 - **Gelb**: Achte drauf. Der Clip wird geschnitten, aber es gibt eine Warnung.
 - **Tabelle unten**: alle Probleme mit einem **Vorschlag**, z. B. `12:75 → 12:57`.
+- **Ende vor dem Start** (z. B. `12:30  12:05`): Meist ist das Ende um eine Ziffer falsch und soll etwas später sein. Die App schlägt deshalb zuerst vor, eine Ziffer des Endes um 1 zu erhöhen (`12:05 → 13:05` = eine Minute später, oder 10 Sekunden später), danach Zahlendreher. Gibt es mehrere Vorschläge, wählst du sie in der Spalte **Vorschlag** aus.
 
 **Korrigieren:**
 
@@ -155,7 +156,9 @@ Hier kannst du dir die Stellen ansehen und prüfen, ob alles stimmt und vollstä
 
 **Ansehen ist der Standard.** Solange oben rechts der Haken **Bearbeiten (Strg+E)** fehlt, kannst du nichts versehentlich ändern: Die Bearbeiten-Knöpfe sind ausgeblendet, die Ränder in der Zeitleiste lassen sich nicht ziehen und die Bearbeitungstasten (Shift/Strg+Pfeile, I, O, J, N, Strg+Z) tun nichts. Abspielen, Spulen, Zoomen und Springen gehen immer.
 
-**Von Clip zu Clip springen:** **Nächster Clip ▶** (Taste **Bild↓**) springt an den Start des nächsten Clips, **◀ Vorheriger Clip** (Taste **Bild↑**) zurück. Stehst du mitten in einem Clip, springt „Vorheriger“ zuerst an dessen Anfang.
+**Von Clip zu Clip springen:** **Nächster Clip ▶** (Taste **Bild↓** oder **↓**) springt an den Start des nächsten Clips, **◀ Vorheriger Clip** (Taste **Bild↑** oder **↑**) an den Clip vor dem aktuellen. **↺ Clip von vorn** (Taste **R**) zeigt den aktuellen Clip noch einmal von Anfang an. Auch ein Klick oder die Pfeiltasten in der Clipliste rechts springen zum Clip.
+
+**Clipende:** Ist ein Clip beim Abspielen zu Ende, erscheint über der Zeitleiste ein gelber Hinweis „Clip 3 ist zu Ende“. Mit **Am Clipende anhalten** (Standard: an) bleibt das Video dort stehen: weiter mit der Leertaste, nächster Clip mit Bild↓, noch mal mit R. Ohne Haken läuft das Video weiter und der Hinweis verschwindet nach kurzer Zeit.
 
 - **Video**: Wähle oben das Video aus.
 - **Tonspur**: Nur wichtig, falls eine Aufnahme mehrere Tonspuren hat.
@@ -200,23 +203,35 @@ Klicke auf **„Vielleicht“-Clips sichten**. Die App springt nacheinander zu j
 
 Videos mit Stern werden beim Sichten übersprungen, außer der Haken **Videos mit Stern einbeziehen** ist gesetzt.
 
-### Alle Tastenkürzel im Player
+### Alle Tastenkürzel
 
-Tasten mit ✎ wirken nur, wenn **Bearbeiten** eingeschaltet ist.
+Die Übersicht gibt es auch in der App: Menü **Hilfe → Tastenkürzel …** oder Taste **F1**.
 
-| Taste | Funktion |
-|---|---|
-| Leertaste | Abspielen / Pause |
-| ← / → | 2 Sekunden zurück / vor |
-| Bild↓ / Bild↑ | Nächster / vorheriger Clip |
-| Strg+E | Bearbeiten ein/aus |
-| ✎ Shift+← / Shift+→ | Start des ausgewählten Clips −1 / +1 Sekunde |
-| ✎ Strg+← / Strg+→ | Ende des ausgewählten Clips −1 / +1 Sekunde |
-| ✎ Shift+I / Shift+O | Start / Ende des ausgewählten Clips auf die Abspielposition |
-| ✎ I, dann O | Neuen Clip eintragen (Esc bricht ab) |
-| Z / Shift+Z | Auf Clip zoomen / ganze Länge zeigen |
-| ✎ J / N, S | Beim Sichten: behalten / aussortieren, später (S geht immer) |
-| ✎ Strg+Z oder Rücktaste | Rückgängig |
+![Tastenkürzel](images/12_tastenkuerzel.png)
+
+| Bereich | Taste | Wirkung |
+|---|---|---|
+| Überall | `F1` | Diese Übersicht der Tastenkürzel |
+| Tab Timestamps | `F2` | Ausgewählte Notizzeile bearbeiten |
+| Tab Timestamps | `Doppelklick` | Clip oder Problem im Player zeigen |
+| Player | `Leertaste` | Abspielen / Pause |
+| Player | `← / →` | 2 Sekunden zurück / vor |
+| Player | `Bild↓ oder ↓` | Nächster Clip |
+| Player | `Bild↑ oder ↑` | Vorheriger Clip (der vor dem aktuellen) |
+| Player | `R` | Aktuellen Clip von vorn abspielen |
+| Player | `Z` | Zeitleiste auf den ausgewählten Clip zoomen |
+| Player | `Shift+Z` | Zoom zurücksetzen (ganzes Video) |
+| Player | `Mausrad auf der Zeitleiste` | Zoomen |
+| Player | `Strg+E` | Bearbeiten ein/aus (Edit-Modus, Standard: aus) |
+| Player | `Shift+← / Shift+→` | Start des Clips 1 s früher / später (nur mit „Bearbeiten“) |
+| Player | `Strg+← / Strg+→` | Ende des Clips 1 s früher / später (nur mit „Bearbeiten“) |
+| Player | `Shift+I / Shift+O` | Start / Ende des Clips auf die aktuelle Stelle setzen (nur mit „Bearbeiten“) |
+| Player | `I, dann O` | Neuen Clip eintragen: Start merken, Ende setzen und speichern (nur mit „Bearbeiten“) |
+| Player | `Esc` | Neuen Clip abbrechen |
+| Player | `Strg+Z oder Rücktaste` | Letzte Änderung rückgängig (nur mit „Bearbeiten“) |
+| Player (Vielleicht-Clips sichten) | `J` | Ja, behalten (nur mit „Bearbeiten“) |
+| Player (Vielleicht-Clips sichten) | `N` | Nein, aussortieren (nur mit „Bearbeiten“) |
+| Player (Vielleicht-Clips sichten) | `S` | Später entscheiden |
 
 ## 8. Tab 5: Schneiden
 
@@ -236,23 +251,30 @@ Tasten mit ✎ wirken nur, wenn **Bearbeiten** eingeschaltet ist.
   - **„Vielleicht“-Clips stattdessen in eigenen Unterordner**: Wer sie lieber getrennt haben will (wie vor Version 0.6.0), setzt diesen Haken. Schon geschnittene Clips erkennt die App in beiden Ablagen und schneidet sie nicht doppelt.
 - **Zielordner**: Leer lassen, dann liegen die Clips im Ordner `clips` neben dem jeweiligen Video. Mit **Wählen …** kannst du einen anderen Ordner nehmen.
 
-Die Zeile darüber sagt dir, wie viele Clips geschnitten werden und wie viele ausgelassen wurden.
+**Welche Clips geschnitten werden:** Die Liste unter den Einstellungen zeigt alle Clips der zugeordneten Videos. Angehakt = wird geschnitten. Standardmäßig sind alle noch nicht geschnittenen Clips angehakt.
+
+- **Einzelne Clips schneiden:** Haken setzen oder wegnehmen, mit **Alle**, **Keine** und **Nur neue** geht es schneller. Oder im Tab **Timestamps** Clips markieren, Rechtsklick → **Nur diesen Clip schneiden …**. Die App wechselt hierher und hakt nur diese an.
+- **Fertige Clips ausblenden** (Standard: an): Schon geschnittene Clips stehen nicht in der Liste, so bleibt sie übersichtlich. Haken weg, dann siehst du alle. Die Spalte **Erledigt** zeigt, was es zu einem Clip schon gibt: `geschnitten`, `Discord`, `TikTok`.
+- **Noch einmal schneiden:** Hake einen schon geschnittenen Clip an (vorher „Fertige Clips ausblenden“ ausschalten). Beim Start fragt die App: **Überschreiben** ersetzt die alte Datei, **Als neue Fassung** lässt sie stehen und speichert die neue mit `_fassung2` (3, 4 …) im Namen. So kannst du z. B. beide Einstellungen von „Wenn kein Keyframe am Start liegt“ vergleichen.
+
+Die Zeile über dem Knopf sagt dir, wie viele Clips geschnitten werden und wie viele ausgelassen wurden.
 
 **Start:**
 
 1. Klicke auf **Schneiden starten**.
 2. Das Protokoll unten zeigt den Fortschritt.
 3. **Abbrechen** stoppt den Vorgang. Fertige Clips bleiben erhalten.
+4. Am Ende fragt die App, ob sie den Ordner mit den Clips öffnen soll. Der Knopf **Ordner öffnen** daneben geht jederzeit.
 
 **Ausgabe:** Jeder Clip heißt `<Video>_<Startzeit>_<Kommentar>`, zum Beispiel `cs2_045_00-04-02_ace_auf_B.mkv`. Die Startzeit steht als Stunden-Minuten-Sekunden mit führenden Nullen im Namen. Sortiert nach Name liegen die Clips also genau in der Reihenfolge der Aufnahme, im Explorer und in VEGAS. Ein neu eingetragener Clip ändert die Namen der anderen nicht. Die App schreibt erst in eine temporäre Datei und benennt sie bei Erfolg um. Halb fertige Clips gibt es also nicht.
 
-Vorhandene Clips werden nicht überschrieben, solange du das nicht ausdrücklich erlaubst. Clips mit `x` (aussortiert) werden nie geschnitten.
+Vorhandene Clips werden nicht überschrieben, solange du das nicht ausdrücklich erlaubst (siehe „Noch einmal schneiden“). Clips mit `x` (aussortiert) werden nie geschnitten.
 
 ### Clips für Discord exportieren (klein zum Teilen)
 
 Discord erlaubt ohne Nitro Dateien bis **20 MB**. Die App kann Clips zusätzlich als kleine MP4 speichern, die genau darunter bleibt und direkt im Chat abspielt.
 
-- **Einzelne Clips:** Im Tab **Timestamps** einen oder mehrere Clips markieren und **Für Discord exportieren** klicken (oder Rechtsklick auf den Clip). Im **Player** gibt es dafür den Knopf **Clip für Discord exportieren** (für den rechts ausgewählten Clip). Der Clip wird direkt aus der Aufnahme komprimiert, vorher schneiden ist nicht nötig. Danach öffnet sich der Ordner, von dort einfach in Discord ziehen.
+- **Einzelne Clips:** Im Tab **Timestamps** einen oder mehrere Clips markieren und **Für Discord exportieren** klicken (oder Rechtsklick auf den Clip). Im **Player** gibt es dafür den Knopf **Clip für Discord exportieren** (für den rechts ausgewählten Clip). Der Clip wird direkt aus der Aufnahme komprimiert, vorher schneiden ist nicht nötig. Danach fragt die App, ob sie den Ordner öffnen soll, von dort einfach in Discord ziehen.
 - **Alle Clips beim Schneiden:** Haken **Zusätzlich für Discord komprimieren** in Tab 5.
 - **Höchstens … MB:** Standard 20 MB. Für Server mit Boost oder Nitro einfach höher stellen, für schnelleres Hochladen niedriger (z. B. 10 MB). Die Einstellung bleibt gespeichert.
 - **Ablage:** `clips/<Video>/discord/<Clipname>.mp4`, auch für „Vielleicht“-Clips. Ist die Datei schon da, wird sie nicht neu erstellt.

@@ -23,7 +23,7 @@ from cs2clipper.core.compress import video_props
 from cs2clipper.core.cutting import _ffprobe_for
 from cs2clipper.core.tools import require_tool
 
-from . import backend
+from . import backend, folders
 from .worker import start_in_thread
 
 SETTINGS_KEY = "tiktok"
@@ -160,7 +160,7 @@ class TikTokEditor(QDialog):
         self.export_btn.setDefault(True)
         self.export_btn.clicked.connect(self.export)
         self.open_btn = QPushButton("Ordner öffnen")
-        self.open_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.out.parent))))
+        self.open_btn.clicked.connect(lambda: folders.open_folder(self.out.parent))
         self.open_btn.setEnabled(self.out.parent.exists())
         self.cancel_btn = QPushButton("Abbrechen")
         self.cancel_btn.clicked.connect(self._cancel_job)
@@ -777,6 +777,8 @@ class TikTokEditor(QDialog):
         if res.ok:
             self.status.setText(f"Fertig: {res.output}  ({res.note})")
             self.open_btn.setEnabled(True)
+            folders.ask_open_folder(self, "TikTok-Export fertig", f"Das Hochformat-Video ist fertig:\n{Path(res.output).name}",
+                                    Path(res.output).parent)
         else:
             self.status.setText(res.error if res.error != "abgebrochen" else "Export abgebrochen.")
 
