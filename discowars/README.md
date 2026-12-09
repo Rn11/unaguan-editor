@@ -81,6 +81,29 @@ def transcription_available() -> bool       # faster-whisper installiert?
 def transcribe(video_path, model="small", progress=None, cancel=None) -> list[Segment]
 ```
 
+### vorgabe.py (Vorgabe = Ereignisse + Projektangaben, z. B. von einer KI)
+```python
+@dataclass
+class Item: event: Event; confidence: float | None; reason: str; line: int
+@dataclass
+class Vorgabe: meta: dict; items: list[Item]; fmt: str; errors: list[tuple[int, str]]
+    # meta-Schlüssel: title, persons (list[Person]), product_count, style, blind_label, table_seconds
+def parse_vorgabe(text, project=None) -> Vorgabe   # JSON | XML | Text, automatisch erkannt; Fehler -> ValueError
+def parse_text(text, persons=None, strict=False, skip_prose=False) -> Vorgabe   # Fehler je Zeile in .errors
+def to_text(project, events=None, meta=True) / to_json(project) / to_xml(project) -> str
+def meta_changes(project, meta) -> dict; apply_meta(project, meta)
+```
+Text-Format: `Zeit Typ Angaben (Sicherheit %) | Notiz`, Kopfzeilen `titel:`, `personen: A=Sven, B=Lars`,
+`produkte:`, `stil:`. Zeiten `m:ss,cc` (ms nur wenn nötig), Typen `test, punkte, ende, auflösung, endstand`.
+
+### ai_prompt.py
+```python
+def build_prompt(project, segments=None, *, source="transkript"|"video", context="",
+                 answer_format="json"|"xml"|"text", include_events=False) -> str
+def parse_ai_reply(text, project=None) -> list[Event]     # = parse_vorgabe(...).events
+```
+`Project.ai` (dict: context, source, format, include_events) speichert die Auftrags-Einstellungen.
+
 ## Präzisierungen (Kern, umgesetzt)
 
 Alles oben gilt unverändert; folgende Ergänzungen sind abwärtskompatibel.

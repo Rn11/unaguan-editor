@@ -64,6 +64,8 @@ class Project:
     fps: float = 60000 / 1001
     table_seconds: float = 8.0
     video: str = ""
+    #: Einstellungen für den KI-Auftrag: context (freier Text), source, format, include_events
+    ai: dict = field(default_factory=dict)
     events: list[Event] = field(default_factory=list)
 
     # ------------------------------------------------------------ Helfer
@@ -103,6 +105,8 @@ class Project:
         for k in ("fps", "table_seconds"):
             if k in d and d[k] is not None:
                 setattr(p, k, float(d[k]))
+        if isinstance(d.get("ai"), dict):
+            p.ai = dict(d["ai"])
         if isinstance(d.get("style_options"), dict):
             p.style_options = dict(d["style_options"])
         if isinstance(d.get("layers"), dict):

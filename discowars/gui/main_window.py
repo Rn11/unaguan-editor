@@ -24,9 +24,10 @@ from .. import presets as PR
 from .. import render as R
 from ..model import Event, Project, format_points
 from . import util as U
-from .dialogs import (AiReplyDialog, RevealDialog, ShortcutsDialog, SuggestionDialog, VideoExportDialog)
+from .dialogs import (AiPromptDialog, AiReplyDialog, RevealDialog, ShortcutsDialog, SuggestionDialog, VideoExportDialog)
 from .events_table import EventDelegate, EventTableModel
 from .settings_panel import SettingsPanel
+from .text_editor import TextEditorPanel
 from .util import KIND_NAMES, fmt_time
 from .widgets import PreviewWidget, TimelineWidget, Transport
 from .workers import TaskRunner
@@ -38,7 +39,7 @@ AUTOSAVE_MS = 60_000
 #: Umschalt+Ziffer auf deutscher Tastatur -> Ziffer (für x,5)
 _SHIFT_DIGITS = {"!": 1, '"': 2, "§": 3, "$": 4, "%": 5, "&": 6, "/": 7, "(": 8, ")": 9}
 _DIGIT_KEYS = {getattr(Qt.Key, f"Key_{i}"): i for i in range(10)}
-_COALESCE = ("Stil-Option ändern", "Tabellen-Dauer ändern", "Produktanzahl ändern")
+_COALESCE = ("Stil-Option ändern", "Tabellen-Dauer ändern", "Produktanzahl ändern", "Text-Editor")
 HINT = ("Leertaste ▶/❚❚  ←/→ ±5 s  N Jetzt im Test  Q/P + Ziffer Punkte  E Ende  A Auflösung  "
         "T Endstand  Strg+Z Rückgängig  F1 Hilfe")
 
@@ -115,6 +116,7 @@ class MainWindow(QMainWindow):
         self.timeline = TimelineWidget()
         self.timeline.seekRequested.connect(self.seek)
         self.timeline.seekRequested.connect(lambda _t: self._focus_preview())
+        self.timeline.eventMoved.connect(self.move_event)
         lv.addWidget(self.timeline)
 
         row = QHBoxLayout()
@@ -226,6 +228,11 @@ class MainWindow(QMainWindow):
         ev.addWidget(vsplit, 1)
         self.tabs.addTab(ev_tab, "Ereignisse")
 
+        self.text_panel = TextEditorPanel(self.project, self.apply_vorgabe_text, self.position)
+        self.text_panel.seekRequested.connect(self.seek)
+        self.text_panel.playToggleRequested.connect(self.transport.toggle)
+        self.tabs.addTab(self.text_panel, "Text-Editor")
+
         self.settings = SettingsPanel(self.project, self.modify)
         self.settings.notify = self.notify
         self.tabs.addTab(self.settings, "Einstellungen")
@@ -277,6 +284,8 @@ class MainWindow(QMainWindow):
         self.redo_act = act(e, "Wiederholen", self.redo, "Ctrl+Y")
         self.redo_act.setShortcuts([QKeySequence("Ctrl+Y"), QKeySequence("Ctrl+Shift+Z")])
         e.addSeparator()
+        act(e, "Als Text bearbeiten", lambda: self.tabs.setCurrentWidget(self.text_panel), "Ctrl+Shift+T",
+            tip="Alle Ereignisse und Projektangaben als Text bearbeiten (Text-Editor)")
         act(e, "Alle Zeiten verschieben …", self.shift_times_dialog,
             tip="Alle Ereignisse um einen festen Zeitversatz verschieben (z. B. wenn das Video gekürzt wurde)")
 
@@ -288,9 +297,13 @@ class MainWindow(QMainWindow):
         self._update_whisper_action()
 
         k = mb.addMenu("&KI")
-        act(k, "Prompt für KI kopieren", self.copy_ai_prompt,
-            tip="Prompt mit Formatbeschreibung und Transkript in die Zwischenablage kopieren")
-        act(k, "KI-Antwort einfügen …", self.paste_ai_reply, tip="JSON-Antwort der KI einlesen und prüfen")
+        act(k, "KI-Auftrag erstellen …", self.ai_prompt_dialog, "Ctrl+Shift+K",
+            tip="Auftrag für ChatGPT/Claude/Gemini zusammenstellen: Transkript oder Video, eigener Kontext, "
+                "Antwortformat")
+        act(k, "Auftrag erneut kopieren", self.copy_ai_prompt,
+            tip="Auftrag mit den zuletzt gewählten Einstellungen in die Zwischenablage kopieren")
+        act(k, "KI-Antwort einfügen …", self.paste_ai_reply, "Ctrl+Shift+V",
+            tip="Antwort der KI (JSON, XML oder Text) einlesen, prüfen und übernehmen")
 
         x = mb.addMenu("E&xport")
         act(x, "Overlay-Paket …", self.export_package_dialog,
@@ -361,6 +374,7 @@ class MainWindow(QMainWindow):
         self._last_label = ("", 0.0)
         self.set_dirty(True)
         self.project_changed(reload_settings=True)
+        self.text_panel.reload(force=True)
         self.notify(f"Rückgängig: {label}")
 
     def redo(self):
@@ -373,6 +387,7 @@ class MainWindow(QMainWindow):
         self._last_label = ("", 0.0)
         self.set_dirty(True)
         self.project_changed(reload_settings=True)
+        self.text_panel.reload(force=True)
         self.notify(f"Wiederholt: {label}")
 
     def set_dirty(self, on: bool):
@@ -394,6 +409,7 @@ class MainWindow(QMainWindow):
         self.count_label.setText(f"{len(self.project.events)} Ereignisse")
         if reload_settings:
             self.settings.set_project(self.project)
+        self.text_panel.project_changed()
         self._overlay_key = None
         self.request_overlay(immediate=True)
         self._check_timer.start()
@@ -404,6 +420,7 @@ class MainWindow(QMainWindow):
         self._redo.clear()
         self.model.set_project(self.project)
         self.settings.set_project(self.project)
+        self.text_panel.set_project(self.project)
         self.set_dirty(False)
         video = self.project.video
         if video and os.path.exists(video):
@@ -545,6 +562,18 @@ class MainWindow(QMainWindow):
                 e.t = t
         self.modify("Zeit setzen", fn)
         self.notify(f"Zeit = {fmt_time(t)}")
+
+    def move_event(self, ev: Event, t: float):
+        """Ereignis auf der Zeitleiste verschoben."""
+        if not any(e is ev for e in self.project.events):
+            return
+        t = round(max(0.0, t), 3)
+
+        def fn():
+            ev.t = t
+        self.modify("Ereignis verschieben", fn)
+        self.select_events([ev])
+        self.notify(f"{KIND_NAMES.get(ev.kind, ev.kind)} → {fmt_time(t)}")
 
     def _table_double(self, idx: QModelIndex):
         e = self.model.event_at(idx.row())
@@ -1091,26 +1120,50 @@ class MainWindow(QMainWindow):
             return
         self.show_suggestions(sugg, self.segments, "Vorschläge aus dem Transkript")
 
-    def make_suggestion_dialog(self, suggestions, segments=None, title="Vorschläge übernehmen"):
-        dlg = SuggestionDialog(self.project, suggestions, segments, self, title)
+    def make_suggestion_dialog(self, suggestions, segments=None, title="Vorschläge übernehmen", meta=None):
+        dlg = SuggestionDialog(self.project, suggestions, segments, self, title, meta=meta)
+        if meta is not None and (self.project.ai or {}).get("include_events") and self.project.events:
+            dlg.replace_rb.setChecked(True)      # KI hat die vollständige, korrigierte Liste geliefert
         dlg.playRequested.connect(lambda t: (self.seek(t), self.transport.play()))
         return dlg
 
-    def show_suggestions(self, suggestions, segments=None, title="Vorschläge übernehmen"):
-        dlg = self.make_suggestion_dialog(suggestions, segments, title)
+    def show_suggestions(self, suggestions, segments=None, title="Vorschläge übernehmen", meta=None):
+        dlg = self.make_suggestion_dialog(suggestions, segments, title, meta)
         if dlg.exec() == SuggestionDialog.DialogCode.Accepted:
-            self.apply_events(dlg.selected_events(), dlg.replace_mode())
+            self.apply_events(dlg.selected_events(), dlg.replace_mode(), dlg.selected_meta())
 
-    def apply_events(self, events: list[Event], replace: bool):
+    def apply_events(self, events: list[Event], replace: bool, meta: dict | None = None):
+        from ..vorgabe import apply_meta
         events = [copy.deepcopy(e) for e in events]
 
         def fn():
+            if meta:
+                apply_meta(self.project, meta)
             if replace:
                 self.project.events[:] = events
             else:
                 self.project.events.extend(events)
         self.modify("Vorschläge übernehmen", fn)
-        self.notify(f"{len(events)} Ereignisse {'übernommen (ersetzt)' if replace else 'hinzugefügt'}")
+        if meta:
+            self.settings.set_project(self.project)
+        self.notify(f"{len(events)} Ereignisse {'übernommen (ersetzt)' if replace else 'hinzugefügt'}"
+                    + (f", {len(meta)} Projektangabe(n) geändert" if meta else ""))
+
+    def apply_vorgabe_text(self, v) -> bool:
+        """Vom Text-Editor: fehlerfreie Vorgabe ins Projekt übernehmen (nur wenn sich etwas ändert)."""
+        from ..vorgabe import apply_meta, meta_changes
+        meta = meta_changes(self.project, v.meta)
+        events = [copy.deepcopy(e) for e in v.events]
+        if not meta and events == self.project.sorted_events():
+            return True
+
+        def fn():
+            apply_meta(self.project, meta)
+            self.project.events[:] = events
+        self.modify("Text-Editor", fn)
+        if meta:
+            self.settings.set_project(self.project)
+        return True
 
     def transcribe_dialog(self):
         from ..transcript import transcribe, transcription_available
@@ -1137,24 +1190,45 @@ class MainWindow(QMainWindow):
         self.run_task("Transkription läuft …", lambda prog, canc: transcribe(video, m, prog, canc), done)
 
     # ================================================================ KI
+    def _remember_ai_options(self, opts: dict):
+        if opts != (self.project.ai or {}):
+            self.project.ai = dict(opts)
+            self.set_dirty(True)
+
+    def ai_prompt_dialog(self):
+        dlg = AiPromptDialog(self.project, self.segments, self)
+        accepted = dlg.exec() == AiPromptDialog.DialogCode.Accepted
+        self._remember_ai_options(dlg.options())
+        if accepted:
+            QApplication.clipboard().setText(dlg.prompt())
+            src = dlg.options()["source"]
+            self.notify("Auftrag kopiert – im KI-Tool einfügen"
+                        + (" und das Video hochladen" if src == "video" else "")
+                        + ", Antwort über KI › KI-Antwort einfügen zurück.", ms=5000)
+
     def copy_ai_prompt(self) -> str:
         from ..ai_prompt import build_prompt
-        text = build_prompt(self.project, self.segments or None)
+        o = dict(self.project.ai or {})
+        text = build_prompt(self.project, self.segments or None, source=o.get("source", "transkript"),
+                            context=str(o.get("context", "")), answer_format=o.get("format", "json"),
+                            include_events=bool(o.get("include_events")))
         QApplication.clipboard().setText(text)
-        extra = ("" if self.segments else "\n\nHinweis: Es ist noch kein Transkript geladen – der Prompt enthält "
-                 "nur die Formatbeschreibung. Füge das Transkript selbst an oder importiere es vorher "
-                 "(Transkript > Transkript importieren …).")
-        self.info_box("Prompt kopiert",
-                      "Der Prompt liegt in der Zwischenablage. Füge ihn in ein Chat-KI-Tool ein und kopiere "
-                      "die JSON-Antwort zurück über „KI > KI-Antwort einfügen …“." + extra)
+        extra = ("" if self.segments or o.get("source") == "video" else
+                 "\n\nHinweis: Es ist noch kein Transkript geladen – der Auftrag enthält "
+                 "nur die Formatbeschreibung. Füge das Transkript selbst an, importiere es vorher "
+                 "(Transkript > Transkript importieren …) oder wähle unter KI › KI-Auftrag erstellen "
+                 "„Video direkt“.")
+        self.info_box("Auftrag kopiert",
+                      "Der Auftrag liegt in der Zwischenablage. Füge ihn in ein Chat-KI-Tool ein und kopiere "
+                      "die Antwort zurück über „KI > KI-Antwort einfügen …“." + extra)
         return text
 
     def info_box(self, title: str, text: str):
         QMessageBox.information(self, title, text)
 
     def paste_ai_reply(self, text: str | None = None):
-        from ..ai_prompt import parse_ai_reply
         from ..transcript import Suggestion
+        from ..vorgabe import meta_changes, parse_vorgabe
         dlg = AiReplyDialog(self)
         if text:
             dlg.edit.setPlainText(text)
@@ -1162,16 +1236,19 @@ class MainWindow(QMainWindow):
             if dlg.exec() != AiReplyDialog.DialogCode.Accepted:
                 return
             try:
-                events = parse_ai_reply(dlg.text(), self.project)
+                v = parse_vorgabe(dlg.text(), self.project)
             except ValueError as exc:
                 dlg.error.setText(str(exc))
                 continue
             break
-        if not events:
+        meta = meta_changes(self.project, v.meta)
+        if not v.items and not meta:
             QMessageBox.information(self, "KI-Antwort", "Die Antwort enthält keine Ereignisse.")
             return
-        sugg = [Suggestion(e, 0.8, "KI-Antwort") for e in events]
-        self.show_suggestions(sugg, None, "Vorschläge aus der KI-Antwort")
+        names = {"json": "JSON", "xml": "XML", "text": "Text"}
+        sugg = [Suggestion(it.event, it.confidence, it.reason or f"KI-Antwort ({names.get(v.fmt, v.fmt)})")
+                for it in v.items]
+        self.show_suggestions(sugg, None, "Vorgabe aus der KI-Antwort", meta)
 
     # ================================================================ Export
     def run_task(self, title, fn, on_success=None, on_error=None, show_dialog=True) -> TaskRunner:

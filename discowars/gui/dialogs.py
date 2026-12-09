@@ -31,6 +31,19 @@ SHORTCUTS_HTML = """
 <tr><td><b>Esc</b></td><td>angefangene Eingabe (Q/P) verwerfen</td></tr>
 <tr><td><b>F1</b></td><td>diese Hilfe (bei bis zu 2 Personen)</td></tr>
 <tr><td><b>Doppelklick</b> in der Tabelle</td><td>1 s vor das Ereignis springen</td></tr>
+<tr><td><b>Marke auf der Zeitleiste ziehen</b></td><td>Ereignis verschieben (Umschalt = nur springen)</td></tr>
+</table>
+<h3>Text-Editor (Strg+Umschalt+T)</h3>
+<table cellspacing=4>
+<tr><td><b>Strg+T</b></td><td>Abspielposition als Zeit am Zeilenanfang einsetzen</td></tr>
+<tr><td><b>Strg+Leertaste</b></td><td>Abspielen / Pause</td></tr>
+<tr><td><b>Strg+Eingabe</b></td><td>sofort übernehmen (sonst live nach kurzer Pause)</td></tr>
+<tr><td><b>Doppelklick</b> auf eine Zeile</td><td>zur Stelle springen</td></tr>
+</table>
+<h3>KI</h3>
+<table cellspacing=4>
+<tr><td><b>Strg+Umschalt+K</b></td><td>KI-Auftrag erstellen</td></tr>
+<tr><td><b>Strg+Umschalt+V</b></td><td>KI-Antwort einfügen (JSON, XML oder Text)</td></tr>
 </table>
 <p>Die Ziffer muss innerhalb von 1,5 s nach Q/P kommen. Ereignisse landen immer an der aktuellen
 Abspielposition; die Nummer ist das gerade getestete Produkt. Alles lässt sich danach in der
@@ -87,15 +100,111 @@ class RevealDialog(QDialog):
         return self.nr.value(), self.name.text().strip()
 
 
+class AiPromptDialog(QDialog):
+    """KI-Auftrag zusammenstellen: Quelle, Kontext, Antwortformat; Vorschau und Kopieren."""
+
+    def __init__(self, project: Project, segments=None, parent=None):
+        super().__init__(parent)
+        from ..ai_prompt import FORMATS, SOURCES
+        self.setWindowTitle("KI-Auftrag erstellen")
+        self.resize(980, 760)
+        self.project = project
+        self.segments = list(segments or [])
+        ai = dict(project.ai or {})
+        v = QVBoxLayout(self)
+        intro = QLabel("Die KI analysiert die Folge und liefert eine <b>Vorgabe</b> (Ereignisse + Projektangaben). "
+                       "Daraus baut der Editor die Einblendungen; danach kannst du alles in der Tabelle, im "
+                       "Text-Editor oder auf der Zeitleiste anpassen. Kein API-Schlüssel nötig: Auftrag kopieren, "
+                       "in ChatGPT/Claude/Gemini einfügen, Antwort über <i>KI › KI-Antwort einfügen</i> zurück.")
+        intro.setWordWrap(True)
+        v.addWidget(intro)
+        form = QFormLayout()
+        self.source = QComboBox()
+        for k, label in SOURCES.items():
+            self.source.addItem(label, k)
+        self.source.setCurrentIndex(max(0, self.source.findData(ai.get("source", "transkript"))))
+        form.addRow("Die KI bekommt:", self.source)
+        self.fmt = QComboBox()
+        for k, label in FORMATS.items():
+            self.fmt.addItem(label, k)
+        self.fmt.setCurrentIndex(max(0, self.fmt.findData(ai.get("format", "json"))))
+        self.fmt.setToolTip("Alle drei Formate werden beim Einfügen automatisch erkannt. JSON ist am "
+                            "zuverlässigsten, Text am leichtesten selbst zu lesen.")
+        form.addRow("Antwortformat:", self.fmt)
+        self.include = QCheckBox("Bisherige Ereignisliste mitschicken – die KI soll sie prüfen, korrigieren "
+                                 "und ergänzen")
+        self.include.setChecked(bool(ai.get("include_events", False)) and bool(project.events))
+        self.include.setEnabled(bool(project.events))
+        form.addRow("", self.include)
+        v.addLayout(form)
+        v.addWidget(QLabel("Kontext für die KI (optional, wird im Projekt gemerkt) – z. B. Produkt der Folge, "
+                           "wer links/rechts sitzt, Besonderheiten:"))
+        self.context = QPlainTextEdit()
+        self.context.setPlaceholderText("Beispiel: Folge „Eiskaffee“. Sven sitzt links, Lars rechts. Produkt 4 wurde "
+                                        "zweimal probiert, gewertet wird nur das zweite Mal. Der Sprecher aus dem "
+                                        "Off löst ab ca. 40:00 auf.")
+        self.context.setPlainText(str(ai.get("context", "")))
+        self.context.setMaximumHeight(110)
+        v.addWidget(self.context)
+        self.note = QLabel("")
+        self.note.setWordWrap(True)
+        self.note.setStyleSheet("color:#FFC43D;")
+        v.addWidget(self.note)
+        v.addWidget(QLabel("Auftrag (Vorschau):"))
+        self.preview = QPlainTextEdit()
+        self.preview.setReadOnly(True)
+        self.preview.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+        v.addWidget(self.preview, 1)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        bb.button(QDialogButtonBox.StandardButton.Close).setText("Schließen")
+        self.copy_btn = bb.addButton("In Zwischenablage kopieren", QDialogButtonBox.ButtonRole.AcceptRole)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        v.addWidget(bb)
+        for w in (self.source, self.fmt):
+            w.currentIndexChanged.connect(self.update_preview)
+        self.include.toggled.connect(self.update_preview)
+        self.context.textChanged.connect(self.update_preview)
+        self.update_preview()
+
+    def options(self) -> dict:
+        return {"source": self.source.currentData(), "format": self.fmt.currentData(),
+                "include_events": self.include.isChecked(), "context": self.context.toPlainText().strip()}
+
+    def prompt(self) -> str:
+        from ..ai_prompt import build_prompt
+        o = self.options()
+        return build_prompt(self.project, self.segments, source=o["source"], context=o["context"],
+                            answer_format=o["format"], include_events=o["include_events"])
+
+    def update_preview(self):
+        o = self.options()
+        notes = []
+        if o["source"] == "video":
+            vid = self.project.video
+            notes.append("Lade das Video zusammen mit dem Auftrag im KI-Tool hoch"
+                         + (f" ({vid})." if vid else ".")
+                         + " Lange Folgen ggf. vorher kürzen (nur Verkostung + Auflösung).")
+            if not self.segments:
+                notes.append("Tipp: Mit Transkript (Transkript › importieren) werden die Zeiten meist genauer.")
+        elif not self.segments:
+            notes.append("Es ist noch kein Transkript geladen – der Auftrag enthält nur die Beschreibung. "
+                         "Transkript › Transkript importieren … oder „Video direkt“ wählen.")
+        self.note.setText(" ".join(notes))
+        self.preview.setPlainText(self.prompt())
+
+
 class AiReplyDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("KI-Antwort einfügen")
-        self.resize(640, 480)
+        self.resize(720, 520)
         v = QVBoxLayout(self)
-        v.addWidget(QLabel("Füge hier die komplette Antwort der KI ein (JSON, gern mit Text drumherum):"))
+        v.addWidget(QLabel("Füge hier die komplette Antwort der KI ein – JSON, XML oder Text-Format, "
+                           "gern mit Erklärtext drumherum:"))
         self.edit = QPlainTextEdit()
-        self.edit.setPlaceholderText('{"events": [{"t": 12.5, "kind": "test", "product": 1}, …]}')
+        self.edit.setPlaceholderText('{"events": [{"t": "0:12,5", "kind": "test", "product": 1}, …]}\n\noder\n\n'
+                                     '0:12,5  test 1\n0:40,2  punkte 1 Sven 7')
         v.addWidget(self.edit)
         self.error = QLabel("")
         self.error.setStyleSheet("color:#ff6b6b;")
@@ -178,7 +287,8 @@ class SuggestionDialog(QDialog):
 
     playRequested = Signal(float)
 
-    def __init__(self, project: Project, suggestions, segments=None, parent=None, title="Vorschläge übernehmen"):
+    def __init__(self, project: Project, suggestions, segments=None, parent=None, title="Vorschläge übernehmen",
+                 meta: dict | None = None):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.resize(1100, 640)
@@ -186,7 +296,9 @@ class SuggestionDialog(QDialog):
         self.segments = list(segments or [])
         self.suggestions = list(suggestions)
         v = QVBoxLayout(self)
-        info = QLabel("Häkchen = übernehmen (vorausgewählt ab 60 % Konfidenz). Doppelklick spielt die Stelle ab.")
+        info = QLabel("Häkchen = übernehmen (vorausgewählt ab 60 % Sicherheit bzw. ohne Angabe). "
+                      "Doppelklick spielt die Stelle ab. Danach lässt sich alles in Tabelle, Text-Editor und "
+                      "Zeitleiste nachbearbeiten.")
         info.setWordWrap(True)
         v.addWidget(info)
 
@@ -213,8 +325,22 @@ class SuggestionDialog(QDialog):
             h.addStretch(1)
             v.addWidget(g)
 
+        self.meta_checks: dict[str, QCheckBox] = {}
+        self.meta = dict(meta or {})
+        if self.meta:
+            from ..vorgabe import META_LABELS, meta_display
+            g = QGroupBox("Projektangaben aus der Vorgabe (weichen vom Projekt ab)")
+            gv = QVBoxLayout(g)
+            for k, val in self.meta.items():
+                old = getattr(project, k, None)
+                cb = QCheckBox(f"{META_LABELS.get(k, k)}: {meta_display(k, val)}   (bisher: {meta_display(k, old)})")
+                cb.setChecked(True)
+                self.meta_checks[k] = cb
+                gv.addWidget(cb)
+            v.addWidget(g)
+
         self.table = QTableWidget(0, 8)
-        self.table.setHorizontalHeaderLabels(["✓", "Zeit", "Typ", "Nr.", "Person", "Punkte/Marke", "Konfidenz",
+        self.table.setHorizontalHeaderLabels(["✓", "Zeit", "Typ", "Nr.", "Person", "Punkte/Marke", "Sicherheit",
                                               "Begründung"])
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -262,11 +388,13 @@ class SuggestionDialog(QDialog):
             e: Event = s.event
             chk = QTableWidgetItem()
             chk.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
-            chk.setCheckState(Qt.CheckState.Checked if s.confidence >= 0.6 else Qt.CheckState.Unchecked)
+            conf = s.confidence
+            chk.setCheckState(Qt.CheckState.Checked if conf is None or conf >= 0.6 else Qt.CheckState.Unchecked)
             t.setItem(r, 0, chk)
             val = format_points(e.points) if e.kind == "punkte" else (e.text or "")
             cells = [fmt_time(e.t), KIND_NAMES.get(e.kind, e.kind), "" if e.product is None else str(e.product),
-                     self.project.person_name(e.person) if e.person else "", val, f"{s.confidence:.0%}",
+                     self.project.person_name(e.person) if e.person else "", val,
+                     "–" if conf is None else f"{conf:.0%}",
                      s.reason]
             for c, txt in enumerate(cells, start=1):
                 it = QTableWidgetItem(txt)
@@ -290,6 +418,9 @@ class SuggestionDialog(QDialog):
             if self.table.item(r, 0).checkState() == Qt.CheckState.Checked:
                 out.append(s.event)
         return out
+
+    def selected_meta(self) -> dict:
+        return {k: self.meta[k] for k, cb in self.meta_checks.items() if cb.isChecked()}
 
     def replace_mode(self) -> bool:
         return self.replace_rb.isChecked()

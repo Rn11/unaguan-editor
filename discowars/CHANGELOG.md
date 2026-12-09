@@ -1,5 +1,16 @@
 # Änderungen – DiscoWars Overlay-Editor
 
+## 0.2.0
+
+KI-Vorgaben und ein Editor zum Nachbearbeiten – mit oder ganz ohne KI.
+
+- **Text-Editor** (neuer Reiter, Strg+Umschalt+T): die ganze Folge als Text, eine Zeile pro Ereignis (`1:07,8  punkte 2 Sven 7`), dazu Titel, Personen, Produktanzahl und Stil als Kopfzeilen. Gültige Änderungen landen live in Vorschau und Tabelle, Fehler stehen mit Zeilennummer darunter. Strg+T setzt die Abspielposition ein, Doppelklick springt zur Stelle, alles mit Rückgängig
+- **Zeitleiste:** Ereignismarken mit der Maus verschieben (Umschalt = nur springen)
+- **KI-Auftrag erstellen** (KI-Menü): die KI bekommt das Transkript oder das Video selbst (z. B. Gemini), eigenen Kontext zur Folge und auf Wunsch die bisherige Liste zum Prüfen und Ergänzen
+- KI-Antworten als **JSON, XML oder Text** – das Format wird erkannt, Erklärtext drumherum stört nicht. Die KI kann auch Titel, Personen, Produktanzahl und Stil vorgeben und je Ereignis Sicherheit und Begründung nennen; im Prüfdialog einzeln abhaken
+- *Kopieren als* Text, JSON oder XML, z. B. zum Weitergeben oder für die KI
+- Die Einstellungen des KI-Auftrags (Kontext, Quelle, Format) werden im Projekt gespeichert
+
 ## 0.1.0
 
 Erste Version des Overlay-Editors für DiscoWars (Discounter Wars).
