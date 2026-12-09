@@ -80,11 +80,39 @@ Eine Folge braucht so etwa 30 Tastendrücke. Mit doppelter Abspielgeschwindigkei
 
 Der Editor erkennt die Personen nicht über die Stimme. Die Zuordnung machst du im Vorschlagsdialog. Ein fertiges Transkript kommt zum Beispiel aus Whisper, VEGAS, Premiere oder YouTube-Untertiteln. Transkribieren kann der Editor selbst nur, wenn `faster-whisper` installiert ist. Das ist im Setup nicht enthalten.
 
-### 4.3 Mit einer KI-Antwort (optional)
+### 4.3 Mit einer KI (optional): Reiter „KI“
 
-Im Menü *KI › Prompt für KI kopieren* landet ein fertiger Prompt mit Format-Beschreibung und Transkript in der Zwischenablage. Füge ihn in einen Chat-Dienst ein, zum Beispiel ChatGPT, Claude oder Gemini. Die Antwort, eine JSON-Liste, fügst du über *KI › KI-Antwort einfügen…* wieder ein. Prüfe sie und übernimm sie dann.
+![Reiter KI](images/discowars/05_ki_reiter.png)
 
-Die KI liefert nur die Daten, also wer wann wie viele Punkte gibt. Gestaltung und Rendern bleiben im Programm. Du brauchst dafür einen Chat, aber keinen API-Schlüssel.
+Die KI liefert eine *Vorgabe*: wer wann wie viele Punkte gibt, die Auflösung und auf Wunsch Titel, Personen und Produktanzahl. Gestaltung und Rendern bleiben im Programm. Du brauchst nur einen Chat (ChatGPT, Claude, Gemini …), keinen API-Schlüssel.
+
+1. Reiter **KI** öffnen (Strg+Umschalt+K). Wähle, was die KI bekommt: das **Video** (KI, die Videos ansehen kann, z. B. Gemini) oder das **Transkript**, dazu das Antwortformat (JSON empfohlen). Unter *Kontext* stehen Hinweise zur Folge, z. B. „Produkt 4 wurde zweimal probiert“.
+2. Der **Prompt-Baukasten** setzt den Prompt aus Bausteinen nach den Säulen guter Prompts zusammen: **1 Rolle, 2 Aufgabe, 3 Kontext, 4 Ausgabeformat, 5 Grenzen**, dazu zwei Beispiele (Two-Shot), Negativ-Beispiele und eine Selbstprüfung. Bausteine lassen sich an- und abschalten, umschreiben, verschieben und um eigene ergänzen. Platzhalter wie `{produkte}` füllt der Editor aus dem Projekt.
+3. Mit *Speichern unter …* wird daraus eine eigene Vorlage. Die eingebaute Vorlage **Universalprompt** bleibt immer verfügbar; gleiche Vorlage und gleiches Projekt ergeben immer exakt denselben Prompt.
+4. **Prompt in Zwischenablage kopieren**, im KI-Tool zusammen mit dem Video einfügen, Antwort komplett kopieren.
+5. Unten **Antwort einfügen** und *Prüfen und übernehmen …*. JSON, XML oder Text wird automatisch erkannt. Im Prüfdialog stehen je Ereignis Sicherheit und Begründung der KI; unsichere (unter 60 %) sind nicht vorausgewählt.
+
+### 4.4 Nachbearbeiten: Text-Editor und Zeitleiste
+
+![Text-Editor](images/discowars/04_text_editor.png)
+
+Der Reiter **Text-Editor** (Strg+Umschalt+T) zeigt die ganze Folge als Text, eine Zeile pro Ereignis:
+
+```
+0:43,50  test      2
+1:07,76  punkte    2 Lars 6        | Ich gebe da eine Sechs
+5:42,60  ende
+5:50,23  auflösung 2 Lidl
+6:55,90  endstand
+```
+
+Darüber stehen Kopfzeilen wie `titel:`, `personen: A=Sven, B=Lars`, `produkte: 7`, `stil: kreidetafel`. Gültige Änderungen landen nach einer kurzen Pause in Vorschau und Tabelle (Schalter *Live*), Fehler stehen mit Zeilennummer darunter. **Strg+T** setzt die Abspielposition am Zeilenanfang ein, **Strg+Leertaste** spielt ab, **Doppelklick** springt zur Zeile. So geht eine Folge auch ganz ohne KI: anhalten, Strg+T, `punkte 3 Lars 6` tippen.
+
+Auf der **Zeitleiste** packst du eine farbige Marke und ziehst sie, um das Ereignis zu verschieben. Mit Umschalt wird nur gesprungen. Alles lässt sich mit Strg+Z rückgängig machen.
+
+### 4.5 Updates
+
+Der Editor sucht beim Start nach einer neuen Version (abschaltbar im Menü *Hilfe*). Unten rechts erscheint dann **Jetzt aktualisieren**: ein Klick lädt, prüft und installiert das Update (Windows fragt nach Administratorrechten) und startet den Editor neu.
 
 ## 5. Stile
 

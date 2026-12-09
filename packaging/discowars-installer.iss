@@ -23,6 +23,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\DiscoWars.exe
 CloseApplications=yes
+AppMutex=DiscoWarsRunning
 RestartApplications=no
 SetupLogging=yes
 

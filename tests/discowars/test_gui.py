@@ -245,12 +245,13 @@ def test_ai_bridge_in_gui(qtbot, win, monkeypatch):
     from PySide6.QtWidgets import QApplication
     assert QApplication.clipboard().text() == text
     shown = {}
-    monkeypatch.setattr(win, "show_suggestions", lambda s, seg, title: shown.update(s=s))
+    monkeypatch.setattr(win, "show_suggestions", lambda s, seg, title, meta=None: shown.update(s=s, meta=meta))
     from discowars.gui import main_window as MW
     monkeypatch.setattr(MW.AiReplyDialog, "exec", lambda self: MW.AiReplyDialog.DialogCode.Accepted)
     win.paste_ai_reply('```json\n{"events": [{"t": "0:05", "kind": "test", "product": 1}]}\n```')
     assert [s.event.kind for s in shown["s"]] == ["test"]
-    assert shown["s"][0].confidence == pytest.approx(0.8)
+    assert shown["s"][0].confidence is None
+    assert shown["meta"] == {}
 
 
 def test_check_list_click_seeks(win):

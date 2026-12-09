@@ -56,9 +56,10 @@ def test_list_without_wrapper():
 
 @pytest.mark.parametrize("reply, msg", [
     ("", "leer"),
-    ("Ich kann das nicht.", "kein gültiges JSON"),
+    ("Ich kann das nicht.", "weder gültiges JSON"),
+    ("{kaputt", "kein gültiges JSON"),
     ('{"foo": []}', "events"),
-    ('{"events": [{"t": 1, "kind": "tanzen"}]}', "Ereignis 1: unbekannter Typ"),
+    ('{"events": [{"t": 1, "kind": "tanzen"}]}', r"Ereignis 1.*unbekannter Typ"),
     ('{"events": [{"t": 1, "kind": "punkte", "product": 1, "person": "A"}]}', "Punkte fehlen"),
     ('{"events": [{"t": 1, "kind": "punkte", "product": 1, "person": "A", "points": 12}]}', "außerhalb"),
     ('{"events": [{"t": "x:y", "kind": "test", "product": 1}]}', "ungültige Zeit"),

@@ -258,9 +258,17 @@ class Toast(QLabel):
 
 # ---------------------------------------------------------------- Zeitleiste
 class TimelineWidget(QWidget):
-    """Zeitleiste mit Ereignismarken und Abspielkopf; Klick/Ziehen springt."""
+    """Zeitleiste mit Ereignismarken und Abspielkopf; Klick/Ziehen springt.
+
+    Eine Ereignismarke mit der Maus packen und ziehen verschiebt das Ereignis
+    (``eventMoved``); mit gedrückter Umschalt-Taste wird nur gesprungen.
+    """
 
     seekRequested = Signal(float)
+    eventMoved = Signal(object, float)
+    GRAB_PX = 5
+    TIP = ("Zeitleiste: klicken oder ziehen zum Springen. Farbige Marken = Ereignisse – Marke packen und ziehen "
+           "verschiebt das Ereignis (Umschalt = nur springen).")
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -270,9 +278,13 @@ class TimelineWidget(QWidget):
         self.position = 0.0
         self.events = []
         self._drag = False
+        self._grab = None            # Ereignis unter der Maus beim Drücken
+        self._grab_x = 0.0
+        self._moving = False
+        self._move_t = 0.0
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.setToolTip("Zeitleiste: klicken oder ziehen zum Springen. Farbige Marken = Ereignisse.")
+        self.setToolTip(self.TIP)
 
     def set_duration(self, d: float):
         self.duration = max(1.0, d)
@@ -321,11 +333,15 @@ class TimelineWidget(QWidget):
             t += step
         # Ereignisse
         for e in self.events:
-            x = self._x(e.t)
+            moving = self._moving and e is self._grab
+            x = self._x(self._move_t if moving else e.t)
             c = QColor(KIND_COLORS.get(e.kind, "#aaa"))
-            p.setPen(QPen(c, 2))
+            p.setPen(QPen(c, 4 if moving else 2))
             top = bar_y + (0 if e.kind != "punkte" else 8)
             p.drawLine(QPointF(x, top), QPointF(x, h - 6))
+            if moving:
+                p.setPen(QColor("#ffffff"))
+                p.drawText(QPointF(min(x + 4, self.width() - 60), h - 8), fmt_time(self._move_t))
         # Abspielkopf
         x = self._x(self.position)
         p.setPen(QPen(QColor("#ffffff"), 2))
@@ -334,22 +350,59 @@ class TimelineWidget(QWidget):
         p.drawEllipse(QPointF(x, bar_y), 4, 4)
         p.end()
 
+    def event_near(self, x: float):
+        """Nächstgelegenes Ereignis im Greifabstand (oder None)."""
+        best, dist = None, self.GRAB_PX + 0.01
+        for e in self.events:
+            d = abs(self._x(e.t) - x)
+            if d < dist:
+                best, dist = e, d
+        return best
+
     def mousePressEvent(self, ev):
-        if ev.button() == Qt.MouseButton.LeftButton:
-            self._drag = True
-            self.seekRequested.emit(self._t(ev.position().x()))
+        if ev.button() != Qt.MouseButton.LeftButton:
+            return
+        x = ev.position().x()
+        shift = bool(ev.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+        grab = None if shift else self.event_near(x)
+        if grab is not None:
+            self._grab, self._grab_x, self._moving, self._move_t = grab, x, False, grab.t
+            self.setCursor(Qt.CursorShape.SizeHorCursor)
+            return
+        self._drag = True
+        self.seekRequested.emit(self._t(x))
 
     def mouseMoveEvent(self, ev):
+        x = ev.position().x()
+        if self._grab is not None:
+            if not self._moving and abs(x - self._grab_x) >= 3:
+                self._moving = True
+            if self._moving:
+                # Versatz zur gegriffenen Stelle beibehalten, damit die Marke nicht springt
+                self._move_t = max(0.0, min(self.duration, self._grab.t + self._t(x) - self._t(self._grab_x)))
+                self.seekRequested.emit(self._move_t)
+                self.update()
+            return
         if self._drag:
-            self.seekRequested.emit(self._t(ev.position().x()))
+            self.seekRequested.emit(self._t(x))
         else:
-            near = [e for e in self.events if abs(self._x(e.t) - ev.position().x()) <= 3]
-            if near:
-                e = near[0]
+            e = self.event_near(x)
+            if e is not None:
                 self.setToolTip(f"{fmt_time(e.t)}  {KIND_NAMES.get(e.kind, e.kind)}"
-                                + (f" Nr. {e.product}" if e.product else ""))
+                                + (f" Nr. {e.product}" if e.product else "") + "  – ziehen zum Verschieben")
+                self.setCursor(Qt.CursorShape.SizeHorCursor)
             else:
-                self.setToolTip("Zeitleiste: klicken oder ziehen zum Springen. Farbige Marken = Ereignisse.")
+                self.setToolTip(self.TIP)
+                self.unsetCursor()
 
     def mouseReleaseEvent(self, _ev):
+        grab, moving, t = self._grab, self._moving, self._move_t
+        self._grab, self._moving = None, False
         self._drag = False
+        self.unsetCursor()
+        if grab is not None:
+            if moving:
+                self.update()
+                self.eventMoved.emit(grab, t)
+            else:
+                self.seekRequested.emit(grab.t)

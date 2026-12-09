@@ -65,6 +65,8 @@ def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     app = QApplication.instance() or QApplication([sys.argv[0] if sys.argv else "discowars"])
     setup_app(app)
+    from ..updates import hold_mutex
+    app._dw_mutex = hold_mutex()      # damit Setup/Update eine laufende App erkennt
     win = create_window(argv)
     win.show()
     return app.exec()

@@ -25,8 +25,9 @@ ffmpeg ist dabei. Startmenü: *DiscoWars Overlay-Editor*.
    | Strg+Z / Strg+Y | Rückgängig / Wiederholen |
 
    Korrigiert jemand seine Wertung, einfach nochmal Punkte erfassen – die spätere gilt.
-   Oder: **Transkript › Transkript importieren…** bzw. **KI › Prompt für KI kopieren**
-   und Vorschläge übernehmen.
+   Oder: **Transkript › Transkript importieren…** (Vorschläge nach festen Regeln) bzw.
+   eine KI die Arbeit machen lassen (siehe *Mit KI*). Oder alles als Text schreiben
+   (siehe *Text-Editor*).
    Ist das Video nur ein Ausschnitt der Folge (oder beginnt später), passt **Bearbeiten ›
    Alle Zeiten verschieben …** (z. B. `-4:15`) alle Zeiten auf einmal an.
 4. **Prüfliste** unten rechts muss „Alles in Ordnung“ zeigen (Klick auf eine Warnung
@@ -35,6 +36,88 @@ ffmpeg ist dabei. Startmenü: *DiscoWars Overlay-Editor*.
 6. **Export › Overlay-Paket…** → Ordner. In VEGAS: Cursor an den Videostart, *Extras ›
    Skripterstellung › Skript ausführen…* → `Overlays_einfuegen.cs` → `platzierung.csv`.
    Zur Kontrolle vorher **Export › Kontrollvideo…**.
+
+## Nachbearbeiten: Tabelle, Text-Editor, Zeitleiste
+Alle drei zeigen dieselbe Ereignisliste; was man in einem ändert, steht sofort in den
+anderen und in der Vorschau. Alles lässt sich mit **Strg+Z** rückgängig machen.
+
+- **Zeitleiste:** Eine farbige Marke packen und ziehen verschiebt das Ereignis (das Bild
+  läuft mit, die neue Zeit steht an der Marke). Klick auf eine Marke springt hin,
+  mit **Umschalt** wird nur gesprungen.
+- **Tabelle** (Reiter *Ereignisse*): Zelle markieren und F2 bzw. nochmal klicken.
+- **Text-Editor** (Reiter *Text-Editor*, **Strg+Umschalt+T**): die ganze Folge als Text,
+  eine Zeile pro Ereignis – auch ganz ohne KI der schnellste Weg, viele Zeilen auf einmal
+  zu ändern, zu kopieren oder eine Folge komplett abzutippen:
+
+  ![Text-Editor](text-editor.png)
+
+  ```
+  titel: WERTUNG
+  personen: A=Sven, B=Lars
+  produkte: 7
+  stil: kreidetafel
+
+  0:43,50  test      2
+  1:07,76  punkte    2 Lars 6        | Ich gebe da eine Sechs
+  1:15,02  punkte    2 Sven 7,5
+  5:42,60  ende
+  5:50,23  auflösung 2 Lidl
+  6:55,90  endstand
+  ```
+
+  Person als Name oder Schlüssel (A/B, auch `links`/`rechts`), halbe Punkte als `7,5`
+  oder `7+`, Notizen nach `|`, Kommentare mit `#`. Mit **Live** an wird jede gültige
+  Änderung nach einer kurzen Pause übernommen; Fehler stehen mit Zeilennummer darunter
+  (rot markiert), das Projekt bleibt dann unverändert, bis die Zeile stimmt.
+  **Strg+T** setzt die Abspielposition als Zeit an den Anfang der Zeile (vorhandene Zeit
+  wird ersetzt) – so tippt man beim Anschauen: Pause, Strg+T, `punkte 3 Lars 6`.
+  **Strg+Leertaste** spielt ab/hält an, **Doppelklick** auf eine Zeile springt hin.
+  *Kopieren als …* legt die Liste als Text, JSON oder XML in die Zwischenablage.
+
+## Mit KI (optional): Reiter „KI“
+![Reiter KI mit Prompt-Baukasten](ki-reiter.png)
+
+Die KI liefert nur die *Vorgabe* (wer gibt wann wie viele Punkte, Auflösung, auf Wunsch
+Titel/Personen/Produktanzahl); Gestaltung und Rendern macht der Editor. Kein
+API-Schlüssel nötig, jede Chat-KI geht (ChatGPT, Claude, Gemini …).
+
+1. Reiter **KI** (**Strg+Umschalt+K**). Oben wählen:
+   - *KI bekommt*: **Video** (KI, die Videos ansehen kann, z. B. Gemini – Video dort mit
+     hochladen) oder **Transkript** (vorher *Transkript › importieren* bzw. *Mit Whisper
+     transkribieren*). Ein vorhandenes Transkript geht beim Video als Hilfe mit.
+   - Antwortformat: JSON (am zuverlässigsten), XML oder Text.
+   - *Bisherige Ereignisliste mitschicken*: die KI prüft, korrigiert und ergänzt eine schon
+     erfasste Liste.
+   - *Kontext*: Hinweise zu dieser Folge (wird im Projekt gemerkt).
+2. **Prompt-Baukasten:** Der Prompt besteht aus Bausteinen nach den Säulen guter Prompts –
+   **1 Rolle, 2 Aufgabe, 3 Kontext, 4 Ausgabeformat, 5 Grenzen** – plus **B** zwei
+   Beispiele (Two-Shot) und Negativ-Beispiele („so nicht“) und **P** Selbstprüfung.
+   Häkchen schaltet einen Baustein an/aus, rechts lässt sich der Text ändern (✎ = geändert,
+   *Standardtext* setzt zurück), **+** fügt eigene Bausteine hinzu (z. B. „mögliche Marken“),
+   ↑/↓ ändert die Reihenfolge. Platzhalter wie `{produkte}`, `{personen_liste}`,
+   `{format_beschreibung}` oder `{beispiel1}` füllt der Editor aus dem Projekt; die Beispiele
+   erscheinen automatisch im gewählten Antwortformat.
+3. **Vorlagen:** *Speichern unter …* sichert den Baukasten als eigene Vorlage (für alle
+   Projekte). Die eingebaute Vorlage **Universalprompt** bleibt immer unverändert verfügbar.
+   Gleiche Vorlage + gleiches Projekt = exakt gleicher Prompt.
+4. **Prompt in Zwischenablage kopieren**, im KI-Tool einfügen (plus Video), Antwort komplett
+   kopieren.
+5. Unten **Antwort einfügen** → *Prüfen und übernehmen …* (oder *KI › KI-Antwort einfügen …*,
+   **Strg+Umschalt+V**). Format wird erkannt, Erklärtext drumherum stört nicht. Fehler stehen
+   direkt darunter.
+6. Im Prüfdialog stehen Sicherheit und Begründung der KI je Ereignis (unter 60 % nicht
+   vorausgewählt) und abweichende Projektangaben zum Ab- oder Anhaken.
+7. Danach wie oben in Tabelle, Text-Editor oder Zeitleiste nachbessern.
+
+Die eigenen Prompt-Vorlagen liegen unter `%APPDATA%\DiscoWars\prompts\*.prompt.json` und
+lassen sich als Datei weitergeben.
+
+## Updates
+Der Editor sucht beim Start nach einer neuen Version (abschaltbar unter *Hilfe › Beim Start
+nach Updates suchen*). Gibt es eine, steht unten rechts **Jetzt aktualisieren**: ein Klick lädt
+das Setup, prüft die Prüfsumme, schließt den Editor (vorher speichern), installiert mit
+Windows-Abfrage nach Administratorrechten und startet neu. *Hilfe › Jetzt nach Updates suchen*
+prüft sofort.
 
 ## Vorlagen
 Eine Vorlage merkt sich den Look einer Sendung: Stil mit allen Stil-Optionen, Titel,
