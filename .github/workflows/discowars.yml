@@ -129,10 +129,9 @@ jobs:
             gh release create "$tag" out/* --target "${{ github.sha }}" \
               --title "DiscoWars Overlay-Editor $v" --notes-file notes.md --prerelease --latest=false
           fi
-      - name: Discord benachrichtigen (ohne Erwähnung)
+      - name: Discord benachrichtigen
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-          DISCORD_MENTION: "0"
         run: |
           v="${{ needs.build.outputs.version }}"
           tag="discowars-v$v"
