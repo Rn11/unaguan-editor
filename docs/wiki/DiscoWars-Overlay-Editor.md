@@ -126,11 +126,26 @@ Der aktuell genutzte Stil ist **Kreidetafel**. Dazu gehört dieses Bild, das bei
 
 ![Kreidetafel-Overlay](images/discowars/02_overlay_kreidetafel.png)
 
+### Farben, Größen und Texte anpassen
+
+Unter *Einstellungen › Aussehen* passt du jeden Stil an. Die Vorschau zeigt jede Änderung sofort; bei einem leeren Projekt mit Beispieldaten, damit Tabelle, „Jetzt im Test“ und Produktleiste gleichzeitig zu sehen sind.
+
+![Aussehen bearbeiten](images/discowars/aussehen.png)
+
+1. **Farbschema** wählen, zum Beispiel *Orange / Anthrazit (Standard)*, *Blau / Nachtblau* oder *Hell*. Das setzt Akzent, Platz 1, Kästen und Schrift auf einmal.
+2. Danach jede Farbe einzeln anpassen: Farbfeld anklicken und Farbe aussuchen. Die Vorschau ändert sich schon beim Aussuchen.
+3. Nicht sicher, wo eine Farbe wirkt? Maus über das Farbfeld halten, die Stellen leuchten in der Vorschau pink.
+4. Mit ↺ setzt du eine einzelne Farbe zurück. Geänderte Farben stehen fett.
+5. Unter *Größe & Position* stellst du mit Reglern die Größe von Tabelle, „Jetzt im Test“ und Produktleiste ein.
+
+Alles wird in der Vorlage gespeichert und lässt sich mit Strg+Z rückgängig machen.
+
 ## 6. Vorlagen
 
 Eine Vorlage speichert den Look einer Sendung: Stil mit allen Einstellungen, Titel, Personen, Produktanzahl, Beschriftung, Ebenen, Dauer der Tabelle, Bildrate und Auflösung. **Nicht** gespeichert werden Ereignisse und Video.
 
 - *Einstellungen › Vorlage › Speichern unter…* sichert die aktuellen Einstellungen unter einem Namen.
+- Eine Vorlage bearbeiten: Vorlage wählen, **Anwenden**, unter *Aussehen* anpassen und **Überschreiben** drücken.
 - Vorlage in der Liste wählen und **Anwenden**. Die Einstellungen werden übernommen, die Ereignisse bleiben. Strg+Z macht das Anwenden rückgängig.
 - **Als Standard** legt fest, welche Vorlage *Datei › Neu* und den Programmstart bestimmt. Mit „Werkseinstellung“ kommst du zum Auslieferungszustand zurück.
 - Zum Weitergeben nutzt du *Datei › Vorlage exportieren…*. Der Empfänger lädt die `*.vorlage.json` mit *Datei › Vorlage importieren…*.
@@ -158,7 +173,7 @@ Zum Einfügen in VEGAS setzt du den Cursor an den Videostart und wählst *Extras
 
 **Ich habe eine falsche Taste gedrückt.** Strg+Z macht es rückgängig.
 
-**Die Schriftgröße passt nicht.** Im Stil stellst du die Größe der Tabelle ein. Die Vorschau zeigt sofort, wie es aussieht.
+**Die Schriftgröße passt nicht.** Unter *Aussehen › Größe & Position* stellst du die Größe von Tabelle, „Jetzt im Test“ und Produktleiste ein. Die Vorschau zeigt sofort, wie es aussieht.
 
 ---
 

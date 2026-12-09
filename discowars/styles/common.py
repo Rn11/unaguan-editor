@@ -118,15 +118,24 @@ class Ctx:
         self.title = project.title
         self.akzent = parse_color(options.get("akzent"), (255, 122, 26))
         self.gold = parse_color(options.get("gold"), (255, 196, 61))
-        self.karte = (16, 16, 18, 218)
-        self.text = (255, 255, 255)
-        self.grau = (160, 164, 170)
+        self.hg = parse_color(options.get("hintergrund"), (16, 16, 18))
+        self.deck = _opt_float(options.get("deckkraft"), 100.0, 0.0, 1000.0) / 100.0
+        self.karte = self.hg + (self.alpha(218),)
+        self.text = parse_color(options.get("schrift"), (255, 255, 255))
+        self.grau = parse_color(options.get("nebenschrift"), (160, 164, 170))
         try:
             self.skala = max(0.1, min(5.0, float(options.get("skala", 1.0) or 1.0)))
         except (TypeError, ValueError):
             self.skala = 1.0
         self.tab_x = _opt_int(options.get("tabelle_x"))
         self.tab_y = _opt_int(options.get("tabelle_y"))
+
+    def alpha(self, a: int) -> int:
+        """Deckkraft ``a`` (0..255, wie entworfen) mit der Option „deckkraft“ verrechnet."""
+        return max(0, min(255, int(round(a * self.deck))))
+
+    def scale_opt(self, key) -> float:
+        return _opt_float(self.opts.get(key), 1.0, 0.1, 5.0)
 
     def opt(self, key, default=None):
         v = self.opts.get(key)
@@ -153,6 +162,18 @@ class Ctx:
         if self.tab_y is not None:
             y = self.tab_y
         composite(img, layer, (int(x + off[0]), int(y + off[1])))
+
+
+def _opt_float(v, default: float, lo: float, hi: float) -> float:
+    if v is None or v == "" or isinstance(v, bool):
+        return default
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return default
+    if f != f:      # NaN
+        return default
+    return max(lo, min(hi, f))
 
 
 def _opt_int(v):

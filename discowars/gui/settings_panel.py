@@ -5,14 +5,18 @@ import shutil
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+import copy
+
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox,
-                               QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea,
-                               QSpinBox, QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QFormLayout, QGridLayout,
+                               QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox, QPushButton,
+                               QScrollArea, QSlider, QSpinBox, QToolButton, QVBoxLayout, QWidget)
 
 from .. import presets as PR
+from .. import styles as ST
 from ..model import Person, Project
+from ..sample import sample_project
 from . import util as U
 from ..render import list_styles, style_options_schema
 
@@ -26,28 +30,63 @@ Modify = Callable[[str, Callable[[], None]], None]
 BUILTIN = "@werkseinstellung"
 
 
+#: Signalfarbe für „Wo wirkt diese Farbe?“ (Überfahren eines Farbfelds)
+HIGHLIGHT = "#FF00FF"
+HIGHLIGHT_ALT = "#00E5FF"
+
+
+def _norm_hex(c) -> str:
+    q = QColor(str(c or ""))
+    return q.name().upper() if q.isValid() else ""
+
+
 class ColorButton(QPushButton):
+    """Farbfeld. Klick öffnet die Farbauswahl; die Vorschau folgt schon beim Aussuchen (``on_live``)."""
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.color = "#FFFFFF"
         self.on_change: Callable[[str], None] | None = None
+        self.on_live: Callable[[str | None], None] | None = None
         self.clicked.connect(self._pick)
         self.setToolTip("Farbe wählen")
 
     def set_color(self, c: str):
-        self.color = c or "#FFFFFF"
+        self.color = _norm_hex(c) or "#FFFFFF"
         q = QColor(self.color)
         fg = "#000" if q.lightness() > 140 else "#fff"
         self.setText(self.color.upper())
         self.setStyleSheet(f"QPushButton {{ background: {self.color}; color: {fg}; border: 1px solid #555;"
-                           " border-radius: 4px; padding: 3px 8px; }")
+                           " border-radius: 4px; padding: 3px 8px; font-family: monospace; }")
 
     def _pick(self):
-        c = QColorDialog.getColor(QColor(self.color), self, "Farbe wählen")
-        if c.isValid():
+        dlg = QColorDialog(QColor(self.color), self)
+        dlg.setWindowTitle("Farbe wählen – die Vorschau zeigt die Farbe sofort")
+        if self.on_live:
+            dlg.currentColorChanged.connect(lambda q: self.on_live(q.name().upper()))
+        ok = dlg.exec()
+        if self.on_live:
+            self.on_live(None)
+        c = dlg.selectedColor() if ok else QColor()
+        if ok and c.isValid():
             self.set_color(c.name().upper())
             if self.on_change:
                 self.on_change(self.color)
+
+
+class _HoverRow(QWidget):
+    """Zeile, die Überfahren meldet (für „Wo wirkt diese Farbe?“)."""
+
+    def __init__(self, on_hover: Callable[[bool], None], parent=None):
+        super().__init__(parent)
+        self._on_hover = on_hover
+
+    def event(self, ev):
+        if ev.type() == QEvent.Type.Enter:
+            self._on_hover(True)
+        elif ev.type() == QEvent.Type.Leave:
+            self._on_hover(False)
+        return super().event(ev)
 
 
 class SettingsPanel(QScrollArea):
@@ -79,6 +118,14 @@ class SettingsPanel(QScrollArea):
         self.preset_apply_btn.setToolTip("Einstellungen der Vorlage übernehmen (Strg+Z macht es rückgängig)")
         self.preset_apply_btn.clicked.connect(lambda: self.apply_selected_preset())
         row.addWidget(self.preset_apply_btn)
+        lay.addLayout(row)
+        row = QHBoxLayout()
+        row.setSpacing(4)
+        self.preset_overwrite_btn = QPushButton("Überschreiben")
+        self.preset_overwrite_btn.setToolTip("Ausgewählte Vorlage mit den aktuellen Einstellungen überschreiben.\n"
+                                             "So bearbeitest du eine Vorlage: anwenden, unten anpassen, überschreiben.")
+        self.preset_overwrite_btn.clicked.connect(lambda: self.overwrite_selected_preset())
+        row.addWidget(self.preset_overwrite_btn)
         self.preset_save_btn = QPushButton("Speichern unter …")
         self.preset_save_btn.setToolTip("Aktuelle Einstellungen als neue Vorlage speichern")
         self.preset_save_btn.clicked.connect(lambda: self.save_preset_as())
@@ -87,8 +134,47 @@ class SettingsPanel(QScrollArea):
         self.preset_default_btn.setToolTip("Ausgewählte Vorlage für Datei › Neu verwenden")
         self.preset_default_btn.clicked.connect(lambda: self.mark_selected_as_default())
         row.addWidget(self.preset_default_btn)
+        row.addStretch(1)
         lay.addLayout(row)
         lay.addSpacing(4)
+
+        # Aussehen (Stil, Farben, Größen, Texte) – Änderungen erscheinen sofort in der Vorschau
+        g = QGroupBox("Aussehen")
+        v = QVBoxLayout(g)
+        f = QFormLayout()
+        self.style_combo = QComboBox()
+        for sid, name in list_styles():
+            self.style_combo.addItem(name, sid)
+        self.style_combo.setToolTip("Aussehen der Punktetabelle")
+        self.style_combo.currentIndexChanged.connect(self._style_changed)
+        f.addRow("Stil", self.style_combo)
+        self.scheme_combo = QComboBox()
+        self.scheme_combo.addItem("Farbschema wählen …", None)
+        for name, colors in ST.schemes():
+            self.scheme_combo.addItem(name, colors)
+        self.scheme_combo.setToolTip("Fertige Kombination aus Akzent, Platz 1, Kästen und Schrift.\n"
+                                     "Danach lässt sich jede Farbe einzeln anpassen.")
+        self.scheme_combo.activated.connect(self._scheme_chosen)
+        f.addRow("Farbschema", self.scheme_combo)
+        v.addLayout(f)
+        self.sample_cb = QCheckBox("Beispiel in der Vorschau zeigen")
+        self.sample_cb.setToolTip("Zeigt Tabelle, „Jetzt im Test“ und Produktleiste mit Beispieldaten,\n"
+                                  "solange dieser Reiter offen ist – so siehst du jede Änderung sofort.")
+        self.sample_cb.toggled.connect(lambda _on: self._preview_changed())
+        v.addWidget(self.sample_cb)
+        hint = QLabel("Farbfeld anklicken = ändern · Maus darüber = Stelle leuchtet in der Vorschau pink auf · "
+                      "↺ = Standard")
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color:#8a8a94; font-size: 11px;")
+        v.addWidget(hint)
+        self.opts_box = QVBoxLayout()
+        self.opts_box.setSpacing(6)
+        v.addLayout(self.opts_box)
+        self.reset_opts_btn = QPushButton("Alles auf Stil-Standard zurücksetzen")
+        self.reset_opts_btn.setToolTip("Alle Farben, Größen und Texte dieses Stils auf die Werkseinstellung")
+        self.reset_opts_btn.clicked.connect(self._reset_options)
+        v.addWidget(self.reset_opts_btn)
+        lay.addWidget(g)
 
         # Allgemein
         g = QGroupBox("Projekt")
@@ -118,22 +204,6 @@ class SettingsPanel(QScrollArea):
         self.add_person_btn.clicked.connect(self._add_person)
         self.persons_lay.addWidget(self.add_person_btn)
         lay.addWidget(self.persons_box)
-
-        # Stil
-        g = QGroupBox("Stil")
-        v = QVBoxLayout(g)
-        self.style_combo = QComboBox()
-        for sid, name in list_styles():
-            self.style_combo.addItem(name, sid)
-        self.style_combo.setToolTip("Aussehen der Punktetabelle")
-        self.style_combo.currentIndexChanged.connect(self._style_changed)
-        v.addWidget(self.style_combo)
-        self.opts_form = QFormLayout()
-        v.addLayout(self.opts_form)
-        self.reset_opts_btn = QPushButton("Stil-Optionen zurücksetzen")
-        self.reset_opts_btn.clicked.connect(self._reset_options)
-        v.addWidget(self.reset_opts_btn)
-        lay.addWidget(g)
 
         # Ebenen
         g = QGroupBox("Ebenen")
@@ -171,6 +241,11 @@ class SettingsPanel(QScrollArea):
         lay.addWidget(g)
         lay.addStretch(1)
         self.opt_widgets: dict[str, QWidget] = {}
+        self._opt_containers: list[QWidget] = []
+        self._live: dict = {}               # Farbwahl läuft: Schlüssel -> Farbe (nur Vorschau)
+        self._hl_key: str | None = None     # Farbrolle, die gerade hervorgehoben wird
+        #: wird aufgerufen, wenn sich nur die Vorschau ändert (Beispiel, Hervorheben, Farbwahl läuft)
+        self.on_preview_changed: Callable[[], None] = lambda: None
         self.refresh_presets()
         self.load()
 
@@ -233,6 +308,26 @@ class SettingsPanel(QScrollArea):
         if path.exists() and QMessageBox.question(
                 self, "Vorlage speichern", f"Die Vorlage „{PR.preset_name_from_path(path)}“ gibt es schon. "
                                            "Überschreiben?") != QMessageBox.StandardButton.Yes:
+            return None
+        try:
+            PR.save_preset(self.project, path, name=PR.preset_name_from_path(path))
+        except OSError as exc:
+            QMessageBox.critical(self, "Vorlage speichern", U.friendly_error(exc))
+            return None
+        self.refresh_presets(select=str(path))
+        self.notify(f"Vorlage „{PR.preset_name_from_path(path)}“ gespeichert")
+        return path
+
+    def overwrite_selected_preset(self, confirm: bool = True) -> Path | None:
+        """Ausgewählte Vorlage mit den aktuellen Einstellungen überschreiben (Werkseinstellung -> Standard-Datei)."""
+        data = self.preset_combo.currentData()
+        name = self.preset_combo.currentText()
+        path = U.presets_dir() / PR.DEFAULT_PRESET_FILE if data == BUILTIN else Path(data)
+        if data == BUILTIN:
+            name = PR.DEFAULT_PRESET_NAME
+        if confirm and QMessageBox.question(
+                self, "Vorlage überschreiben",
+                f"Die Vorlage „{name}“ mit den aktuellen Einstellungen überschreiben?") != QMessageBox.StandardButton.Yes:
             return None
         try:
             PR.save_preset(self.project, path, name=PR.preset_name_from_path(path))
@@ -310,6 +405,8 @@ class SettingsPanel(QScrollArea):
             self.res_combo.setCurrentIndex(j)
             self._build_persons()
             self._build_options()
+            if not p.events and not self.sample_cb.isChecked():
+                self.sample_cb.setChecked(True)
         finally:
             self._loading = False
 
@@ -347,47 +444,193 @@ class SettingsPanel(QScrollArea):
         self.add_person_btn.setEnabled(len(self.project.persons) < 8)
 
     def _build_options(self):
-        while self.opts_form.rowCount():
-            self.opts_form.removeRow(0)
+        for w in self._opt_containers:
+            w.setParent(None)
+            w.deleteLater()
+        self._opt_containers = []
         self.opt_widgets = {}
+        self._live = {}
+        self._hl_key = None
         given = self.project.style_options or {}
-        for o in style_options_schema(self.project.style):
-            key, typ = o["key"], o["type"]
-            val = given.get(key, o["default"])
-            label = o["label"]
-            short = label.split(" (")[0]
-            if typ == "color":
-                w = ColorButton()
-                w.set_color(val or o["default"] or "#FFFFFF")
-                w.on_change = lambda c, k=key: self._set_opt(k, c)
-            elif typ in ("int", "float"):
-                if o.get("optional"):
-                    w = QLineEdit("" if val is None else str(val).replace(".", ","))
-                    w.setPlaceholderText("automatisch")
-                    w.editingFinished.connect(lambda e=w, k=key, t=typ: self._set_opt_text_num(k, t, e))
+        schema = style_options_schema(self.project.style)
+        common = {o["key"] for o in ST.COMMON_OPTIONS}
+        sections = []
+        for gid, gname in ST.GROUPS:
+            items = [o for o in schema if o.get("group", "text") == gid]
+            if gid == "farbe":
+                own = [o for o in items if o["key"] not in common]
+                rest = [o for o in items if o["key"] in common]
+                if own:
+                    sections.append(("farbe", "Farben der Tabelle", own))
+                    sections.append(("farbe", "Farben für „Jetzt im Test“ und Produktleiste", rest))
                 else:
-                    if typ == "int":
-                        w = QSpinBox()
-                        w.setRange(int(o.get("min", -100000)), int(o.get("max", 100000)))
-                        w.setSingleStep(int(o.get("step", 1)))
-                    else:
-                        w = QDoubleSpinBox()
-                        w.setDecimals(2)
-                        w.setRange(float(o.get("min", -1e6)), float(o.get("max", 1e6)))
-                        w.setSingleStep(float(o.get("step", 0.1)))
-                    try:
-                        w.setValue(float(val) if typ == "float" else int(val))
-                    except (TypeError, ValueError):
-                        w.setValue(o["default"])
-                    w.valueChanged.connect(lambda v, k=key: self._set_opt(k, v))
+                    sections.append(("farbe", "Farben (Tabelle, „Jetzt im Test“, Produktleiste)", rest))
+            elif items:
+                sections.append((gid, gname, items))
+        for gid, gname, items in sections:
+            box = QGroupBox(gname.replace("&", "&&"))
+            box.setFlat(True)
+            if gid == "farbe":
+                grid = QGridLayout(box)
+                grid.setContentsMargins(4, 4, 4, 4)
+                grid.setHorizontalSpacing(6)
+                grid.setVerticalSpacing(3)
+                colors = [o for o in items if o["type"] == "color"]
+                for i, o in enumerate(colors):
+                    grid.addWidget(self._color_row(o, given), i // 2, i % 2)
+                rest = [o for o in items if o["type"] != "color"]
+                if rest:
+                    f = QFormLayout()
+                    for o in rest:
+                        self._add_field(f, o, given)
+                    grid.addLayout(f, (len(colors) + 1) // 2, 0, 1, 2)
             else:
-                w = QLineEdit("" if val is None else str(val))
-                w.editingFinished.connect(lambda e=w, k=key: self._set_opt(k, e.text()))
-            w.setToolTip(label)
-            self.opt_widgets[key] = w
-            lab = QLabel(short)
-            lab.setToolTip(label)
-            self.opts_form.addRow(lab, w)
+                f = QFormLayout(box)
+                f.setContentsMargins(4, 4, 4, 4)
+                for o in items:
+                    self._add_field(f, o, given)
+            self.opts_box.addWidget(box)
+            self._opt_containers.append(box)
+
+    def _is_changed(self, o, given) -> bool:
+        if o["key"] not in given:
+            return False
+        v = given[o["key"]]
+        if o["type"] == "color":
+            return _norm_hex(v) != _norm_hex(o["default"])
+        return v != o["default"]
+
+    def _color_row(self, o: dict, given: dict) -> QWidget:
+        key = o["key"]
+        row = _HoverRow(lambda on, k=key: self._highlight(k if on else None))
+        h = QHBoxLayout(row)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(4)
+        w = ColorButton()
+        w.set_color(given.get(key) or o["default"])
+        w.setFixedWidth(92)
+        w.on_change = lambda c, k=key: self._set_opt(k, c)
+        w.on_live = lambda c, k=key: self._live_color(k, c)
+        tip = f"{o['label']}: {o.get('desc', '')}".rstrip(": ")
+        w.setToolTip(tip + "\nKlicken zum Ändern")
+        h.addWidget(w)
+        lab = QLabel(o["label"])
+        lab.setToolTip(tip)
+        if self._is_changed(o, given):
+            lab.setStyleSheet("font-weight: 600;")
+            lab.setToolTip(tip + "\n(geändert)")
+        h.addWidget(lab, 1)
+        rb = QToolButton()
+        rb.setText("↺")
+        rb.setToolTip(f"„{o['label']}“ auf Standard ({o['default']})")
+        rb.setEnabled(self._is_changed(o, given))
+        rb.clicked.connect(lambda _=False, k=key: self._reset_opt(k))
+        h.addWidget(rb)
+        self.opt_widgets[key] = w
+        return row
+
+    def _add_field(self, form: QFormLayout, o: dict, given: dict):
+        key, typ = o["key"], o["type"]
+        val = given.get(key, o["default"])
+        label = o["label"]
+        short = label.split(" (")[0]
+        if typ == "color":
+            w = ColorButton()
+            w.set_color(val or o["default"] or "#FFFFFF")
+            w.on_change = lambda c, k=key: self._set_opt(k, c)
+            w.on_live = lambda c, k=key: self._live_color(k, c)
+        elif typ in ("int", "float"):
+            if o.get("optional"):
+                w = QLineEdit("" if val is None else str(val).replace(".", ","))
+                w.setPlaceholderText("automatisch")
+                w.editingFinished.connect(lambda e=w, k=key, t=typ: self._set_opt_text_num(k, t, e))
+            else:
+                w = self._num_with_slider(o, val)
+        else:
+            w = QLineEdit("" if val is None else str(val))
+            w.editingFinished.connect(lambda e=w, k=key: self._set_opt(k, e.text()))
+        tip = label + (f"\n{o['desc']}" if o.get("desc") else "")
+        w.setToolTip(tip)
+        self.opt_widgets[key] = getattr(w, "spin", w)
+        lab = QLabel(short)
+        lab.setToolTip(tip)
+        form.addRow(lab, w)
+
+    def _num_with_slider(self, o: dict, val) -> QWidget:
+        """Zahl mit Schieberegler (Regler und Feld bleiben synchron)."""
+        key, typ = o["key"], o["type"]
+        box = QWidget()
+        h = QHBoxLayout(box)
+        h.setContentsMargins(0, 0, 0, 0)
+        if typ == "int":
+            sp = QSpinBox()
+            sp.setRange(int(o.get("min", -100000)), int(o.get("max", 100000)))
+            sp.setSingleStep(int(o.get("step", 1)))
+            if "%" in o["label"]:
+                sp.setSuffix(" %")
+            factor = 1
+        else:
+            sp = QDoubleSpinBox()
+            sp.setDecimals(2)
+            sp.setRange(float(o.get("min", -1e6)), float(o.get("max", 1e6)))
+            sp.setSingleStep(float(o.get("step", 0.1)))
+            factor = 100
+        try:
+            sp.setValue(float(val) if typ == "float" else int(val))
+        except (TypeError, ValueError):
+            sp.setValue(o["default"])
+        sl = QSlider(Qt.Orientation.Horizontal)
+        sl.setRange(int(round(sp.minimum() * factor)), int(round(sp.maximum() * factor)))
+        sl.setValue(int(round(sp.value() * factor)))
+        sl.valueChanged.connect(lambda v: sp.setValue(v / factor if factor != 1 else v))
+        sp.valueChanged.connect(lambda v: (sl.blockSignals(True), sl.setValue(int(round(v * factor))),
+                                           sl.blockSignals(False)))
+        sp.valueChanged.connect(lambda v, k=key: self._set_opt(k, v))
+        h.addWidget(sl, 1)
+        h.addWidget(sp)
+        box.spin = sp            # für Tests
+        box.slider = sl
+        return box
+
+    # ------------------------------------------------------------ Vorschau
+    def preview_overrides(self) -> dict:
+        """Vorübergehende Stil-Optionen nur für die Vorschau (laufende Farbwahl, Hervorheben)."""
+        out = dict(self._live)
+        if self._hl_key:
+            cur = _norm_hex(out.get(self._hl_key) or (self.project.style_options or {}).get(self._hl_key))
+            out[self._hl_key] = HIGHLIGHT_ALT if cur == HIGHLIGHT else HIGHLIGHT
+        return out
+
+    def preview_source(self, project: Project, t: float) -> tuple[Project, float]:
+        """Was die Vorschau zeigen soll: Beispiel und/oder vorübergehende Farbänderung."""
+        if not self.isVisible():
+            return project, t
+        if self.sample_cb.isChecked():
+            project, t = sample_project(project)
+        over = self.preview_overrides()
+        if over:
+            if project is self.project:
+                project = copy.deepcopy(project)
+            project.style_options = {**(project.style_options or {}), **over}
+        return project, t
+
+    def _preview_changed(self):
+        self.on_preview_changed()
+
+    def _highlight(self, key: str | None):
+        """Farbrolle ``key`` in der Vorschau in Signalfarbe zeigen (None = aus)."""
+        if key != self._hl_key:
+            self._hl_key = key
+            self._preview_changed()
+
+    def _live_color(self, key: str, color: str | None):
+        """Während der Farbwahl: Vorschau zeigt die Farbe schon, ohne das Projekt zu ändern."""
+        self._hl_key = None
+        if color is None:
+            self._live.pop(key, None)
+        else:
+            self._live[key] = color
+        self._preview_changed()
 
     # ------------------------------------------------------------ ändern
     def _set(self, label, attr, value):
@@ -422,6 +665,29 @@ class SettingsPanel(QScrollArea):
         finally:
             self._loading = False
 
+    def _reset_opt(self, key: str):
+        if key in (self.project.style_options or {}):
+            self._modify("Stil-Option zurücksetzen", lambda: self.project.style_options.pop(key, None))
+        self._rebuild_options()
+
+    def _scheme_chosen(self, idx: int):
+        colors = self.scheme_combo.itemData(idx)
+        self.scheme_combo.setCurrentIndex(0)
+        if not colors:
+            return
+        opts = ST.scheme_options(self.project.style, colors)
+        name = self.scheme_combo.itemText(idx)
+        self._modify(f"Farbschema „{name}“", lambda: self.project.style_options.update(opts))
+        self._rebuild_options()
+        self.notify(f"Farbschema „{name}“ übernommen – jede Farbe lässt sich jetzt einzeln anpassen")
+
+    def _rebuild_options(self):
+        self._loading = True
+        try:
+            self._build_options()
+        finally:
+            self._loading = False
+
     def _reset_options(self):
         if self.project.style_options:
             self._modify("Stil-Optionen zurücksetzen", lambda: self.project.style_options.clear())
@@ -433,6 +699,23 @@ class SettingsPanel(QScrollArea):
         if self.project.style_options.get(key) == value:
             return
         self._modify("Stil-Option ändern", lambda: self.project.style_options.__setitem__(key, value))
+        self._live.pop(key, None)
+        self._refresh_markers(key)
+
+    def _refresh_markers(self, key: str):
+        """Fett-Markierung und ↺ der Farbzeile ``key`` nach einer Änderung aktualisieren."""
+        w = self.opt_widgets.get(key)
+        row = w.parentWidget() if isinstance(w, ColorButton) else None
+        if not isinstance(row, _HoverRow):
+            return
+        o = next((x for x in style_options_schema(self.project.style) if x["key"] == key), None)
+        if o is None:
+            return
+        changed = self._is_changed(o, self.project.style_options or {})
+        for child in row.findChildren(QLabel):
+            child.setStyleSheet("font-weight: 600;" if changed else "")
+        for child in row.findChildren(QToolButton):
+            child.setEnabled(changed)
 
     def _set_opt_text_num(self, key, typ, edit: QLineEdit):
         s = edit.text().strip().replace(",", ".")

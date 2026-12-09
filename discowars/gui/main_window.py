@@ -257,7 +257,9 @@ class MainWindow(QMainWindow):
 
         self.settings = SettingsPanel(self.project, self.modify)
         self.settings.notify = self.notify
+        self.settings.on_preview_changed = self._preview_source_changed
         self.tabs.addTab(self.settings, "Einstellungen")
+        self.tabs.currentChanged.connect(lambda _i: self._preview_source_changed())
         split.addWidget(self.tabs)
         split.setStretchFactor(0, 3)
         split.setStretchFactor(1, 2)
@@ -520,15 +522,20 @@ class MainWindow(QMainWindow):
         wait = OVERLAY_INTERVAL_MS - (time.monotonic() - self._overlay_last) * 1000
         self._overlay_timer.start(max(0, int(wait)))
 
+    def _preview_source_changed(self):
+        """Beispiel/Hervorheben/Farbwahl in den Einstellungen geändert -> Vorschau neu zeichnen."""
+        self._overlay_key = None
+        self.request_overlay(immediate=True)
+
     def render_overlay(self):
         """Overlay für die aktuelle Position rendern (synchron; render_frame ist gecacht/schnell)."""
         self._overlay_last = time.monotonic()
-        t = self.position()
         try:
-            key = R.frame_key(self.project, t)
+            proj, t = self.settings.preview_source(self.project, self.position())
+            key = R.frame_key(proj, t)
             if key == self._overlay_key and self.preview.overlay_image is not None:
                 return
-            img = R.render_frame(self.project, t)
+            img = R.render_frame(proj, t)
             self.preview.set_overlay_image(U.pil_to_qimage(img))
             self._overlay_key = key
         except Exception as exc:  # noqa: BLE001

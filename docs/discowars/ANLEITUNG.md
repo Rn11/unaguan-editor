@@ -133,12 +133,37 @@ das Setup, prüft die Prüfsumme, schließt den Editor (vorher speichern), insta
 Windows-Abfrage nach Administratorrechten und startet neu. *Hilfe › Jetzt nach Updates suchen*
 prüft sofort.
 
+## Aussehen anpassen (Farben, Größen, Texte)
+Im Reiter **Einstellungen › Aussehen** stellst du den Look ein. Die Vorschau zeigt jede
+Änderung sofort – bei einem leeren Projekt mit Beispieldaten (Tabelle, „Jetzt im Test“ und
+Produktleiste gleichzeitig; Schalter *Beispiel in der Vorschau zeigen*).
+
+![Aussehen bearbeiten](aussehen.png)
+
+- **Farbschema:** fertige Kombination (z. B. *Orange / Anthrazit*, *Blau / Nachtblau*, *Hell*)
+  für Akzent, Platz 1, Kästen und Schrift. Danach lässt sich jede Farbe einzeln ändern.
+- **Farben der Tabelle:** jede Farbe des gewählten Stils hat ein eigenes Farbfeld (z. B. bei
+  der Kreidetafel Tafel, Holzrahmen, Kreide, Kreide je Person). Farbfeld anklicken – die
+  Vorschau ändert sich schon beim Aussuchen.
+- **Farben für „Jetzt im Test“ und Produktleiste:** Akzent (Orange), Kästen (Anthrazit),
+  Schrift (Weiß), Nebenschrift und Deckkraft der Kästen.
+- **Wo wirkt eine Farbe?** Maus über ein Farbfeld halten: die betroffenen Stellen leuchten in
+  der Vorschau pink. ↺ setzt eine einzelne Farbe zurück, geänderte Farben stehen fett.
+- **Größe & Position:** Regler für die Größe von Tabelle, „Jetzt im Test“ und Produktleiste,
+  dazu feste Positionen (leer = automatisch).
+- **Texte:** Überschriften und Beschriftungen des Stils.
+- **Alles auf Stil-Standard zurücksetzen** stellt den Auslieferungszustand des Stils her.
+
+Alles lässt sich mit Strg+Z rückgängig machen und wird in der Vorlage gespeichert.
+
 ## Vorlagen
 Eine Vorlage merkt sich den Look einer Sendung: Stil mit allen Stil-Optionen, Titel,
 Personen, Produktanzahl, Beschriftung, Ebenen, Tabellen-Dauer, Bildrate und Auflösung –
 **keine** Ereignisse und kein Video.
 
 - **Einstellungen › Vorlage › Speichern unter…**: aktuelle Einstellungen unter einem Namen sichern.
+- **Vorlage bearbeiten:** Vorlage wählen, **Anwenden**, unter *Aussehen* anpassen, dann
+  **Überschreiben** – die Vorlage hat jetzt den neuen Look.
 - Vorlage in der Liste wählen und **Anwenden**: Einstellungen werden übernommen, die
   Ereignisse bleiben unverändert. **Strg+Z** macht das Anwenden rückgängig.
 - **Als Standard**: die gewählte Vorlage wird für **Datei › Neu** (und den Programmstart)

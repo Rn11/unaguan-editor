@@ -20,7 +20,19 @@ Stil-Optionen (``Project.style_options``), für alle Stile:
 ``gold``        color    Platz 1 / Auflösung
 ``badge_text``  text     Kopfzeile von "Jetzt im Test"
 ``leiste_y``    int      obere Kante der Produktleiste (leer = Höhe - 64)
+``hintergrund`` color    Kästen von Badge und Leiste (karte: auch Tabelle)
+``schrift``     color    Haupttext (Badge, Leiste; karte/balken/show auch Tabelle)
+``nebenschrift`` color   Nebentext (Namen, Ränge, verdeckte Produkte)
+``deckkraft``   int      Deckkraft der Kästen in % (100 = wie entworfen)
+``badge_skala`` float    Größe von "Jetzt im Test" (1.0 = wie entworfen)
+``leiste_skala`` float   Größe der Produktleiste (1.0 = wie entworfen)
 ==============  =======  ===============================================
+
+Jeder Stil hat zusätzlich eigene Farbrollen (``type="color"``, ``group="farbe"``,
+``desc`` = wo sie wirken), siehe ``styles/__init__.py``. Alle Optionen tragen ``group``
+(``farbe``/``groesse``/``text``/``form``). Ohne gesetzte Optionen ist das Bild
+pixelgleich mit dem ursprünglichen Entwurf. Farbschemata: ``styles.schemes()`` und
+``styles.scheme_options(stil, farben)``.
 
 Zusätzlich je Stil:
 
@@ -137,6 +149,7 @@ def draw_badge(img, ctx: Ctx, t):
         k = ease((t - cur[1]) / 0.5)
     p = cur[0]
     big = tl.anzeige_name(p, tl.namen(t))
+    s = ctx.scale_opt("badge_skala")
     fb = font(44)
     w = max(200, int(ImageDraw.Draw(img).textlength(big, font=fb)) + 56)
     layer = Image.new("RGBA", (w + 20, 130), (0, 0, 0, 0))
@@ -146,7 +159,9 @@ def draw_badge(img, ctx: Ctx, t):
     d.text((28, 28), str(ctx.opt("badge_text", "JETZT IM TEST")), font=font(18), fill=ctx.akzent, anchor="ls")
     d.text((26, 88), big, font=fb, fill=ctx.text, anchor="ls")
     layer.putalpha(layer.getchannel("A").point(lambda v: int(v * k)))
-    composite(img, layer, (int(40 - (1 - k) * 60), 40))
+    if s != 1.0:
+        layer = layer.resize((max(1, round(layer.width * s)), max(1, round(layer.height * s))), Image.LANCZOS)
+    composite(img, layer, (int(40 - (1 - k) * 60 * s), 40))
 
 
 def draw_leiste(img, ctx: Ctx, t):
@@ -157,29 +172,34 @@ def draw_leiste(img, ctx: Ctx, t):
     cur = tl.aktuell(t)
     d = ImageDraw.Draw(img)
     ps = tl.products
-    GAP, H = 10, 46
-    CW = 170
+    s = ctx.scale_opt("leiste_skala")
+
+    def S(v):          # Maß skalieren (bei 1.0 unverändert)
+        return v if s == 1.0 else v * s
+    GAP, H = S(10), S(46)
+    CW = S(170)
     if ps and len(ps) * CW + (len(ps) - 1) * GAP > ctx.W - 80:
-        CW = max(60, (ctx.W - 80 - (len(ps) - 1) * GAP) // len(ps))
+        CW = max(S(60), (ctx.W - 80 - (len(ps) - 1) * GAP) // len(ps))
     total = len(ps) * CW + (len(ps) - 1) * GAP
     x0 = (ctx.W - total) // 2
     y = ctx.opt("leiste_y")
-    y = ctx.H - 64 if y is None else int(y)
-    fch = font(22)
+    y = ctx.H - 18 - H if y is None else int(y)
+    fch = font(S(22))
     for i, p in enumerate(ps):
         x = x0 + i * (CW + GAP)
         on = bool(cur and cur[0] == p)
         flip = namen.get(p, (None, -99))[1]
         pop = 1 - ease((t - flip) / 0.6)
-        fill = ctx.akzent + (235,) if on else (16, 16, 18, 190)
+        fill = ctx.akzent + (235,) if on else ctx.hg + (ctx.alpha(190),)
         if pop > 0:
             fill = tuple(int(a + (b - a) * pop) for a, b in zip(fill, ctx.gold + (240,)))
-        d.rounded_rectangle([x, y, x + CW, y + H], 12, fill=fill)
-        d.rounded_rectangle([x + 6, y + 7, x + 38, y + H - 7], 8, fill=(255, 255, 255, 40) if not on else (0, 0, 0, 60))
-        d.text((x + 22, y + H / 2), str(p), font=fch, fill=ctx.text, anchor="mm")
+        d.rounded_rectangle([x, y, x + CW, y + H], S(12), fill=fill)
+        d.rounded_rectangle([x + S(6), y + S(7), x + S(38), y + H - S(7)], S(8),
+                            fill=ctx.text + (40,) if not on else (0, 0, 0, 60))
+        d.text((x + S(22), y + H / 2), str(p), font=fch, fill=ctx.text, anchor="mm")
         label = namen[p][0] if p in namen else "?"
         # lange Markennamen: erst verkleinern (bis 14 px), dann mit „…“ kürzen
-        draw_fit(d, (x + 48, y + H / 2), label, font, 22, max(1, CW - 56), min_size=14,
+        draw_fit(d, (x + S(48), y + H / 2), label, font, S(22), max(1, CW - S(56)), min_size=S(14),
                  fill=ctx.text if (on or p in namen) else ctx.grau, anchor="lm")
 
 
