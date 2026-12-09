@@ -1,15 +1,19 @@
 """Einstellungen: Titel, Personen, Produkte, Stil + Stil-Optionen, Ebenen, Bildformat."""
 from __future__ import annotations
 
+import shutil
 from collections.abc import Callable
+from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox,
-                               QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QSpinBox, QToolButton,
-                               QVBoxLayout, QWidget)
+                               QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea,
+                               QSpinBox, QToolButton, QVBoxLayout, QWidget)
 
+from .. import presets as PR
 from ..model import Person, Project
+from . import util as U
 from ..render import list_styles, style_options_schema
 
 FPS_CHOICES = [("59,94", 60000 / 1001), ("50", 50.0), ("60", 60.0), ("29,97", 30000 / 1001), ("30", 30.0),
@@ -19,6 +23,7 @@ LAYER_LABELS = [("tabelle", "Punktetabelle"), ("jetzt_im_test", "„Jetzt im Tes
                 ("produktleiste", "Produktleiste")]
 
 Modify = Callable[[str, Callable[[], None]], None]
+BUILTIN = "@werkseinstellung"
 
 
 class ColorButton(QPushButton):
@@ -57,6 +62,33 @@ class SettingsPanel(QScrollArea):
         self.setWidget(inner)
         lay = QVBoxLayout(inner)
         lay.setContentsMargins(8, 8, 8, 8)
+        self.notify: Callable[[str], None] = lambda _msg: None
+
+        # Vorlagen
+        row = QHBoxLayout()
+        row.setSpacing(4)
+        lab = QLabel("Vorlage:")
+        lab.setToolTip("Look einer Sendung (Stil, Personen, Ebenen, Bildformat …) wiederverwenden.\n"
+                       "Ereignisse und Video bleiben beim Anwenden unverändert.")
+        row.addWidget(lab)
+        self.preset_combo = QComboBox()
+        self.preset_combo.setMinimumWidth(70)
+        self.preset_combo.setToolTip("Gespeicherte Vorlagen (Ordner „vorlagen“ im Programm-Datenordner)")
+        row.addWidget(self.preset_combo, 1)
+        self.preset_apply_btn = QPushButton("Anwenden")
+        self.preset_apply_btn.setToolTip("Einstellungen der Vorlage übernehmen (Strg+Z macht es rückgängig)")
+        self.preset_apply_btn.clicked.connect(lambda: self.apply_selected_preset())
+        row.addWidget(self.preset_apply_btn)
+        self.preset_save_btn = QPushButton("Speichern unter …")
+        self.preset_save_btn.setToolTip("Aktuelle Einstellungen als neue Vorlage speichern")
+        self.preset_save_btn.clicked.connect(lambda: self.save_preset_as())
+        row.addWidget(self.preset_save_btn)
+        self.preset_default_btn = QPushButton("Als Standard")
+        self.preset_default_btn.setToolTip("Ausgewählte Vorlage für Datei › Neu verwenden")
+        self.preset_default_btn.clicked.connect(lambda: self.mark_selected_as_default())
+        row.addWidget(self.preset_default_btn)
+        lay.addLayout(row)
+        lay.addSpacing(4)
 
         # Allgemein
         g = QGroupBox("Projekt")
@@ -139,7 +171,115 @@ class SettingsPanel(QScrollArea):
         lay.addWidget(g)
         lay.addStretch(1)
         self.opt_widgets: dict[str, QWidget] = {}
+        self.refresh_presets()
         self.load()
+
+    # ------------------------------------------------------------ Vorlagen
+    def refresh_presets(self, select: str | None = None):
+        """Vorlagen-Liste neu einlesen; ``select`` = Pfad, der danach ausgewählt sein soll."""
+        prev = select if select is not None else self.preset_combo.currentData()
+        self.preset_combo.blockSignals(True)
+        self.preset_combo.clear()
+        items = PR.list_presets(U.presets_dir())
+        has_std = any(f.name.lower() == PR.DEFAULT_PRESET_FILE for _n, f in items)
+        if not has_std:
+            self.preset_combo.addItem(PR.DEFAULT_PRESET_NAME, BUILTIN)
+            self.preset_combo.setItemData(0, "Werkseinstellung (keine eigene Standard-Vorlage gesetzt)",
+                                          Qt.ItemDataRole.ToolTipRole)
+        for name, f in items:
+            self.preset_combo.addItem(name, str(f))
+            if f.name.lower() == PR.DEFAULT_PRESET_FILE:
+                self.preset_combo.setItemData(self.preset_combo.count() - 1, "Wird für Datei › Neu verwendet",
+                                              Qt.ItemDataRole.ToolTipRole)
+        if has_std:
+            self.preset_combo.addItem("Werkseinstellung", BUILTIN)
+        i = self.preset_combo.findData(prev) if prev else -1
+        self.preset_combo.setCurrentIndex(max(0, i))
+        self.preset_combo.blockSignals(False)
+
+    def _selected_preset(self) -> dict | None:
+        data = self.preset_combo.currentData()
+        if data == BUILTIN:
+            return PR.builtin_default_preset()
+        try:
+            return PR.load_preset(data)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Vorlage", f"Die Vorlage „{self.preset_combo.currentText()}“ "
+                                                 f"kann nicht gelesen werden:\n{U.friendly_error(exc)}")
+            return None
+
+    def apply_preset(self, preset: dict, name: str = ""):
+        """Vorlage auf das Projekt anwenden (als ein Rückgängig-Schritt)."""
+        self._modify(f"Vorlage „{name or preset.get('name') or 'Vorlage'}“ anwenden",
+                     lambda: PR.apply_preset(self.project, preset))
+        self.load()
+
+    def apply_selected_preset(self):
+        pr = self._selected_preset()
+        if pr is not None:
+            name = self.preset_combo.currentText()
+            self.apply_preset(pr, name)
+            self.notify(f"Vorlage „{name}“ angewendet (Strg+Z macht es rückgängig)")
+
+    def save_preset_as(self, name: str | None = None) -> Path | None:
+        if name is None:
+            name, ok = QInputDialog.getText(self, "Vorlage speichern", "Name der Vorlage:")
+            if not ok:
+                return None
+        name = (name or "").strip()
+        if not name:
+            return None
+        path = PR.preset_path_for(U.presets_dir(), name)
+        if path.exists() and QMessageBox.question(
+                self, "Vorlage speichern", f"Die Vorlage „{PR.preset_name_from_path(path)}“ gibt es schon. "
+                                           "Überschreiben?") != QMessageBox.StandardButton.Yes:
+            return None
+        try:
+            PR.save_preset(self.project, path, name=PR.preset_name_from_path(path))
+        except OSError as exc:
+            QMessageBox.critical(self, "Vorlage speichern", U.friendly_error(exc))
+            return None
+        self.refresh_presets(select=str(path))
+        self.notify(f"Vorlage „{PR.preset_name_from_path(path)}“ gespeichert")
+        return path
+
+    def mark_selected_as_default(self) -> bool:
+        data = self.preset_combo.currentData()
+        std = U.presets_dir() / PR.DEFAULT_PRESET_FILE
+        try:
+            if data == BUILTIN:
+                std.unlink(missing_ok=True)
+                self.refresh_presets(select=BUILTIN)
+                self.notify("Datei › Neu verwendet wieder die Werkseinstellung")
+                return True
+            if Path(data) == std:
+                self.notify("Diese Vorlage ist bereits der Standard")
+                return True
+            pr = PR.load_preset(data)
+            shutil.copyfile(data, std)
+        except (OSError, ValueError) as exc:
+            QMessageBox.critical(self, "Als Standard", U.friendly_error(exc))
+            return False
+        self.refresh_presets(select=str(data))
+        self.notify(f"„{pr['name']}“ ist jetzt die Standard-Vorlage für Datei › Neu")
+        return True
+
+    def import_preset_file(self, src: str) -> Path | None:
+        """Vorlagendatei prüfen und in den Vorlagenordner kopieren. Fehler -> ValueError/OSError."""
+        pr = PR.load_preset(src)
+        name = pr["name"] or PR.preset_name_from_path(src)
+        if name.lower() == PR.DEFAULT_PRESET_NAME.lower():
+            name = "Standard (importiert)"
+        dst = PR.preset_path_for(U.presets_dir(), name)
+        n = 2
+        while dst.exists():
+            dst = PR.preset_path_for(U.presets_dir(), f"{name} ({n})")
+            n += 1
+        p = Project()
+        PR.apply_preset(p, pr)
+        PR.save_preset(p, dst, name=PR.preset_name_from_path(dst))
+        self.refresh_presets(select=str(dst))
+        return dst
 
     # ------------------------------------------------------------ laden
     def set_project(self, project: Project):

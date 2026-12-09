@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QAbstractSpinBox, QApplication
 
 from .. import __version__
 from .. import model as M
+from .. import presets as PR
 from .. import render as R
 from ..model import Event, Project, format_points
 from . import util as U
@@ -52,7 +53,7 @@ def parse_signed_time(text: str) -> float:
 class MainWindow(QMainWindow):
     def __init__(self, project: Project | None = None, path: str | None = None):
         super().__init__()
-        self.project = project or Project()
+        self.project = project or PR.new_project(U.presets_dir())
         self.path: str | None = path
         self.dirty = False
         self.segments: list = []
@@ -226,6 +227,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(ev_tab, "Ereignisse")
 
         self.settings = SettingsPanel(self.project, self.modify)
+        self.settings.notify = self.notify
         self.tabs.addTab(self.settings, "Einstellungen")
         split.addWidget(self.tabs)
         split.setStretchFactor(0, 3)
@@ -262,6 +264,10 @@ class MainWindow(QMainWindow):
         act(f, "Video entfernen", lambda: self.set_video(""))
         f.addSeparator()
         act(f, "CSV exportieren …", self.export_csv_dialog, tip="Ereignisse als wertungen.csv speichern")
+        act(f, "Vorlage importieren …", self.import_preset_dialog,
+            tip="Vorlagendatei (*.vorlage.json) in die eigenen Vorlagen übernehmen")
+        act(f, "Vorlage exportieren …", self.export_preset_dialog,
+            tip="Aktuelle Einstellungen als Vorlagendatei speichern, z. B. zum Weitergeben")
         act(f, "Automatische Sicherung wiederherstellen …", self.restore_autosave)
         f.addSeparator()
         act(f, "Beenden", self.close, QKeySequence.StandardKey.Quit)
@@ -845,11 +851,47 @@ class MainWindow(QMainWindow):
     def new_project(self):
         if not self.maybe_save():
             return
-        self.project = Project()
+        self.project = PR.new_project(U.presets_dir())
         self.path = None
         self.segments = []
         self._project_replaced()
         self.notify("Neues Projekt")
+
+    def import_preset_dialog(self):
+        p, _ = QFileDialog.getOpenFileName(self, "Vorlage importieren", str(Path.home()),
+                                           "DiscoWars-Vorlagen (*.vorlage.json *.json);;Alle Dateien (*)")
+        if p:
+            self.import_preset(p)
+
+    def import_preset(self, path: str) -> Path | None:
+        try:
+            dst = self.settings.import_preset_file(path)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "Vorlage importieren",
+                                 f"{Path(path).name} konnte nicht importiert werden:\n{U.friendly_error(exc)}")
+            return None
+        self.tabs.setCurrentWidget(self.settings)
+        self.notify(f"Vorlage „{PR.preset_name_from_path(dst)}“ importiert – mit „Anwenden“ übernehmen")
+        return dst
+
+    def export_preset_dialog(self):
+        base = (Path(self.path).name.split(".")[0] if self.path else "") or "Sendung"
+        start = str((Path(self.path).parent if self.path else Path.home()) / (base + PR.PRESET_SUFFIX))
+        p, _ = QFileDialog.getSaveFileName(self, "Vorlage exportieren", start,
+                                           "DiscoWars-Vorlage (*.vorlage.json)")
+        if p:
+            self.export_preset(p)
+
+    def export_preset(self, path: str) -> bool:
+        if not path.lower().endswith(".json"):
+            path += PR.PRESET_SUFFIX
+        try:
+            PR.save_preset(self.project, path)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "Vorlage exportieren", U.friendly_error(exc))
+            return False
+        self.notify(f"Vorlage gespeichert: {Path(path).name}")
+        return True
 
     def open_dialog(self):
         if not self.maybe_save():

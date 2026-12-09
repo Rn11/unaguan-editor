@@ -47,7 +47,7 @@ from PIL import Image, ImageDraw
 
 from . import styles as S
 from .model import Project
-from .styles.common import Ctx, composite, ease, font
+from .styles.common import Ctx, composite, draw_fit, ease, font
 from .timeline import BADGE_OUT, Timeline
 
 LAYERS = ("produktleiste", "jetzt_im_test", "tabelle")   # Zeichenreihenfolge
@@ -178,10 +178,9 @@ def draw_leiste(img, ctx: Ctx, t):
         d.rounded_rectangle([x + 6, y + 7, x + 38, y + H - 7], 8, fill=(255, 255, 255, 40) if not on else (0, 0, 0, 60))
         d.text((x + 22, y + H / 2), str(p), font=fch, fill=ctx.text, anchor="mm")
         label = namen[p][0] if p in namen else "?"
-        while d.textlength(label, font=fch) > CW - 56 and fch.size > 12 and label != "?":
-            fch = font(fch.size - 1)
-        d.text((x + 48, y + H / 2), label, font=fch, fill=ctx.text if (on or p in namen) else ctx.grau, anchor="lm")
-        fch = font(22)
+        # lange Markennamen: erst verkleinern (bis 14 px), dann mit „…“ kürzen
+        draw_fit(d, (x + 48, y + H / 2), label, font, 22, max(1, CW - 56), min_size=14,
+                 fill=ctx.text if (on or p in namen) else ctx.grau, anchor="lm")
 
 
 def _draw_layer(img, st: _State, t: float, layer: str):

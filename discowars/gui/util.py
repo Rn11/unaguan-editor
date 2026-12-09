@@ -85,6 +85,13 @@ def autosave_path() -> Path:
     return state_dir() / "autosave.punkte.json"
 
 
+def presets_dir() -> Path:
+    """Benutzer-Vorlagenordner (``<Zustandsordner>/vorlagen``)."""
+    p = state_dir() / "vorlagen"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
 def load_recent() -> list[str]:
     try:
         data = json.loads((state_dir() / "zuletzt.json").read_text(encoding="utf-8"))

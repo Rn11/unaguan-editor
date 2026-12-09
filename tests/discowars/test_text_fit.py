@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from PIL import Image, ImageDraw
 
-from discowars.model import Person, project_from_csv
+from discowars.model import Event, Person, project_from_csv
 from discowars.render import list_styles, render_frame
 from discowars.styles.common import ELLIPSIS, fit_text, font, ft
 
@@ -97,3 +97,53 @@ def test_fit_text_zahlen_werden_nie_gekuerzt():
     d = _draw()
     f, txt = fit_text(d, "17,5", font, 34, 20, ellipsis=False)
     assert txt == "17,5" and d.textlength(txt, font=f) <= 20
+
+
+def _leiste_labels(monkeypatch, project, t):
+    """Zeichnet nur die Produktleiste und liefert [(text, bbox, schriftgröße)] der Namen."""
+    from discowars.render import render_layer
+    rec = []
+    orig = ImageDraw.ImageDraw.text
+
+    def text(self, xy, txt, fill=None, font=None, anchor=None, *a, **kw):
+        if anchor == "lm":
+            rec.append((str(txt), self.textbbox(xy, txt, font=font, anchor=anchor), font.size))
+        return orig(self, xy, txt, fill, font, anchor, *a, **kw)
+
+    monkeypatch.setattr(ImageDraw.ImageDraw, "text", text)
+    render_layer(project, t, "produktleiste")
+    return rec
+
+
+@pytest.mark.parametrize("n", [7, 12])
+def test_produktleiste_lange_namen_bleiben_im_chip(monkeypatch, n):
+    p = _project("kreidetafel", long=True)
+    p.events = [e for e in p.events if e.product is None or e.product <= n]
+    for i in range(8, n + 1):     # weitere Produkte mit langen Namen
+        p.events.append(Event(t=300 + i, kind="test", product=i))
+        p.events.append(Event(t=410 + i * 0.1, kind="aufloesung", product=i,
+                              text=LONG[i % len(LONG)] + " Extra Lang"))
+    p.events.sort(key=lambda e: e.t)
+    p.product_count = n
+    labels = _leiste_labels(monkeypatch, p, 430)
+    assert len(labels) == n
+    gap, cw = 10, 170
+    if n * cw + (n - 1) * gap > p.width - 80:
+        cw = max(60, (p.width - 80 - (n - 1) * gap) // n)
+    x0 = (p.width - (n * cw + (n - 1) * gap)) // 2
+    for i, (txt, box, size) in enumerate(labels):
+        right = x0 + i * (cw + gap) + cw
+        assert box[2] <= right - 8 + 1, f"{txt!r} läuft aus dem Chip ({box[2]} > {right - 8})"
+        assert size >= 14
+    assert any(txt.endswith(ELLIPSIS) for txt, _b, _s in labels)
+
+
+def test_produktleiste_kurze_namen_unveraendert(monkeypatch):
+    """Standardfall (Aldi, Lidl, …): volle Schriftgröße 22, Namen ungekürzt."""
+    p = project_from_csv(CSV)
+    for t, expect in ((360, ["Aldi", "Lidl", "?", "?", "?", "?", "?"]),
+                      (420, ["Aldi", "Lidl", "Kaufland", "Netto", "Rewe", "Edeka", "Marke"])):
+        labels = _leiste_labels(monkeypatch, p, t)
+        monkeypatch.undo()
+        assert [x[0] for x in labels] == expect
+        assert all(x[2] == 22 for x in labels)

@@ -1,5 +1,7 @@
 # DiscoWars Overlay-Editor – Kurzanleitung
 
+![Editor mit Kreidetafel-Stil](editor.png)
+
 ## Installieren
 `DiscoWars-Setup-<Version>.exe` aus den GitHub-Releases (Tag `discowars-v…`) ausführen.
 ffmpeg ist dabei. Startmenü: *DiscoWars Overlay-Editor*.
@@ -33,6 +35,22 @@ ffmpeg ist dabei. Startmenü: *DiscoWars Overlay-Editor*.
 6. **Export › Overlay-Paket…** → Ordner. In VEGAS: Cursor an den Videostart, *Extras ›
    Skripterstellung › Skript ausführen…* → `Overlays_einfuegen.cs` → `platzierung.csv`.
    Zur Kontrolle vorher **Export › Kontrollvideo…**.
+
+## Vorlagen
+Eine Vorlage merkt sich den Look einer Sendung: Stil mit allen Stil-Optionen, Titel,
+Personen, Produktanzahl, Beschriftung, Ebenen, Tabellen-Dauer, Bildrate und Auflösung –
+**keine** Ereignisse und kein Video.
+
+- **Einstellungen › Vorlage › Speichern unter…**: aktuelle Einstellungen unter einem Namen sichern.
+- Vorlage in der Liste wählen und **Anwenden**: Einstellungen werden übernommen, die
+  Ereignisse bleiben unverändert. **Strg+Z** macht das Anwenden rückgängig.
+- **Als Standard**: die gewählte Vorlage wird für **Datei › Neu** (und den Programmstart)
+  verwendet. „Werkseinstellung“ wählen und **Als Standard** stellt den Auslieferungszustand wieder her.
+- Weitergeben (z. B. an Lars): **Datei › Vorlage exportieren…** speichert eine
+  `*.vorlage.json`; der andere lädt sie mit **Datei › Vorlage importieren…** in seine Liste.
+
+Die eigenen Vorlagen liegen im Programm-Datenordner unter `vorlagen\`
+(Windows: `%APPDATA%\DiscoWars\vorlagen`, die Standard-Vorlage heißt `standard.vorlage.json`).
 
 ## Kommandozeile (optional)
 ```
