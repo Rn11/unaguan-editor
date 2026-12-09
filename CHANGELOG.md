@@ -31,6 +31,24 @@ lang, bleibt von jedem Punkt nur der erste Satz übrig.
   Beim ersten Mal erklärt die App kurz den Unterschied (Knopf „?“ zeigt es wieder).
 - Alternativ eine fertige SRT- oder VTT-Datei importieren. Neben dem Video wird immer auch eine
   `.srt` gespeichert.
+- **Einzelne Clips schneiden:** Im Tab Schneiden gibt es jetzt eine Liste aller Clips, nur angehakte
+  werden geschnitten. Schon fertige sind ausgeblendet (Haken **Fertige Clips ausblenden**), die Spalte
+  **Erledigt** zeigt, was es schon gibt (geschnitten, Discord, TikTok). Auch im Tab Timestamps per
+  Rechtsklick **Nur diesen Clip schneiden …**.
+- **Noch einmal schneiden:** Fertigen Clip anhaken, die App fragt **Überschreiben** oder **Als neue
+  Fassung** (`_fassung2` im Namen). So lassen sich z. B. beide Keyframe-Einstellungen vergleichen.
+- **Player hält am Clipende an:** Ein gelber Hinweis zeigt das Clipende, das Video bleibt stehen (Haken
+  **Am Clipende anhalten**). Neu ist auch **↺ Clip von vorn** (Taste R).
+- **Tastenkürzel-Übersicht:** Menü Hilfe → Tastenkürzel oder Taste **F1**.
+- **Ordner öffnen:** Nach Schneiden, Discord-, TikTok- und VEGAS-Export fragt die App, ob sie den
+  Ordner öffnen soll. Im Tab Schneiden gibt es dafür auch einen Knopf.
+
+**Geändert**
+- **Vorheriger Clip (Bild↑) springt zum Clip vor dem aktuellen**, nicht mehr an den Anfang des
+  laufenden. Pfeil ↑/↓ und Klicks in der Clipliste springen ebenfalls direkt zum Clip.
+- **Bessere Vorschläge bei „Ende vor dem Start“:** zuerst das Ende eine Minute oder 10 Sekunden später
+  (eine Ziffer +1). „Start und Ende tauschen“ gibt es nicht mehr.
+- **Videos hinzufügen merkt sich den Ordner,** auch bei Notizdateien.
 
 ## 0.8.0
 

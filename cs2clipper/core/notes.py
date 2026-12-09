@@ -485,11 +485,27 @@ def _fmt_like(old: str, sec: int) -> str:
     return fmt(sec, force_hours=old.count(":") + old.count(".") == 2)
 
 
+def _digit_step(old: str, new: str) -> int | None:
+    """Unterschied der einen geänderten Ziffer (neu - alt), sonst None."""
+    if len(old) != len(new):
+        return None
+    diff = [(o, n) for o, n in zip(old, new) if o != n]
+    if len(diff) != 1 or not (diff[0][0].isdigit() and diff[0][1].isdigit()):
+        return None
+    return int(diff[0][1]) - int(diff[0][0])
+
+
 def _suggest_order_fix(line, c: Clip, s0, s1, prev_c, next_c) -> list[Fix]:
-    """Vorschläge für 'Ende vor Start': Vertauschen oder Tippfehler in einer der beiden Zeiten."""
+    """Vorschläge für 'Ende vor Start' (oder gleich).
+
+    Erfahrung aus der Praxis: Fast immer ist das Ende um eine Ziffer falsch notiert und sollte
+    einfach etwas später sein (eine Minute oder 10 Sekunden). Darum stehen Korrekturen am Ende,
+    die genau eine Ziffer um 1 erhöhen, ganz vorn. Start und Ende vertauschen schlagen wir nicht
+    mehr vor (kommt praktisch nie vor, Nutzer-Feedback 0.9.0).
+    """
     lo_ctx = prev_c.start if prev_c and prev_c.valid else None
     hi_ctx = next_c.start if next_c and next_c.valid else None
-    cands = []  # (score, fix)
+    cands = []  # (score, dauer, fix)
 
     def ctx_score(st):
         sc = 0
@@ -502,15 +518,20 @@ def _suggest_order_fix(line, c: Clip, s0, s1, prev_c, next_c) -> list[Fix]:
     def dur_score(d):
         if d <= 0 or d > LONG_CLIP_SECONDS:
             return None
-        return 2 if d <= 180 else 1
+        return 2 if 3 <= d <= 120 else 1 if d <= 300 else 0
 
-    # Tausch
-    d = c.start - c.end
-    ds = dur_score(d)
-    if ds is not None:
-        t0, t1 = line[s0[0]:s0[1]], line[s1[0]:s1[1]]
-        new = line[:s0[0]] + t1 + line[s0[1]:s1[0]] + t0 + line[s1[1]:]
-        cands.append((ds + ctx_score(c.end) + 1, Fix(c.line, line, new, f"Start und Ende tauschen ({t1} – {t0})")))
+    # Tippfehler im Ende (das Ende soll später sein) – der häufigste Fall
+    old_e = line[s1[0]:s1[1]]
+    for txt, v, kind in time_variants(old_e):
+        ds = dur_score(v - c.start)
+        if ds is None:
+            continue
+        sc = 3 + ds + (1 if kind == "dreher" else 0)
+        if kind == "ziffer" and _digit_step(old_e, txt) == 1:
+            sc += 2
+        if hi_ctx is not None and v > hi_ctx + 60:
+            sc -= 1
+        cands.append((sc, v - c.start, Fix(c.line, line, _replace_span(line, s1, txt), f"Ende {old_e} → {txt}")))
     # Tippfehler im Start
     old_s = line[s0[0]:s0[1]]
     for txt, v, kind in time_variants(old_s):
@@ -518,16 +539,11 @@ def _suggest_order_fix(line, c: Clip, s0, s1, prev_c, next_c) -> list[Fix]:
         if ds is None:
             continue
         sc = ds + ctx_score(v) + (2 if kind == "dreher" else 0)
-        cands.append((sc, Fix(c.line, line, _replace_span(line, s0, txt), f"Start {old_s} → {txt}")))
-    old_e = line[s1[0]:s1[1]]
-    for txt, v, kind in time_variants(old_e):
-        ds = dur_score(v - c.start)
-        if ds is None:
-            continue
-        sc = ds + ctx_score(c.start) + (2 if kind == "dreher" else 0)
-        cands.append((sc, Fix(c.line, line, _replace_span(line, s1, txt), f"Ende {old_e} → {txt}")))
-    cands.sort(key=lambda x: -x[0])
-    return [f for _, f in cands]
+        if kind == "ziffer" and _digit_step(old_s, txt) == -1:
+            sc += 1
+        cands.append((sc, c.end - v, Fix(c.line, line, _replace_span(line, s0, txt), f"Start {old_s} → {txt}")))
+    cands.sort(key=lambda x: (-x[0], x[1]))
+    return [f for _, _, f in cands]
 
 
 def _suggest_bad_time_fix(line, txt, span, label, c: Clip, prev_c) -> list[Fix]:

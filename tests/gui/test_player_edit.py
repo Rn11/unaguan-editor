@@ -245,16 +245,19 @@ def test_next_and_previous_clip(win, qtbot, video_dir, notes_file):
     assert seen == starts
     p.next_clip()                                      # am Ende: bleibt stehen
     assert p.position() == starts[-1] and "Kein weiterer" in p.status.text()
-    p.prev_clip()
+    p.prev_clip()                                      # Clip vor dem aktuellen (0.9.0)
     assert p.position() == starts[-2]
-    p.seek(starts[-2] + 0.5)                           # mitten im Clip -> dessen Start, dann der davor
-    p.prev_clip()
-    assert p.position() == starts[-2]
+    p.seek(starts[-2] + 0.5)                           # mitten im Clip -> direkt der davor
     p.prev_clip()
     assert p.position() == starts[-3]
-    p.seek(starts[0])
     p.prev_clip()
     assert "Kein früherer" in p.status.text()
+    p.seek(4.8)                                        # zwischen 0:04 (Ende Clip 1) und 0:05
+    p.prev_clip()
+    assert p.position() == 2
+    p.seek(5.5)                                        # „Clip von vorn“ (R)
+    p.restart_clip()
+    assert p.position() == 5 and p.selected_clip().start == 5
     # Tasten Bild ab/auf
     win.activateWindow()
     p.clip_list.setFocus()
@@ -264,3 +267,34 @@ def test_next_and_previous_clip(win, qtbot, video_dir, notes_file):
     qtbot.keyClick(p.clip_list, Qt.Key_PageDown)
     qtbot.keyClick(p.clip_list, Qt.Key_PageUp)
     assert p.position() == starts[0]
+
+
+def test_clip_end_pauses_and_shows_banner(win, qtbot, video_dir, notes_file):
+    load(win, qtbot, video_dir, notes_file)
+    p = open_video(win, "cs2_002.mkv", edit=False)     # Clip 1: 0:02–0:04
+    assert p.pause_box.isChecked()                     # Standard: am Clipende anhalten
+    assert p.check_clip_end(3.0, 3.6, True) is None
+    assert p.check_clip_end(3.8, 4.1, False) is None   # nicht beim Springen/Stehen
+    assert p.check_clip_end(5.0, 9.0, True) is None    # großer Sprung zählt nicht
+    assert p.check_clip_end(3.8, 4.1, True) == 0
+    assert p.end_lbl.isVisibleTo(p) and "Clip 1 ist zu Ende" in p.end_lbl.text()
+    assert "angehalten" in p.end_lbl.text()
+    p.pause_box.setChecked(False)
+    from cs2clipper.core import state
+    assert state.get_setting("player_pause_at_clip_end") is False
+    assert p.check_clip_end(6.9, 7.2, True) == 1
+    assert "angehalten" not in p.end_lbl.text()
+
+
+def test_list_arrows_jump_to_clip(win, qtbot, video_dir, notes_file):
+    load(win, qtbot, video_dir, notes_file)
+    p = open_video(win, "cs2_002.mkv", edit=False)
+    p.seek(0)
+    p.clip_list.setCurrentRow(1)                       # wie Pfeiltaste in der Liste
+    assert p.position() == 5
+    win.activateWindow()
+    p.clip_list.setFocus()
+    qtbot.keyClick(p.clip_list, Qt.Key_Up)
+    assert p.position() == 2
+    qtbot.keyClick(p.clip_list, Qt.Key_Down)
+    assert p.position() == 5

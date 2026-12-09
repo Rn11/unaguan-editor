@@ -1,7 +1,6 @@
 """Hauptfenster: Eingabe → Timestamps prüfen → Zuordnung → Player → Schneiden."""
 from __future__ import annotations
 
-import os
 import re
 from pathlib import Path
 
@@ -18,7 +17,9 @@ from PySide6.QtWidgets import (
 from cs2clipper import __version__
 from cs2clipper.core import selfupdate, state
 
-from . import backend, session, update_check
+from cs2clipper.core import tiktok as tiktok_core
+
+from . import backend, folders, hotkeys, session, update_check
 from .notes_watch import NotesWatcher, ParseWorker
 from .player import PlayerWidget
 from .worker import CutWorker, ProbeWorker, start_in_thread
@@ -181,13 +182,28 @@ class MainWindow(QMainWindow):
         lay.addLayout(bottom)
         return w
 
+    # Zuletzt benutzte Ordner der Dateidialoge (Nutzerwunsch 0.9.0)
+    @staticmethod
+    def last_dir(key: str) -> str:
+        d = state.get_setting(key, "")
+        return d if isinstance(d, str) and d and Path(d).is_dir() else ""
+
+    @staticmethod
+    def remember_dir(key: str, path: str | Path) -> None:
+        p = Path(path)
+        state.set_setting(key, str(p if p.is_dir() else p.parent))
+
     def add_videos_dialog(self):
-        files, _ = QFileDialog.getOpenFileNames(self, "Videos wählen", "", backend.VIDEO_FILTER)
+        files, _ = QFileDialog.getOpenFileNames(self, "Videos wählen", self.last_dir("last_video_dir"),
+                                                backend.VIDEO_FILTER)
+        if files:
+            self.remember_dir("last_video_dir", files[0])
         self.add_videos([Path(f) for f in files])
 
     def add_folder_dialog(self):
-        d = QFileDialog.getExistingDirectory(self, "Videoordner wählen")
+        d = QFileDialog.getExistingDirectory(self, "Videoordner wählen", self.last_dir("last_video_dir"))
         if d:
+            self.remember_dir("last_video_dir", d)
             self.add_videos(backend.scan_folder(d))
 
     def add_videos(self, paths: list[Path]) -> None:
@@ -220,7 +236,10 @@ class MainWindow(QMainWindow):
         self._reassign()
 
     def add_notes_dialog(self):
-        files, _ = QFileDialog.getOpenFileNames(self, "Notizdateien wählen", "", "Textdateien (*.txt);;Alle Dateien (*)")
+        files, _ = QFileDialog.getOpenFileNames(self, "Notizdateien wählen", self.last_dir("last_notes_dir"),
+                                                "Textdateien (*.txt);;Alle Dateien (*)")
+        if files:
+            self.remember_dir("last_notes_dir", files[0])
         self.add_notes([Path(f) for f in files])
 
     def add_notes(self, paths: list[Path]) -> None:
@@ -677,11 +696,8 @@ class MainWindow(QMainWindow):
             return False
         self.open_in_player(row)
         if clip is not None:
+            self.player.select_row(group.clips.index(clip))
             self._seek_when_loaded(max(0.0, float(min(clip.start, clip.end)) - 1.0))
-            idx = group.clips.index(clip)
-            self.player.clip_list.setCurrentRow(idx)
-            self.player.timeline.selected = idx
-            self.player.timeline.update()
         return True
 
     def _seek_when_loaded(self, seconds: float) -> None:
@@ -1157,7 +1173,7 @@ class MainWindow(QMainWindow):
         self.vegas_orig_btn = QPushButton("Nur VEGAS-Liste mit Originalvideos (ohne Schneiden)")
         self.vegas_orig_btn.setToolTip("Legt je Video eine Liste an, die direkt auf die Aufnahme verweist. "
                                        "VEGAS schneidet dann selbst, framegenau.")
-        self.vegas_orig_btn.clicked.connect(lambda: self.write_vegas("original"))
+        self.vegas_orig_btn.clicked.connect(self.vegas_original_clicked)
         self.out_dir = QLineEdit()
         self.out_dir.setPlaceholderText("Standard: Ordner „clips“ neben dem jeweiligen Video")
         browse = QPushButton("Wählen …")
@@ -1200,8 +1216,32 @@ class MainWindow(QMainWindow):
 
         self.plan_lbl = QLabel("")
         self.plan_lbl.setWordWrap(True)
+        # Auswahl der Clips: einzelne Clips schneiden, Fertige ausblenden, nochmal schneiden
+        self._cut_rows: list = []                 # (CutJob, schon geschnitten?) je Tabellenzeile
+        self._cut_choice: dict[tuple, bool] = {}  # Haken, die der Nutzer selbst gesetzt hat
+        self.cut_table = _table(["Schneiden", "Video", "Nr", "Start", "Ende", "Kommentar", "Erledigt"])
+        self.cut_table.setToolTip("Haken = wird geschnitten. Schon geschnittene Clips haben keinen Haken;\n"
+                                  "mit Haken werden sie noch einmal geschnitten (überschreiben oder als neue Fassung).")
+        self.cut_table.itemChanged.connect(self._cut_item_changed)
+        self.hide_done = QCheckBox("Fertige Clips ausblenden")
+        self.hide_done.setToolTip("Clips, die schon geschnitten sind, nicht in der Liste zeigen (Übersicht)")
+        self.hide_done.setChecked(True)
+        self.hide_done.toggled.connect(self._update_plan)
+        sel_row = QHBoxLayout()
+        sel_row.addWidget(QLabel("Clips:"))
+        for txt, fn in (("Alle", lambda: self.set_cut_selection("alle")),
+                        ("Keine", lambda: self.set_cut_selection("keine")),
+                        ("Nur neue", lambda: self.set_cut_selection("neu"))):
+            b = QPushButton(txt)
+            b.clicked.connect(fn)
+            sel_row.addWidget(b)
+        sel_row.addWidget(self.hide_done)
+        sel_row.addStretch()
         self.cut_btn = QPushButton("Schneiden starten")
         self.cut_btn.clicked.connect(self.start_cut)
+        self.cut_open_btn = QPushButton("Ordner öffnen")
+        self.cut_open_btn.setToolTip("Den Ordner mit den geschnittenen Clips öffnen")
+        self.cut_open_btn.clicked.connect(lambda: folders.open_folder(self.clips_folder()))
         self.cancel_btn = QPushButton("Abbrechen")
         self.cancel_btn.setEnabled(False)
         self.cancel_btn.clicked.connect(self.cancel_cut)
@@ -1210,18 +1250,24 @@ class MainWindow(QMainWindow):
 
         lay = QVBoxLayout(w)
         lay.addLayout(form)
+        lay.addLayout(sel_row)
+        split = QSplitter(Qt.Vertical)
+        split.addWidget(self.cut_table)
+        split.addWidget(self.log)
         lay.addWidget(self.plan_lbl)
         row = QHBoxLayout()
         row.addWidget(self.cut_btn)
         row.addWidget(self.cancel_btn)
         row.addWidget(self.progress, 1)
+        row.addWidget(self.cut_open_btn)
         row.addWidget(self.vegas_orig_btn)
         lay.addLayout(row)
-        lay.addWidget(self.log, 1)
+        lay.addWidget(split, 1)
         return w
 
     def _choose_out_dir(self):
-        d = QFileDialog.getExistingDirectory(self, "Zielordner wählen")
+        d = QFileDialog.getExistingDirectory(self, "Zielordner wählen", self.out_dir.text().strip()
+                                             or self.last_dir("last_video_dir"))
         if d:
             self.out_dir.setText(d)
 
@@ -1237,36 +1283,201 @@ class MainWindow(QMainWindow):
     def current_plan(self) -> backend.Plan:
         return backend.plan_cuts(self.assignments, self.cut_options())
 
+    @staticmethod
+    def _cut_key(job) -> tuple:
+        c = job.clip
+        return (job.group.source, job.group.name, c.line, c.start, c.end)
+
     def _update_plan(self, *_):
-        if not hasattr(self, "plan_lbl"):
+        if not hasattr(self, "cut_table"):
             return
-        plan = self.current_plan()
-        txt = f"{len(plan.jobs)} Clips zu schneiden"
-        if plan.existing:
-            txt += f", {plan.existing} schon vorhanden (werden übersprungen)"
-        if plan.skipped:
-            txt += f". Ausgelassen: {len(plan.skipped)} (Details im Protokoll beim Start)"
+        opts = self.cut_options()
+        plan = backend.plan_cuts(self.assignments, opts)
+        everything = backend.plan_cuts(self.assignments, backend.CutOptions(**{**opts.__dict__, "overwrite": True}))
+        new_ids = {id(j.clip) for j in plan.jobs}
+        self._plan_skipped = plan.skipped
+        rows = []
+        n_done_hidden = 0
+        for job in everything.jobs:
+            done = id(job.clip) not in new_ids
+            if done and self.hide_done.isChecked() and not self._cut_choice.get(self._cut_key(job), False):
+                n_done_hidden += 1
+                continue
+            rows.append((job, done))
+        t = self.cut_table
+        t.blockSignals(True)
+        t.setUpdatesEnabled(False)
+        t.setRowCount(len(rows))
+        for r, (job, done) in enumerate(rows):
+            c = job.clip
+            check = _item("")
+            check.setFlags((check.flags() | Qt.ItemIsUserCheckable) & ~Qt.ItemIsEditable)
+            on = self._cut_choice.get(self._cut_key(job), not done)
+            check.setCheckState(Qt.Checked if on else Qt.Unchecked)
+            marks = (["geschnitten"] if done else []) + self._export_marks(job)
+            vals = [("* " if job.group.star else "") + job.group.name, c.nr, backend.fmt(c.start), backend.fmt(c.end),
+                    ("[vielleicht] " if c.optional else "") + c.comment, ", ".join(marks)]
+            t.setItem(r, 0, check)
+            for col, v in enumerate(vals, start=1):
+                it = _item(v, tip=str(job.output) if col == 6 else "")
+                if done:
+                    it.setForeground(QBrush(t.palette().placeholderText().color()))
+                t.setItem(r, col, it)
+        t.setUpdatesEnabled(True)
+        t.blockSignals(False)
+        if 0 < len(rows) <= 3000:   # bei sehr vielen Zeilen wäre das spürbar langsam
+            t.resizeColumnsToContents()
+        self._cut_rows = rows
+        self._existing_total = len(everything.jobs) - len(plan.jobs)
+        self._n_done_hidden = n_done_hidden
+        self._update_plan_label()
+
+    def _export_marks(self, job) -> list[str]:
+        """Was es zu diesem Clip schon gibt (Discord-/TikTok-Fassung)."""
+        marks = []
+        try:
+            if backend.discord_output(job).exists():
+                marks.append("Discord")
+            if tiktok_core.output_for(job.output).exists():
+                marks.append("TikTok")
+        except OSError:
+            pass
+        return marks
+
+    def selected_jobs(self) -> list:
+        """Die angehakten Clips im Tab „Schneiden“."""
+        t = self.cut_table
+        return [job for r, (job, _done) in enumerate(self._cut_rows)
+                if t.item(r, 0) is not None and t.item(r, 0).checkState() == Qt.Checked]
+
+    def _update_plan_label(self) -> None:
+        sel = self.selected_jobs()
+        again = sum(1 for r, (_j, done) in enumerate(self._cut_rows) if done
+                    and self.cut_table.item(r, 0).checkState() == Qt.Checked)
+        txt = f"{len(sel)} Clips zu schneiden"
+        if again:
+            txt += f" (davon {again} noch einmal)"
+        if self._existing_total:
+            txt += f", {self._existing_total} schon vorhanden"
+            txt += (" (ausgeblendet)" if self._n_done_hidden else " (ohne Haken werden sie übersprungen)")
+        if self._plan_skipped:
+            txt += f". Ausgelassen: {len(self._plan_skipped)} (Details im Protokoll beim Start)"
         self.plan_lbl.setText(txt + ".")
-        self.cut_btn.setEnabled(bool(plan.jobs) and self.cut_worker is None)
+        self.cut_btn.setEnabled(bool(sel) and self.cut_worker is None)
+
+    def _cut_item_changed(self, it) -> None:
+        if it.column() != 0 or not (0 <= it.row() < len(self._cut_rows)):
+            return
+        job, _done = self._cut_rows[it.row()]
+        self._cut_choice[self._cut_key(job)] = it.checkState() == Qt.Checked
+        self._update_plan_label()
+
+    def set_cut_selection(self, what: str) -> None:
+        """„alle“, „keine“ oder „neu“ (nur noch nicht geschnittene) anhaken."""
+        self._cut_choice = {}
+        if what in ("alle", "keine"):
+            for job, _done in self._cut_rows:
+                self._cut_choice[self._cut_key(job)] = what == "alle"
+        self._update_plan()
+
+    def cut_only(self, picks: list) -> int:
+        """Nur diese Clips (Gruppe, Clip) zum Schneiden auswählen und Tab „Schneiden“ zeigen."""
+        want = {id(c) for _g, c in picks}
+        opts = self.cut_options()
+        everything = backend.plan_cuts(self.assignments, backend.CutOptions(**{**opts.__dict__, "overwrite": True}))
+        self._cut_choice = {self._cut_key(j): id(j.clip) in want for j in everything.jobs}
+        self._update_plan()
+        n = len(self.selected_jobs())
+        self.tabs.setCurrentIndex(4)
+        if n < len(picks):
+            self.statusBar().showMessage(f"{len(picks) - n} der gewählten Clips lassen sich nicht schneiden "
+                                         "(ungültig, aussortiert, Stern oder kein Video) – siehe Hinweis unten.")
+        else:
+            self.statusBar().showMessage(f"{n} Clip(s) ausgewählt. Mit „Schneiden starten“ los.")
+        return n
+
+    def cut_selected_from_table(self) -> None:
+        picks = self._selected_clips()
+        if not picks:
+            self.statusBar().showMessage("Bitte erst einen oder mehrere Clips in der Tabelle auswählen.")
+            return
+        self.cut_only(picks)
+
+    def clips_folder(self) -> Path | None:
+        """Ordner der (zuletzt) geschnittenen Clips, für „Ordner öffnen“."""
+        last = getattr(self, "_last_cut_folder", None)
+        if last is not None and last.is_dir():
+            return last
+        jobs = self.selected_jobs() or [j for j, _d in self._cut_rows]
+        for j in jobs:
+            folder = j.folder or j.output.parent
+            if folder.is_dir():
+                return folder
+            if folder.parent.is_dir():
+                return folder.parent
+        out = self.out_dir.text().strip()
+        return Path(out) if out and Path(out).is_dir() else None
+
+    def ask_recut(self, n: int) -> str | None:
+        """Schon geschnittene Clips erneut schneiden: "overwrite", "version" oder None (abbrechen)."""
+        box = QMessageBox(QMessageBox.Question, "Schon geschnitten",
+                          f"{n} der ausgewählten Clips gibt es schon. Was soll mit ihnen passieren?\n\n"
+                          "• Überschreiben: die alte Datei wird ersetzt.\n"
+                          "• Als neue Fassung: die alte bleibt, die neue bekommt „_fassung2“ (3, 4 …) im Namen, "
+                          "z. B. um beide Keyframe-Einstellungen zu vergleichen.", parent=self)
+        ow = box.addButton("Überschreiben", QMessageBox.AcceptRole)
+        ver = box.addButton("Als neue Fassung", QMessageBox.AcceptRole)
+        box.addButton("Abbrechen", QMessageBox.RejectRole)
+        box.setDefaultButton(ver)
+        box.exec()
+        return "overwrite" if box.clickedButton() is ow else "version" if box.clickedButton() is ver else None
+
+    @staticmethod
+    def _new_version(job):
+        """Gleicher Auftrag mit freiem Namen ``<Clip>_fassung2`` (3, 4 …) daneben."""
+        import dataclasses
+        out = job.output
+        n = 2
+        while (cand := out.with_name(f"{out.stem}_fassung{n}{out.suffix}")).exists():
+            n += 1
+        return dataclasses.replace(job, output=cand)
 
     def start_cut(self) -> None:
-        plan = self.current_plan()
-        if not plan.jobs:
+        self._update_plan()
+        jobs = self.selected_jobs()
+        if not jobs:
             return
-        problems = backend.preflight(plan.jobs)
+        done_ids = {id(j.clip) for j, d in self._cut_rows if d}
+        again = [j for j in jobs if id(j.clip) in done_ids]
+        overwrite = False
+        if again:
+            how = self.ask_recut(len(again))
+            if how is None:
+                return
+            if how == "version":
+                again_ids = {id(j) for j in again}
+                jobs = [self._new_version(j) if id(j) in again_ids else j for j in jobs]
+            else:
+                overwrite = True
+        problems = backend.preflight(jobs)
         if problems and QMessageBox.warning(
                 self, "Vor dem Schneiden",
                 "Beim Prüfen der Zielordner ist aufgefallen:\n\n• " + "\n• ".join(problems)
                 + "\n\nTrotzdem starten?", QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
         self.log.clear()
-        for s in plan.skipped:
+        for s in self._plan_skipped:
             self.log.appendPlainText("ausgelassen: " + s)
-        self.progress.setRange(0, len(plan.jobs))
+        self.progress.setRange(0, len(jobs))
         self.progress.setValue(0)
-        self._existing = plan.existing
-        self._discord_after = list(plan.jobs) if self.opt_discord.isChecked() else []
-        self.cut_worker = w = CutWorker(plan.jobs, self.cut_options())
+        self._existing = 0 if again else self._existing_total
+        self._cut_choice = {}   # nach dem Lauf wieder Standard: nur Neues angehakt
+        self._discord_after = list(jobs) if self.opt_discord.isChecked() else []
+        first = jobs[0]
+        self._last_cut_folder = first.folder or first.output.parent
+        opts = self.cut_options()
+        opts.overwrite = overwrite
+        self.cut_worker = w = CutWorker(jobs, opts)
         w.progress.connect(self._cut_progress)
         w.jobDone.connect(self._cut_job_done)
         w.finished.connect(self._cut_finished)
@@ -1317,6 +1528,8 @@ class MainWindow(QMainWindow):
             self._start_discord(jobs, [], open_folder=False)
             return
         self._update_plan()
+        if counts["neu"]:
+            folders.ask_open_folder(self, "Schneiden fertig", summary, self.clips_folder())
 
     # =================================================================== Discord-Export
     def _clip_table_menu(self, pos) -> None:
@@ -1326,6 +1539,8 @@ class MainWindow(QMainWindow):
         n = len(self._selected_clips())
         act = menu.addAction("Für Discord exportieren" + (f" ({n} Clips)" if n > 1 else ""))
         act.triggered.connect(self.export_selected_discord)
+        menu.addAction("Nur diese Clips schneiden …" if n > 1 else "Nur diesen Clip schneiden …"
+                       ).triggered.connect(self.cut_selected_from_table)
         menu.addAction("Für TikTok / Shorts bearbeiten …").triggered.connect(self.tiktok_selected)
         menu.addAction("Im Player zeigen").triggered.connect(self.show_selected_in_player)
         menu.addAction("Zeile bearbeiten …").triggered.connect(self.edit_selected_line)
@@ -1441,16 +1656,15 @@ class MainWindow(QMainWindow):
         self.log.appendPlainText(summary)
         self.statusBar().showMessage(summary)
         self.discord_open_btn.setEnabled(self._discord_folder is not None and self._discord_folder.exists())
-        if ok and getattr(self, "_discord_open", False):
-            self._open_discord_folder()
         self._update_plan()
+        if ok and getattr(self, "_discord_open", False):
+            folders.ask_open_folder(self, "Discord-Export fertig", summary, self._discord_folder)
+        elif ok:
+            folders.ask_open_folder(self, "Schneiden fertig", "Clips geschnitten und für Discord komprimiert.\n"
+                                    + summary, self.clips_folder())
 
     def _open_discord_folder(self) -> None:
-        if self._discord_folder is None or not self._discord_folder.exists():
-            return
-        if os.environ.get("QT_QPA_PLATFORM") == "offscreen":  # Tests: keinen Explorer öffnen
-            return
-        QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._discord_folder)))
+        folders.open_folder(self._discord_folder)
 
     # =================================================================== Updates
     def _build_update_ui(self) -> None:
@@ -1479,6 +1693,11 @@ class MainWindow(QMainWindow):
         act.triggered.connect(lambda: self.check_updates(manual=True))
         menu.addAction(act)
         menu.addSeparator()
+        act = QAction("Tastenkürzel …", self)
+        act.setShortcut(QKeySequence("F1"))
+        act.triggered.connect(self.show_hotkeys)
+        menu.addAction(act)
+        self.hotkeys_action = act
         act = QAction("Bedienungsanleitung", self)
         act.triggered.connect(lambda: QDesktopServices.openUrl(QUrl(backend.WIKI_URL)))
         menu.addAction(act)
@@ -1488,6 +1707,11 @@ class MainWindow(QMainWindow):
         if update_check.enabled():
             self.check_updates(manual=False)
         self._report_previous_update()
+
+    def show_hotkeys(self) -> hotkeys.HotkeyDialog:
+        dlg = hotkeys.HotkeyDialog(self)
+        dlg.show()
+        return dlg
 
     def _report_previous_update(self) -> None:
         res = selfupdate.pending_result()
@@ -1771,6 +1995,13 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentIndex(0)
         session.clear()
         self.statusBar().showMessage("Neue Sitzung. Videos und Notizen hinzufügen.")
+
+    def vegas_original_clicked(self) -> None:
+        paths = self.write_vegas("original")
+        if paths:
+            folders.ask_open_folder(self, "VEGAS-Liste fertig",
+                                    f"{len(paths)} VEGAS-Importliste(n) angelegt. In VEGAS: Datei > Importieren > "
+                                    "EDL-Textdatei.", paths[0].parent)
 
     def write_vegas(self, mode: str) -> list[Path]:
         try:
