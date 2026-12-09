@@ -5,6 +5,11 @@ automatisch als Release-Notiz auf GitHub übernommen. Bitte beim Erhöhen der
 Version in `pyproject.toml` hier einen Abschnitt ergänzen (für Nutzer verständlich,
 auf Deutsch). Fehlt er, erzeugt CI die Notiz aus den Commit-Titeln.
 
+Der Abschnitt geht auch (gekürzt) als Nachricht in den Discord. Darum jeden Punkt so
+schreiben, dass schon der **erste Satz** sagt, was neu oder anders ist und, wo nötig, kurz
+wie es geht oder wo man es findet (z. B. „Im Player mit Strg+E …“). Wird die Nachricht zu
+lang, bleibt von jedem Punkt nur der erste Satz übrig.
+
 ## 0.8.0
 
 **Neu**
