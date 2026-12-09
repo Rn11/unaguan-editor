@@ -19,6 +19,9 @@ cs2clipper = "cs2clipper.__main__:main"
 [tool.setuptools.packages.find]
 include = ["cs2clipper*"]
 
+[tool.setuptools.package-data]
+cs2clipper = ["assets/fonts/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 faulthandler_timeout = 120

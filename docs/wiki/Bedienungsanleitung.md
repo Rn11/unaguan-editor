@@ -259,6 +259,39 @@ Discord erlaubt ohne Nitro Dateien bis **20 MB**. Die App kann Clips zusätzlich
 
 Die App rechnet aus Länge und Zielgröße die Bitrate aus und wählt passend dazu die Auflösung: ein kurzer Clip bleibt in voller Auflösung mit 60 fps, längere werden auf 720p oder kleiner verkleinert, weil das bei wenig Bitrate besser aussieht als verwaschenes 1080p. Mehrere Tonspuren (z. B. Spiel und Mikro getrennt aus OBS) werden zusammengemischt, weil Discord nur eine abspielt. Bei 20 MB: bis etwa 40 s volle Auflösung, bis gut 1 Minute 720p mit 60 fps, danach kleiner; höchstens etwa 11 Minuten. Ist ein Clip zu lang, steht das mit der Höchstlänge im Protokoll.
 
+### Clips für TikTok, YouTube Shorts und Reels (Hochformat)
+
+Gameplay ist im Querformat (16:9), aufs Handy gehört Hochformat (9:16). Der TikTok-Editor macht daraus ein Hochformat-Video mit bunten Untertiteln, wie man sie von TikTok und CapCut kennt.
+
+- **Öffnen:** Im Tab **Timestamps** einen Clip markieren und **Für TikTok …** klicken (oder Rechtsklick → **Für TikTok / Shorts bearbeiten …**). Im **Player** gibt es den Knopf **Für TikTok …** für den rechts ausgewählten Clip. Vorher schneiden ist nicht nötig.
+- **Vorschau:** Links siehst du genau das Bild, das später exportiert wird. Mit dem Regler **Stelle** springst du im Clip herum.
+
+![TikTok-Editor: Bildausschnitt](images/09_tiktok_ausschnitt.png)
+
+**Reiter Bildausschnitt**
+- **Zoom** stufenlos: ganz links das ganze Bild mit Balken oben und unten, in der Mitte (Standard) füllt das Bild die Höhe und wird links und rechts abgeschnitten, weiter rechts zoomst du noch näher heran. Die Knöpfe darunter springen auf übliche Werte.
+- **Waagerecht / Senkrecht** verschiebt den Ausschnitt (z. B. nach links, wenn das Fadenkreuz-Geschehen links ist) bzw. das Bild zwischen den Balken.
+- **Balken-Hintergrund:** schwarz, eigene Farbe oder das unscharfe Video (sieht auf TikTok oft schöner aus).
+
+![TikTok-Editor: Untertitel](images/10_tiktok_untertitel.png)
+
+**Reiter Untertitel**
+- **Untertitel erzeugen:** Die App hört sich den Clip an und schreibt mit, Wort für Wort mit Zeiten. Das läuft komplett auf deinem PC, nichts wird hochgeladen. Beim ersten Mal lädt sie einmalig die Spracherkennung herunter (Modell **Genau** ca. 580 MB, **Schnell** ca. 195 MB) und fragt vorher. Danach geht es offline. Dauer: meist weniger als eine Minute pro Clip.
+- **Mit Online-KI (Gemini, ChatGPT):** Wenn Whisper zu langsam ist oder zu viele Fehler macht. **1. Ton als MP3 speichern** legt den Ton des Clips als kleine MP3 in den tiktok-Ordner und öffnet ihn. **2. Auftrag (Prompt) kopieren** kopiert die Anweisung für die KI. Im Browser (am besten Gemini) die MP3 in den Chat ziehen, den Auftrag mit Strg+V einfügen und abschicken. Die komplette Antwort in das Feld **3.** einfügen und **4. Übernehmen** klicken. Achtung: Der Ton landet dabei beim KI-Anbieter.
+- **Was ist Whisper?** Beim ersten Öffnen des Reiters erklärt die App einmal den Unterschied zwischen lokal und online. Der Knopf **?** zeigt die Erklärung wieder.
+- **SRT/VTT importieren:** Wenn du schon Untertitel hast (z. B. aus CapCut). Passt die Datei zur ganzen Aufnahme, nimmt die App nur den Teil des Clips.
+- **Korrigieren:** Doppelklick auf eine Zeile in der Liste und Text ändern. Bleibt die Wortzahl gleich, behalten die Wörter ihre genauen Zeiten. **Zeile löschen** entfernt eine Einblendung.
+- Der Haken **Untertitel einblenden** schaltet sie für den Export an oder aus.
+
+![TikTok-Editor: Stil](images/11_tiktok_stil.png)
+
+**Reiter Stil**
+- **Vorlage:** Gelb-Pop (Standard), Neon-Grün, Hormozi, TikTok-Farben, Kasten, Comic, Ein Wort, Karaoke, Schlicht.
+- Alles ist einzeln einstellbar: Schrift, Größe, GROSSBUCHSTABEN, Art der Hervorhebung (aktuelles Wort farbig und größer, nur farbig, Karaoke, nur ein Wort, keine), Wörter pro Einblendung, Farben, Kontur, Schatten, Kasten und Position. Sobald du etwas änderst, steht die Vorlage auf „Eigener Stil“.
+- Tipp: Bei TikTok liegen unten Name und Beschreibung und rechts die Knöpfe. Untertitel daher ins untere Drittel, aber nicht ganz nach unten.
+
+**Exportieren:** **Als Hochformat-Video exportieren**. Ergebnis: `clips/<Video>/tiktok/<Clipname>.mp4` (1080x1920, H.264, Tonspuren zusammengemischt) und daneben `<Clipname>.srt`. Die Einstellungen merkt sich die App für den nächsten Clip.
+
 ### Clips in VEGAS Pro importieren
 
 Mit dem Haken **VEGAS-Importliste je Video anlegen** (Standard: an) legt die App nach dem Schneiden in jeden Clip-Ordner eine Liste:

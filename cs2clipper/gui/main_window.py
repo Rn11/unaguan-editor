@@ -116,6 +116,7 @@ class MainWindow(QMainWindow):
         self.player.reviewRequested.connect(self.review)
         self.player.undoRequested.connect(self.undo_edit)
         self.player.discordRequested.connect(self.export_player_discord)
+        self.player.tiktokRequested.connect(self.tiktok_player)
         self.tabs.currentChanged.connect(self._tab_changed)
         self.setAcceptDrops(True)
         self.statusBar().showMessage("Videos und Notizen hinzufügen (oder ins Fenster ziehen), dann „Einlesen“.")
@@ -309,6 +310,10 @@ class MainWindow(QMainWindow):
         self.discord_btn.setToolTip("Ausgewählte Clips zusätzlich komprimiert exportieren (Ordner „discord“, "
                                     "Größe unter „Schneiden“ einstellbar). Auch per Rechtsklick.")
         self.discord_btn.clicked.connect(self.export_selected_discord)
+        self.tiktok_btn = QPushButton("Für TikTok …")
+        self.tiktok_btn.setToolTip("Ausgewählten Clip im Hochformat (9:16) mit bunten Untertiteln für TikTok, "
+                                   "YouTube Shorts oder Reels aufbereiten. Auch per Rechtsklick.")
+        self.tiktok_btn.clicked.connect(self.tiktok_selected)
         self.clip_table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.clip_table.customContextMenuRequested.connect(self._clip_table_menu)
         self.save_btn = QPushButton("Korrekturen in Notizdatei speichern (mit Sicherungskopie)")
@@ -321,6 +326,7 @@ class MainWindow(QMainWindow):
         row = QHBoxLayout()
         row.addWidget(self.summary, 1)
         row.addWidget(self.discord_btn)
+        row.addWidget(self.tiktok_btn)
         row.addWidget(self.only_loaded)
         row.addWidget(self.only_new)
         row.addWidget(self.seen_btn)
@@ -1320,6 +1326,7 @@ class MainWindow(QMainWindow):
         n = len(self._selected_clips())
         act = menu.addAction("Für Discord exportieren" + (f" ({n} Clips)" if n > 1 else ""))
         act.triggered.connect(self.export_selected_discord)
+        menu.addAction("Für TikTok / Shorts bearbeiten …").triggered.connect(self.tiktok_selected)
         menu.addAction("Im Player zeigen").triggered.connect(self.show_selected_in_player)
         menu.addAction("Zeile bearbeiten …").triggered.connect(self.edit_selected_line)
         menu.popup(self.clip_table.viewport().mapToGlobal(pos))
@@ -1349,6 +1356,37 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Bitte erst rechts einen Clip auswählen.")
             return
         self.export_discord([(self.player.group, clip)])
+
+    # =================================================================== TikTok
+    def tiktok_selected(self) -> None:
+        picks = self._selected_clips()
+        if not picks:
+            self.statusBar().showMessage("Bitte erst einen Clip in der Tabelle auswählen.")
+            return
+        self.open_tiktok(picks[0])
+
+    def tiktok_player(self) -> None:
+        clip = self.player.selected_clip()
+        if clip is None or self.player.group is None:
+            self.statusBar().showMessage("Bitte erst rechts einen Clip auswählen.")
+            return
+        self.open_tiktok((self.player.group, clip))
+
+    def open_tiktok(self, pick) -> object | None:
+        """TikTok-Editor für einen Clip öffnen (direkt aus der Aufnahme, Ordner „tiktok“)."""
+        from .tiktok_editor import TikTokEditor
+        jobs, skipped = backend.discord_jobs(self.assignments, [pick], self.cut_options())
+        if not jobs:
+            self.statusBar().showMessage("Geht nicht: " + ("; ".join(skipped) or "kein Clip"))
+            return None
+        try:
+            ed = TikTokEditor(jobs[0], self)
+        except Exception as e:  # noqa: BLE001 - z. B. ffmpeg fehlt, Video kaputt
+            QMessageBox.warning(self, "TikTok", f"Der Clip kann nicht geöffnet werden: {e}")
+            return None
+        self._tiktok_editors = [e for e in getattr(self, "_tiktok_editors", []) if e.isVisible()] + [ed]
+        ed.show()
+        return ed
 
     def export_discord(self, picks: list) -> bool:
         """Einzelne Clips komprimiert exportieren (direkt aus der Aufnahme, Ordner „discord“)."""

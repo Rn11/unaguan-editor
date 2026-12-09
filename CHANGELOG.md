@@ -10,6 +10,28 @@ schreiben, dass schon der **erste Satz** sagt, was neu oder anders ist und, wo n
 wie es geht oder wo man es findet (z. B. „Im Player mit Strg+E …“). Wird die Nachricht zu
 lang, bleibt von jedem Punkt nur der erste Satz übrig.
 
+## 0.9.0
+
+**Neu**
+- **Clips für TikTok, YouTube Shorts und Reels:** Im Tab Timestamps einen Clip markieren und
+  **Für TikTok …** klicken (auch per Rechtsklick oder im Player). Es öffnet sich ein Editor mit
+  Live-Vorschau im Hochformat 9:16, der Export landet in `clips/<Video>/tiktok/`.
+- **Zuschneiden oder Balken, stufenlos:** Standard ist Zuschneiden (das Bild füllt die Handy-Höhe).
+  Mit dem Zoom-Regler geht es stufenlos bis zum ganzen Bild mit Balken oder weiter hinein, dazu
+  Ausschnitt nach links/rechts und oben/unten verschieben. Balken schwarz, in eigener Farbe oder als
+  unscharfes Video.
+- **Bunte Untertitel wie bei TikTok/CapCut:** 9 Vorlagen (z. B. Gelb-Pop, Neon-Grün, Hormozi, Kasten,
+  Comic, Ein Wort, Karaoke). Das gerade gesprochene Wort leuchtet farbig auf. Schrift, Größe, Farben,
+  Kontur, Schatten, Kasten, Wörter pro Einblendung und Position sind frei einstellbar.
+- **Untertitel automatisch erzeugen:** Knopf **Untertitel erzeugen** im Reiter Untertitel. Die
+  Spracherkennung (whisper.cpp) läuft lokal auf dem PC, nichts wird hochgeladen. Beim ersten Mal lädt
+  die App einmalig ca. 580 MB herunter. Fehler korrigiert man per Doppelklick in der Liste.
+- **Untertitel mit Online-KI:** Ist der PC zu langsam oder Whisper zu ungenau, speichert die App den Ton
+  als MP3 und kopiert einen fertigen Auftrag für Gemini oder ChatGPT. Die SRT-Antwort einfach einfügen.
+  Beim ersten Mal erklärt die App kurz den Unterschied (Knopf „?“ zeigt es wieder).
+- Alternativ eine fertige SRT- oder VTT-Datei importieren. Neben dem Video wird immer auch eine
+  `.srt` gespeichert.
+
 ## 0.8.0
 
 **Neu**

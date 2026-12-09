@@ -56,7 +56,9 @@ jobs:
         run: |
           $p = Start-Process -FilePath dist\CS2Clipper\CS2Clipper.exe -ArgumentList "--selftest" -Wait -PassThru
           Get-Content dist\CS2Clipper\selftest.log
+          $kein_ass = Select-String -Path dist\CS2Clipper\selftest.log -Pattern "kein ffmpeg-Filter ass" -Quiet
           Remove-Item dist\CS2Clipper\selftest.log
+          if ($kein_ass) { throw "Mitgeliefertes ffmpeg kann keine Untertitel (libass fehlt)" }
           if ($p.ExitCode -ne 0) { throw "Selftest fehlgeschlagen (Exit $($p.ExitCode))" }
       - name: ZIP packen
         run: Compress-Archive -Path dist\CS2Clipper -DestinationPath "dist\CS2Clipper-${{ steps.ver.outputs.version }}-win64.zip"
