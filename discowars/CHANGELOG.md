@@ -1,15 +1,18 @@
 # Änderungen – DiscoWars Overlay-Editor
 
+Jeder Abschnitt `## <Version>` wird Release-Notiz und (gekürzt) Discord-Nachricht. Erster Satz
+jedes Punkts: was neu ist und kurz, wie es geht.
+
 ## 0.2.0
 
 KI-Vorgaben und ein Editor zum Nachbearbeiten – mit oder ganz ohne KI.
 
-- **Text-Editor** (neuer Reiter, Strg+Umschalt+T): die ganze Folge als Text, eine Zeile pro Ereignis (`1:07,8  punkte 2 Sven 7`), dazu Titel, Personen, Produktanzahl und Stil als Kopfzeilen. Gültige Änderungen landen live in Vorschau und Tabelle, Fehler stehen mit Zeilennummer darunter. Strg+T setzt die Abspielposition ein, Doppelklick springt zur Stelle, alles mit Rückgängig
-- **Zeitleiste:** Ereignismarken mit der Maus verschieben (Umschalt = nur springen)
-- **KI-Auftrag erstellen** (KI-Menü): die KI bekommt das Transkript oder das Video selbst (z. B. Gemini), eigenen Kontext zur Folge und auf Wunsch die bisherige Liste zum Prüfen und Ergänzen
-- KI-Antworten als **JSON, XML oder Text** – das Format wird erkannt, Erklärtext drumherum stört nicht. Die KI kann auch Titel, Personen, Produktanzahl und Stil vorgeben und je Ereignis Sicherheit und Begründung nennen; im Prüfdialog einzeln abhaken
-- *Kopieren als* Text, JSON oder XML, z. B. zum Weitergeben oder für die KI
-- Die Einstellungen des KI-Auftrags (Kontext, Quelle, Format) werden im Projekt gespeichert
+- **Text-Editor:** Reiter „Text-Editor“ (Strg+Umschalt+T) zeigt die ganze Folge als Text, eine Zeile pro Ereignis wie `1:07,8 punkte 2 Sven 7` – einfach tippen, die Vorschau ändert sich live. Titel, Personen, Produktanzahl und Stil stehen als Kopfzeilen darüber, Fehler mit Zeilennummer darunter; Strg+T setzt die Abspielposition ein, Doppelklick springt zur Stelle, alles mit Rückgängig.
+- **Zeitleiste:** Ereignismarke mit der Maus packen und ziehen verschiebt das Ereignis. Mit Umschalt wird nur gesprungen.
+- **KI-Auftrag:** *KI › KI-Auftrag erstellen* kopiert einen fertigen Auftrag für ChatGPT, Claude oder Gemini – wahlweise mit Transkript oder fürs Video selbst (z. B. in Gemini hochladen). Dazu eigener Kontext zur Folge und auf Wunsch die bisherige Liste zum Prüfen und Ergänzen.
+- **KI-Antwort einfügen:** *KI › KI-Antwort einfügen* versteht JSON, XML oder Text, auch mit Erklärtext drumherum. Die KI kann Titel, Personen, Produktanzahl und Stil mitliefern und je Ereignis Sicherheit und Begründung nennen; im Prüfdialog einzeln abhaken.
+- **Kopieren als:** Im Text-Editor legt *Kopieren als* die Liste als Text, JSON oder XML in die Zwischenablage, z. B. zum Weitergeben.
+- Die Einstellungen des KI-Auftrags (Kontext, Quelle, Format) werden im Projekt gespeichert.
 
 ## 0.1.0
 
