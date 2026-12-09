@@ -1,0 +1,137 @@
+# DiscoWars Overlay-Editor – Bedienungsanleitung
+
+Der DiscoWars Overlay-Editor erzeugt die Einblendungen für die Produktvergleiche der Serie **Discounter Wars** (kurz DiscoWars): die Punktetabelle, die Anzeige „Jetzt im Test“ und die Produktleiste mit der Auflösung. Du schaust dir die Folge im Editor an, drückst an den richtigen Stellen Tasten und exportierst am Ende ein Paket, das VEGAS automatisch einfügt.
+
+Das Programm ist ein Schwester-Tool zum CS2 Clipper. Es hat eigene Releases (Tags `discowars-v…`) und ist mit dem CS2 Clipper nicht verbunden.
+
+![Editor-Übersicht](images/discowars/00_editor_uebersicht.png)
+
+**Inhalt**
+
+1. [Was der Editor macht](#1-was-der-editor-macht)
+2. [Installation](#2-installation)
+3. [Eine Folge in sechs Schritten](#3-eine-folge-in-sechs-schritten)
+4. [Erfassen: Tasten und Wege](#4-erfassen-tasten-und-wege)
+5. [Stile](#5-stile)
+6. [Vorlagen](#6-vorlagen)
+7. [Export für VEGAS](#7-export-für-vegas)
+8. [Häufige Fragen](#8-häufige-fragen)
+
+---
+
+## 1. Was der Editor macht
+
+Pro Folge entsteht nur eine kleine **Ereignisliste**: wann ein Produkt im Test ist, wer wie viele Punkte gibt, wann die Verkostung endet und welche Marke sich hinter einer Nummer verbirgt. Alles andere rechnet das Programm selbst aus: Rangfolge, Summen, Animationen und wann welche Einblendung erscheint. Die Gestaltung ist fest eingebaut. Gleiche Ereignisliste ergibt immer genau die gleichen Bilder.
+
+Eine künstliche Intelligenz zeichnet also keine Bilder und „versteht“ die Folge nicht. Sie ist höchstens eine optionale Hilfe beim Erfassen (siehe Abschnitt 4).
+
+## 2. Installation
+
+1. Auf der Release-Seite des Repositorys den Eintrag mit dem Tag `discowars-v…` öffnen, zum Beispiel `discowars-v0.1.0`.
+2. `DiscoWars-Setup-<Version>.exe` herunterladen und ausführen. Das Setup enthält ffmpeg.
+3. Im Startmenü die Verknüpfung **DiscoWars Overlay-Editor** starten.
+
+Alternativ gibt es `DiscoWars-<Version>-win64.zip` für einen Ordner ohne Installation. Die Prüfsummen stehen in `SHA256SUMS.txt`.
+
+## 3. Eine Folge in sechs Schritten
+
+1. **Video laden:** *Datei › Video wählen…* oder das Video direkt in das Fenster ziehen. Ohne Video geht es auch. Dann läuft die Zeitleiste über einen grauen Hintergrund.
+2. **Einstellungen:** Im Reiter *Einstellungen* stellst du Titel, Personen (links und rechts), die Anzahl der Produkte und den Stil ein.
+3. **Erfassen:** Video abspielen und die Ereignisse eintragen (Abschnitt 4).
+4. **Prüfliste:** Unten rechts muss *Alles in Ordnung* stehen. Ein Klick auf eine Warnung springt zur Stelle, an der etwas fehlt.
+5. **Speichern:** *Datei › Speichern* legt eine `.punkte.json` an.
+6. **Exportieren:** *Export › Overlay-Paket…* wählt einen Ordner. Zur Kontrolle vorher *Export › Kontrollvideo…* nutzen.
+
+Ist das Video nur ein Ausschnitt der Folge oder beginnt später, passt *Bearbeiten › Alle Zeiten verschieben…* alle Zeiten auf einmal an, zum Beispiel mit `-4:15`.
+
+![Editor mit geladener Folge](images/discowars/01_editor_live.png)
+
+Im Bild oben steht die Vorschau bei 2:40. Links oben läuft gerade die Anzeige „Jetzt im Test“ für Nr. 4, rechts unten sieht man die Punktetabelle. In der Ereignisliste rechts stehen alle erfassten Ereignisse mit Zeit, Typ, Person, Punkten und Zitat.
+
+## 4. Erfassen: Tasten und Wege
+
+Du kannst die Ereignisse auf drei Wegen erfassen. Alle landen in derselben Ereignisliste, und du kannst sie mischen.
+
+### 4.1 Von Hand mit der Tastatur (empfohlen)
+
+Klicke einmal in die Vorschau, damit das Fenster den Fokus hat. Die Tasten wirken auch, wenn eine Tabelle markiert ist. Nicht wirken sie beim Tippen in einer Zelle oder einem Eingabefeld.
+
+| Taste | Wirkung |
+|---|---|
+| Leertaste | Abspielen / Pause |
+| ← / → | 5 s zurück / vor (mit Umschalt: 1 s). `,` und `.` springen um ein Bild |
+| **N** | „Jetzt im Test“: nächstes Produkt |
+| **Q** + Ziffer | Punkte für die Person links (0 = 10). Danach `+` oder `,` für einen halben Punkt |
+| **P** + Ziffer | Punkte für die Person rechts. Bei mehr als zwei Personen F1 bis F4 + Ziffer |
+| **E** | Ende der Verkostung |
+| **A** | Auflösung: Markenname eingeben |
+| **T** | Endstand-Einblendung |
+| Strg+Z / Strg+Y | Rückgängig / Wiederholen |
+| Entf | markiertes Ereignis löschen |
+| Doppelklick in der Tabelle | 1 s vor das Ereignis springen |
+
+Korrigiert jemand seine Wertung, drückst du einfach noch einmal die Punkte. Die spätere Eingabe gilt.
+
+Eine Folge braucht so etwa 30 Tastendrücke. Mit doppelter Abspielgeschwindigkeit und Sprüngen mit → dauert das ungefähr 10 bis 15 Minuten. Wenn eine Zeit daneben liegt, passt du sie in der Tabelle an.
+
+### 4.2 Aus dem Transkript (nur feste Regeln, ohne KI)
+
+Über *Transkript › Transkript importieren…* lädst du eine Textdatei mit Zeitstempeln (Whisper-JSON, SRT, VTT oder TXT). Der Editor erkennt Formulierungen wie „ich gebe dem eine Sieben“, „bin da bei einer 6“, „Nummer 3“ oder „Nummer eins ist Aldi“ und schlägt Ereignisse vor. Jeder Vorschlag zeigt, welche Formulierung erkannt wurde. Du hakst ab, was stimmt, und ordnest bei Bedarf die Person zu.
+
+Der Editor erkennt die Personen nicht über die Stimme. Die Zuordnung machst du im Vorschlagsdialog. Ein fertiges Transkript kommt zum Beispiel aus Whisper, VEGAS, Premiere oder YouTube-Untertiteln. Transkribieren kann der Editor selbst nur, wenn `faster-whisper` installiert ist. Das ist im Setup nicht enthalten.
+
+### 4.3 Mit einer KI-Antwort (optional)
+
+Im Menü *KI › Prompt für KI kopieren* landet ein fertiger Prompt mit Format-Beschreibung und Transkript in der Zwischenablage. Füge ihn in einen Chat-Dienst ein, zum Beispiel ChatGPT, Claude oder Gemini. Die Antwort, eine JSON-Liste, fügst du über *KI › KI-Antwort einfügen…* wieder ein. Prüfe sie und übernimm sie dann.
+
+Die KI liefert nur die Daten, also wer wann wie viele Punkte gibt. Gestaltung und Rendern bleiben im Programm. Du brauchst dafür einen Chat, aber keinen API-Schlüssel.
+
+## 5. Stile
+
+Der Editor hat zehn Stile. Jeder hat eigene Regler für Größe, Position und Farbe. Titel, Personennamen, Produktanzahl und welche Ebenen sichtbar sind, stellst du unabhängig vom Stil ein. Die Vorschau zeigt jede Änderung sofort über dem Video. Die Schriften sind eingebaut, deshalb sieht das Ergebnis auf jedem PC gleich aus.
+
+![Auswahl der Stile](images/discowars/03_stile.png)
+
+Das Bild zeigt je einen Stil bei Nr. 4 im Test, jeweils auf schwarzem Hintergrund, weil die Overlays transparent sind. Die Reihenfolge entspricht der Reihenfolge im Programm.
+
+Der aktuell genutzte Stil ist **Kreidetafel**. Dazu gehört dieses Bild, das bei 2:40 entsteht:
+
+![Kreidetafel-Overlay](images/discowars/02_overlay_kreidetafel.png)
+
+## 6. Vorlagen
+
+Eine Vorlage speichert den Look einer Sendung: Stil mit allen Einstellungen, Titel, Personen, Produktanzahl, Beschriftung, Ebenen, Dauer der Tabelle, Bildrate und Auflösung. **Nicht** gespeichert werden Ereignisse und Video.
+
+- *Einstellungen › Vorlage › Speichern unter…* sichert die aktuellen Einstellungen unter einem Namen.
+- Vorlage in der Liste wählen und **Anwenden**. Die Einstellungen werden übernommen, die Ereignisse bleiben. Strg+Z macht das Anwenden rückgängig.
+- **Als Standard** legt fest, welche Vorlage *Datei › Neu* und den Programmstart bestimmt. Mit „Werkseinstellung“ kommst du zum Auslieferungszustand zurück.
+- Zum Weitergeben nutzt du *Datei › Vorlage exportieren…*. Der Empfänger lädt die `*.vorlage.json` mit *Datei › Vorlage importieren…*.
+
+Eigene Vorlagen liegen unter `%APPDATA%\DiscoWars\vorlagen`. Die Standard-Vorlage heißt `standard.vorlage.json`.
+
+## 7. Export für VEGAS
+
+*Export › Overlay-Paket…* schreibt einen Ordner mit:
+
+- `tabelle/`, `jetzt_im_test/` und `produktleiste/`: transparente PNG-Dateien mit 1920×1080. Ruhige Strecken sind ein Bild mit Dauer, Animationen sind PNG-Folgen.
+- `platzierung.csv`: Ebene, Startzeit, Dauer und Datei.
+- `Overlays_einfuegen.cs`: das VEGAS-Skript, das drei Spuren anlegt und alles platziert.
+- `ANLEITUNG.txt`.
+
+Zum Einfügen in VEGAS setzt du den Cursor an den Videostart und wählst *Extras › Skripterstellung › Skript ausführen…*. Dann nimmst du `Overlays_einfuegen.cs` und danach `platzierung.csv`.
+
+**Wichtig:** Das VEGAS-Skript ist in VEGAS Pro 20 noch nicht getestet. Vor der ersten echten Folge lohnt sich deshalb das Kontrollvideo.
+
+## 8. Häufige Fragen
+
+**Die Prüfliste zeigt Warnungen.** Meist fehlen Punkte oder eine Nummer ist doppelt. Ein Klick auf die Zeile springt zur Stelle.
+
+**Die Zeiten passen nicht zum Video.** Mit *Bearbeiten › Alle Zeiten verschieben…* verschiebst du alle Ereignisse um denselben Betrag.
+
+**Ich habe eine falsche Taste gedrückt.** Strg+Z macht es rückgängig.
+
+**Die Schriftgröße passt nicht.** Im Stil stellst du die Größe der Tabelle ein. Die Vorschau zeigt sofort, wie es aussieht.
+
+---
+
+_Stand: Version 0.1.0 (Tag `discowars-v0.1.0`). Änderungen stehen in `discowars/CHANGELOG.md` im Repository._
