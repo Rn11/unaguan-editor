@@ -1,5 +1,7 @@
 # Wiki-Vorlagen
 
-Dieser Ordner spiegelt Seiten für das GitHub-Wiki (`Rn11/unaguan-editor.wiki`). Die Wiki-Repository ist für die Claude-Sitzung nicht erreichbar, deshalb liegen die Seiten hier.
+Dieser Ordner ist die Quelle des GitHub-Wikis (`Rn11/unaguan-editor.wiki`). Jeder Push auf `main`, der hier etwas ändert, überträgt den Ordner per Workflow `wiki-sync.yml` ins Wiki. Seiten also hier bearbeiten, nicht direkt im Wiki.
 
-Zum Übernehmen ins Wiki: den Inhalt von `DiscoWars-Overlay-Editor.md`, `_Sidebar.md` und `images/discowars/` in das Wiki-Repository kopieren. `Home.md` bekommt dort einen Abschnitt „Weitere Tools“ mit dem Link `[DiscoWars Overlay-Editor](DiscoWars-Overlay-Editor)`.
+- `Home.md`, `_Sidebar.md`: Startseite und Navigation für beide Tools
+- `Bedienungsanleitung.md`, `images/`: CS2 Clipper
+- `DiscoWars-Overlay-Editor.md`, `images/discowars/`: DiscoWars Overlay-Editor
