@@ -1,0 +1,39 @@
+# CodeQL (erweitertes Setup) für Python und GitHub Actions.
+# C# wird bewusst NICHT analysiert: Das einzige C#-File (discowars/Overlays_einfuegen.cs)
+# ist ein VEGAS-Pro-Skript gegen die VEGAS-API, deren DLLs es auf GitHub-Runnern nicht gibt.
+# Ohne sie kann CodeQL die Aufrufe nicht auflösen ("Low C# analysis quality").
+# Voraussetzung: Im Repo unter Settings > Code security > CodeQL das "Default setup" ausschalten,
+# sonst lehnt GitHub die Ergebnisse dieses Workflows ab.
+name: CodeQL
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  analyze:
+    name: Analyse (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      security-events: write
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [python, actions]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:${{ matrix.language }}"
