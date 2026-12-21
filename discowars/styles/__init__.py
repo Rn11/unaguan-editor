@@ -28,6 +28,8 @@ ALIASES = {"tafel": "kreidetafel", "bon": "kassenbon", "etikett": "regaletikett"
 
 #: Stile mit Daueranimation (Lauftext, wackelnder Störer): kein Standbild-Cache.
 CONTINUOUS = set(retro.CONTINUOUS)
+#: Daueranimation in Schritten: Zeit -> Schrittnummer; gleiche Nummer = gleiches Bild (außerhalb der Animationen)
+CONTINUOUS_STEP = dict(retro.CONTINUOUS_STEP)
 
 DEFAULT_STYLE = "kreidetafel"
 

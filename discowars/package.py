@@ -8,12 +8,13 @@ auf 256 Farben (mit Alpha) reduziert. Dazu ``platzierung.csv``,
 """
 from __future__ import annotations
 
-import hashlib
+import io
 import math
 import os
 import shutil
 import subprocess
 import tempfile
+import threading
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
@@ -74,25 +75,45 @@ def layer_intervals(project: Project, start: float | None = None, end: float | N
 
 
 # ---------------------------------------------------------------- PNG schreiben
-def _save_png(img: Image.Image, path: str):
-    if img.getbbox() is not None:
-        img = img.quantize(256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE)
-    img.save(path, compress_level=6)
+class _Png:
+    """PNG-Daten eines Bildes; wird es mehrfach geschrieben (gleiche Bilder in Folge), nur einmal kodiert."""
+
+    def __init__(self, img: Image.Image):
+        self.img: Image.Image | None = img
+        self.data = b""
+        self.lock = threading.Lock()
+
+    def save(self, path: str):
+        with self.lock:
+            if self.img is not None:
+                img, buf = self.img, io.BytesIO()
+                if img.getbbox() is not None:
+                    img = img.quantize(256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE)
+                img.save(buf, "PNG", compress_level=6)
+                self.data, self.img = buf.getvalue(), None
+        Path(path).write_bytes(self.data)
+
+
+def _save_png(png: _Png, path: str):
+    png.save(path)
 
 
 class _Writer:
     """Schreibt PNGs parallel (Pillow gibt beim Quantisieren/Kodieren den GIL frei)."""
 
     def __init__(self):
-        self.ex = ThreadPoolExecutor(max_workers=max(2, min(8, (os.cpu_count() or 2))))
+        workers = max(2, min(8, (os.cpu_count() or 2)))
+        self.ex = ThreadPoolExecutor(max_workers=workers)
+        self.limit = 4 * workers      # wartende Bilder begrenzen: jedes belegt 8 MB (1080p) bis 33 MB (4K)
         self.pending: list[Future] = []
+        self.last: tuple[Image.Image | None, _Png | None] = (None, None)
 
     def submit(self, img, path):
-        self.pending.append(self.ex.submit(_save_png, img, path))
-        if len(self.pending) > 48:
-            done, self.pending = self.pending[:16], self.pending[16:]
-            for f in done:
-                f.result()
+        if self.last[0] is not img:
+            self.last = (img, _Png(img))
+        self.pending.append(self.ex.submit(_save_png, self.last[1], path))
+        while len(self.pending) > self.limit:
+            self.pending.pop(0).result()
 
     def close(self):
         try:
@@ -123,7 +144,8 @@ def export_package(project: Project, out_dir, progress: Progress | None = None, 
     rows: list[list] = []
     writer = _Writer()
     blank = Image.new("RGBA", size, (0, 0, 0, 0))
-    blank_h = hashlib.md5(blank.tobytes()).hexdigest()
+    blank_h = 0         # laufende Nummer je Bildinhalt: gleiche Nummer wie das Vorbild = gleiches Bild
+    last_h = 0
 
     def report(text):
         if progress:
@@ -160,7 +182,7 @@ def export_package(project: Project, out_dir, progress: Progress | None = None, 
                         rows.append([name, f"{s['rs'] / fps:.4f}", f"{s['rl'] / fps:.4f}", "bild", f"{name}/{fn}", 1])
                     s["mode"] = None
 
-                prev_key, prev_img, prev_h = None, None, None
+                prev_key, prev_img, prev_h, prev_raw = None, None, None, None
                 for f in range(f0, f1):
                     if cancel and (f - f0) % 8 == 0 and cancel():
                         raise Cancelled()
@@ -169,13 +191,19 @@ def export_package(project: Project, out_dir, progress: Progress | None = None, 
                     if key == prev_key:
                         img, h = prev_img, prev_h
                     elif key[0] == "leer":
-                        img, h = blank, blank_h
+                        img, h, prev_raw = blank, blank_h, None
                     else:
                         img = Image.new("RGBA", size, (0, 0, 0, 0))
                         R._draw_layer(img, st, t, name)
-                        h = hashlib.md5(img.tobytes()).hexdigest()
-                        if h == prev_h:
-                            img = prev_img
+                        raw = img.tobytes()
+                        if raw == prev_raw:
+                            img, h = prev_img, prev_h
+                        elif img.getbbox() is None:
+                            img, h = blank, blank_h
+                        else:
+                            last_h += 1
+                            h = last_h
+                        prev_raw = raw
                     prev_key, prev_img, prev_h = key, img, h
                     done += 1
                     if done % 60 == 0:
@@ -315,9 +343,22 @@ def export_preview_video(project: Project, out_path, video=None, start: float = 
         raise ValueError("Start oder Ende ist ungültig")
     if end <= start:
         raise ValueError("Ende muss nach dem Start liegen")
+    if info and info.duration:
+        if start >= info.duration:
+            raise ValueError(f"Der Startzeitpunkt liegt hinter dem Ende des Videos ({tc(info.duration)}).")
+        end = min(end, info.duration)
+    if video and out_path.exists() and os.path.samefile(video, out_path):
+        raise ValueError("Das Kontrollvideo darf nicht das Originalvideo überschreiben. "
+                         "Bitte einen anderen Dateinamen wählen.")
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    existed = out_path.exists()
-    with open(out_path, "ab"):      # Schreibrechte/gesperrte Datei früh und verständlich melden
+    if out_path.exists():
+        with open(out_path, "ab"):      # Schreibrechte/gesperrte Datei früh und verständlich melden
+            pass
+    # erst fertig schreiben, dann umbenennen: Abbruch/Fehler lassen ein älteres Kontrollvideo stehen
+    tmp = out_path.with_name(f"{out_path.stem}.teil{out_path.suffix}")
+    if video and tmp.exists() and os.path.samefile(video, tmp):
+        raise ValueError("Bitte einen anderen Dateinamen wählen (die Zwischendatei wäre das Originalvideo).")
+    with open(tmp, "wb"):
         pass
     fps = float(project.fps)
     rate = _rate(fps)
@@ -329,46 +370,61 @@ def export_preview_video(project: Project, out_path, video=None, start: float = 
         cmd += ["-ss", f"{start:.3f}", "-t", f"{dur:.3f}", "-i", str(video)]
     else:
         cmd += ["-f", "lavfi", "-i", f"color=c=0x5A6E82:s={W}x{H}:r={rate}:d={dur:.3f}"]
+    # H.264 (yuv420p) braucht gerade Kantenlängen
+    pad = ",pad=ceil(iw/2)*2:ceil(ih/2)*2" if W % 2 or H % 2 else ""
     cmd += ["-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{W}x{H}", "-r", rate, "-i", "-",
-            "-filter_complex", f"[0:v]scale={W}:{H},setsar=1[b];[b][1:v]overlay=format=auto:eof_action=pass[v]",
+            "-filter_complex", f"[0:v]scale={W}:{H},setsar=1[b];[b][1:v]overlay=format=auto:eof_action=pass{pad}[v]",
             "-map", "[v]"]
     if video and has_audio:
         cmd += ["-map", "0:a:0", "-c:a", "aac", "-b:a", "160k"]
     cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p", "-r", rate,
-            "-t", f"{dur:.3f}", "-movflags", "+faststart", str(out_path)]
-    err = tempfile.TemporaryFile()
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=err, **subprocess_kwargs())
-    prev_key, prev_bytes = None, None
+            "-t", f"{dur:.3f}", "-movflags", "+faststart", str(tmp)]
+    layers = [ly for ly in R.LAYERS if ly in R.enabled_layers(project)]
+    size = (W, H)
+    proc = None
     try:
-        for i in range(n):
-            if cancel and i % 8 == 0 and cancel():
-                raise Cancelled()
-            t = start + i / fps
-            key = R.frame_key(project, t)
-            if key != prev_key:
-                prev_bytes = R.render_frame(project, t).tobytes()
-                prev_key = key
-            proc.stdin.write(prev_bytes)
-            if progress and i % 30 == 0:
-                progress(i, n, f"Kontrollvideo {tc(t)}")
-        proc.stdin.close()
-        rc = proc.wait()
-    except (Cancelled, BrokenPipeError, OSError) as e:
-        proc.kill()
-        proc.wait()
-        if isinstance(e, Cancelled):
-            out_path.unlink(missing_ok=True)
-            raise
-        rc = proc.returncode or 1
-    if rc != 0:
-        err.seek(0)
-        msg = err.read().decode("utf-8", "replace").strip()
-        if not existed or out_path.stat().st_size == 0:
+        with tempfile.TemporaryFile() as err:
+            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=err,
+                                    **subprocess_kwargs())
+            prev_key, prev_bytes = None, None
             try:
-                out_path.unlink()          # halbe/leere Datei nicht liegen lassen
+                for i in range(n):
+                    if cancel and i % 8 == 0 and cancel():
+                        raise Cancelled()
+                    t = start + i / fps
+                    key = tuple(R._key(st, t, ly, size) for ly in layers)
+                    if prev_bytes is None or key != prev_key:
+                        img = Image.new("RGBA", size, (0, 0, 0, 0))
+                        for ly in layers:
+                            R._draw_layer(img, st, t, ly)
+                        prev_bytes = img.tobytes()
+                        prev_key = key
+                    proc.stdin.write(prev_bytes)
+                    if progress and i % 30 == 0:
+                        progress(i, n, f"Kontrollvideo {tc(t)}")
+                proc.stdin.close()
+            except OSError:
+                pass        # ffmpeg liest nicht weiter: fertig oder Fehler, entscheidet der Rückgabewert
+            rc = proc.wait()
+            if rc != 0:
+                err.seek(0)
+                raise RuntimeError(explain_ffmpeg_error(err.read().decode("utf-8", "replace").strip()))
+        os.replace(tmp, out_path)
+    except BaseException:
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        try:
+            tmp.unlink(missing_ok=True)      # halbe Datei nicht liegen lassen
+        except OSError:
+            pass
+        raise
+    finally:
+        if proc is not None and proc.stdin is not None:
+            try:
+                proc.stdin.close()
             except OSError:
                 pass
-        raise RuntimeError(explain_ffmpeg_error(msg))
     if progress:
         progress(n, n, "fertig")
     return out_path

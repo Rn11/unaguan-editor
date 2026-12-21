@@ -180,6 +180,8 @@ class VideoExportDialog(QDialog):
         p = self.path.text().strip()
         if not p:
             raise ValueError("Bitte eine Zieldatei angeben.")
+        if not p.lower().endswith((".mp4", ".mov", ".mkv")):
+            p += ".mp4"
         if not self.range_cb.isChecked():
             return p, 0.0, None
         a, b = parse_time(self.start.text()), parse_time(self.end.text())

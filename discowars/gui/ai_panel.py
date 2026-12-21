@@ -198,6 +198,7 @@ class AiPanel(QWidget):
 
     # ------------------------------------------------------------ Projekt
     def set_project(self, project: Project):
+        self._timer.stop()               # wartende Änderung gehört zum alten Projekt
         self.project = project
         ai = dict(project.ai or {})
         self._loading = True
@@ -234,6 +235,12 @@ class AiPanel(QWidget):
     def _changed_now(self):
         self.update_preview()
         self.options_changed(self.options())
+
+    def flush(self):
+        """Wartende Änderung sofort ins Projekt übernehmen (vor dem Speichern)."""
+        if self._timer.isActive():
+            self._timer.stop()
+            self._changed_now()
 
     def project_changed(self):
         """Ereignisse/Einstellungen geändert -> Vorschau neu (Personen, Produktanzahl, Liste)."""

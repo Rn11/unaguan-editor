@@ -259,6 +259,7 @@ class MainWindow(QMainWindow):
         self.settings.notify = self.notify
         self.settings.on_preview_changed = self._preview_source_changed
         self.tabs.addTab(self.settings, "Einstellungen")
+        self.tabs.currentChanged.connect(lambda _i: self.text_panel.flush())
         self.tabs.currentChanged.connect(lambda _i: self._preview_source_changed())
         split.addWidget(self.tabs)
         split.setStretchFactor(0, 3)
@@ -386,47 +387,76 @@ class MainWindow(QMainWindow):
         """Änderung mit Undo-Schnappschuss ausführen (Einstellungs-Serien werden zusammengefasst)."""
         now = time.monotonic()
         coalesce = label in _COALESCE and self._last_label[0] == label and now - self._last_label[1] < 1.5
-        if not coalesce:
-            self._undo.append((label, self.project.to_dict()))
+        snap = None if coalesce else self._snapshot()
+        fn()                                 # wirft fn einen Fehler, entsteht kein leerer Rückgängig-Schritt
+        if snap is not None:
+            self._undo.append((label, snap))
             del self._undo[:-200]
         self._redo.clear()
         self._last_label = (label, now)
-        fn()
         self.project.events.sort(key=lambda e: e.t)
         self.set_dirty(True)
         self.project_changed()
 
+    #: Kein Teil von Rückgängig/Wiederholen: wird ohne eigenen Schritt gesetzt und ginge sonst beim
+    #: Rückgängigmachen einer älteren Änderung verloren (z. B. ein danach geladenes Transkript)
+    _NOT_UNDOABLE = ("video", "transcript", "ai")
+
+    def _snapshot(self) -> dict:
+        d = dataclasses.replace(self.project, video="", transcript=[], ai={}).to_dict()
+        for k in self._NOT_UNDOABLE:
+            d.pop(k)
+        return d
+
     def _restore(self, d: dict):
-        video = self.project.video
         new = Project.from_dict(d)
-        new.video = video
+        for k in self._NOT_UNDOABLE:
+            setattr(new, k, getattr(self.project, k))
         self.project.__dict__.update(new.__dict__)
 
+    def flush_edits(self):
+        """Angefangene Eingaben (Textfeld mit Cursor, Text-Editor, KI-Kontext) ins Projekt übernehmen,
+        bevor gespeichert, exportiert oder geschlossen wird."""
+        fw = self.focusWidget()
+        if isinstance(fw, QLineEdit) and self.isAncestorOf(fw):
+            if self.table.isAncestorOf(fw):
+                self.table.setFocus()        # schließt den Zellen-Editor und übernimmt den Wert
+            elif self.settings.isAncestorOf(fw) and fw.isModified():
+                fw.editingFinished.emit()
+                fw.setModified(False)
+        self.text_panel.flush()
+        self.ai_panel.flush()
+
     def undo(self):
+        self.text_panel.flush()
         if not self._undo:
             self.notify("Nichts rückgängig zu machen.")
             return
         label, d = self._undo.pop()
-        self._redo.append((label, self.project.to_dict()))
-        self._restore(d)
-        self._last_label = ("", 0.0)
-        self.set_dirty(True)
-        self.project_changed(reload_settings=True)
+        cur = self._snapshot()
+        self._redo.append((label, cur))
+        self._after_history_step(cur, d)
         self.text_panel.reload(force=True)
         self.notify(f"Rückgängig: {label}")
 
     def redo(self):
+        self.text_panel.flush()
         if not self._redo:
             self.notify("Nichts zu wiederholen.")
             return
         label, d = self._redo.pop()
-        self._undo.append((label, self.project.to_dict()))
-        self._restore(d)
-        self._last_label = ("", 0.0)
-        self.set_dirty(True)
-        self.project_changed(reload_settings=True)
+        cur = self._snapshot()
+        self._undo.append((label, cur))
+        self._after_history_step(cur, d)
         self.text_panel.reload(force=True)
         self.notify(f"Wiederholt: {label}")
+
+    def _after_history_step(self, before: dict, after: dict):
+        self._restore(after)
+        self._last_label = ("", 0.0)
+        self.set_dirty(True)
+        # Einstellungen nur neu aufbauen, wenn sich dort etwas geändert hat (nicht bei reinen Ereignis-Schritten)
+        self.project_changed(reload_settings={**before, "events": 0} != {**after, "events": 0})
 
     def set_dirty(self, on: bool):
         self.dirty = on
@@ -448,7 +478,6 @@ class MainWindow(QMainWindow):
         self.ai_hint.setVisible(not self.project.events)
         if reload_settings:
             self.settings.set_project(self.project)
-            self.ai_panel.set_project(self.project)
         self.text_panel.project_changed()
         self.ai_panel.project_changed()
         self._overlay_key = None
@@ -457,6 +486,8 @@ class MainWindow(QMainWindow):
         self._update_product_label()
 
     def _project_replaced(self):
+        self._last_label = ("", 0.0)
+        self._pending_person = self._last_points = None
         self._undo.clear()
         self._redo.clear()
         self.model.set_project(self.project)
@@ -613,7 +644,10 @@ class MainWindow(QMainWindow):
 
     def move_event(self, ev: Event, t: float):
         """Ereignis auf der Zeitleiste verschoben."""
-        if not any(e is ev for e in self.project.events):
+        # gleichwertiges Ereignis suchen: der Text-Editor kann die Liste während des Ziehens neu aufgebaut haben
+        evs = self.project.events
+        ev = next((e for e in evs if e is ev), None) or next((e for e in evs if e == ev), None)
+        if ev is None:
             return
         t = round(max(0.0, t), 3)
 
@@ -671,6 +705,11 @@ class MainWindow(QMainWindow):
 
     def shift_times(self, dt: float) -> int:
         neg = [0]
+        try:
+            M.shift_events(copy.deepcopy(self.project.events), dt)
+        except ValueError as exc:
+            self.notify(str(exc), error=True, ms=4000)
+            return 0
 
         def fn():
             neg[0] = M.shift_events(self.project.events, dt)
@@ -740,7 +779,7 @@ class MainWindow(QMainWindow):
             return False
         ev = self._last_points[0]
         self._last_points = None
-        if ev not in self.project.events or ev.points is None or ev.points >= 10 or not float(ev.points).is_integer():
+        if not any(e is ev for e in self.project.events) or ev.points is None or ev.points >= 10 or not float(ev.points).is_integer():
             return False
         self.modify("Halber Punkt", lambda: setattr(ev, "points", ev.points + 0.5))
         self.notify(f"{self.project.person_name(ev.person)}: {format_points(ev.points)} Punkte für "
@@ -823,7 +862,7 @@ class MainWindow(QMainWindow):
         elif key == K.Key_T:
             self.capture_final()
         elif key == K.Key_Delete:
-            if self.tabs.currentIndex() != 0:     # Tabelle nicht sichtbar -> nichts unbemerkt löschen
+            if self.tabs.currentWidget() is not self.ev_tab:     # Tabelle nicht sichtbar -> nichts unbemerkt löschen
                 return False
             self.delete_selected()
         elif key == K.Key_Escape:
@@ -919,6 +958,7 @@ class MainWindow(QMainWindow):
             QMessageBox.StandardButton.Save)
 
     def maybe_save(self) -> bool:
+        self.flush_edits()
         if not self.dirty:
             return True
         r = self._ask_save()
@@ -957,6 +997,7 @@ class MainWindow(QMainWindow):
         start = str((Path(self.path).parent if self.path else Path.home()) / (base + PR.PRESET_SUFFIX))
         p, _ = QFileDialog.getSaveFileName(self, "Vorlage exportieren", start,
                                            "DiscoWars-Vorlage (*.vorlage.json)")
+        p = self._with_suffix(p, PR.PRESET_SUFFIX, ".json") if p else None
         if p:
             self.export_preset(p)
 
@@ -1008,11 +1049,23 @@ class MainWindow(QMainWindow):
         p, _ = QFileDialog.getSaveFileName(self, "Projekt speichern", start, "DiscoWars-Projekt (*.punkte.json)")
         if not p:
             return False
-        if not p.lower().endswith(".json"):
-            p += ".punkte.json"
-        return self.save_to(p)
+        p = self._with_suffix(p, ".json" if p.lower().endswith(".punkte") else ".punkte.json", ".json")
+        return self.save_to(p) if p else False
+
+    def _with_suffix(self, path: str, suffix: str, accept: str) -> str | None:
+        """Endung ergänzen. Entsteht dabei der Name einer vorhandenen Datei, nachfragen (der Dateidialog hat
+        nur den Namen ohne Endung geprüft). None = nicht überschreiben."""
+        if path.lower().endswith(accept):
+            return path
+        path += suffix
+        if os.path.exists(path) and QMessageBox.question(
+                self, "Datei überschreiben", f"„{Path(path).name}“ gibt es schon. Überschreiben?") \
+                != QMessageBox.StandardButton.Yes:
+            return None
+        return path
 
     def save_to(self, path: str) -> bool:
+        self.flush_edits()
         try:
             M.save_project(self.project, path)
         except Exception as exc:  # noqa: BLE001
@@ -1025,6 +1078,7 @@ class MainWindow(QMainWindow):
         return True
 
     def export_csv_dialog(self):
+        self.flush_edits()
         start = str(Path(self.path).with_suffix("").with_suffix(".csv")) if self.path else "wertungen.csv"
         p, _ = QFileDialog.getSaveFileName(self, "CSV exportieren", start, "CSV (*.csv)")
         if p:
@@ -1181,6 +1235,7 @@ class MainWindow(QMainWindow):
         base = (Path(self.path).name.split(".")[0] if self.path else "") or "Transkript"
         start = str((Path(self.path).parent if self.path else Path.home()) / (base + ".srt"))
         p, _ = QFileDialog.getSaveFileName(self, "Transkript als SRT speichern", start, "Untertitel (*.srt)")
+        p = self._with_suffix(p, ".srt", ".srt") if p else None
         if p:
             self.export_srt(p)
 
@@ -1351,6 +1406,7 @@ class MainWindow(QMainWindow):
         return runner.start()
 
     def export_package_dialog(self):
+        self.flush_edits()
         if not self.project.events:
             QMessageBox.information(self, "Overlay-Paket", "Das Projekt enthält noch keine Ereignisse – das Paket "
                                     "wäre leer. Erst Wertungen erfassen – empfohlen per KI (Reiter KI), "
@@ -1384,6 +1440,7 @@ class MainWindow(QMainWindow):
                              else None, show_dialog=show_dialog)
 
     def export_video_dialog(self):
+        self.flush_edits()
         base = Path(self.path).with_suffix("").with_suffix("") if self.path else Path.home() / "DiscoWars"
         dur = self.transport.duration()
         dlg = VideoExportDialog(str(base) + "_kontrolle.mp4", max(0.0, self.position() - 5),

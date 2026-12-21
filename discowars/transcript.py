@@ -134,6 +134,9 @@ def _from_json(data: Any) -> list[Segment]:
     for item in data:
         if not isinstance(item, dict):
             continue
+        ts = item.get("timestamp")               # Hugging-Face-Whisper: "timestamp": [start, ende|null]
+        if isinstance(ts, (list, tuple)) and len(ts) == 2 and "start" not in item:
+            item = {**item, "start": ts[0], "end": ts[0] if ts[1] is None else ts[1]}
         try:
             start = float(item.get("start", item.get("s", 0.0)))
             end = float(item.get("end", item.get("e", start)))

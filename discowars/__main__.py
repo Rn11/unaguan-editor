@@ -1,4 +1,5 @@
 """Einstieg: ohne Argumente startet der Editor (GUI), mit Argumenten die Kommandozeile."""
+import os
 import sys
 
 
@@ -6,7 +7,9 @@ def main() -> int:
     if sys.argv[1:2] == ["--selftest"]:
         from .selftest import run
         return run()
-    if len(sys.argv) > 1 and sys.argv[1] not in ("--gui",) and not sys.argv[1].lower().endswith((".json", ".csv")):
+    # Datei als erstes Argument (Doppelklick, „Öffnen mit“, Video/Transkript auf die exe gezogen) -> Editor
+    if len(sys.argv) > 1 and sys.argv[1] != "--gui" and not sys.argv[1].lower().endswith((".json", ".csv")) \
+            and not os.path.isfile(sys.argv[1]):
         from .cli import main as cli_main
         return cli_main() or 0
     from .gui.app import main as gui_main

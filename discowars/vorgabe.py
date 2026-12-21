@@ -31,7 +31,8 @@ import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 
-from .model import EVENT_KINDS, MAX_PRODUCT, MAX_TIME, Event, Person, Project, _short, clean_text, format_points
+from .model import (EVENT_KINDS, MAX_PRODUCT, MAX_TIME, NUMBER_LIMITS, Event, Person, Project, _short, clean_text,
+                    format_points)
 
 # ---------------------------------------------------------------- Bausteine
 #: Typ-Schreibweisen (klein, ohne Umlaute/Sonderzeichen verglichen)
@@ -297,7 +298,7 @@ def _parse_persons(v) -> list[Person]:
     if isinstance(v, dict):
         v = [{"key": k, "name": n} for k, n in v.items()]
     if isinstance(v, str):
-        parts = [x.strip() for x in re.split(r"[,;]", v) if x.strip()]
+        parts = [re.sub(r"\\([,;])", r"\1", x).strip() for x in re.split(r"(?<!\\)[,;]", v) if x.strip()]
         v = []
         for i, part in enumerate(parts):
             if "=" in part:
@@ -325,14 +326,14 @@ def _parse_persons(v) -> list[Person]:
     return out
 
 
-def _parse_meta_value(key: str, v):
+def _parse_meta_value(key: str, v, max_products: int = 30):
     from . import styles
     if key == "persons":
         return _parse_persons(v)
     if key == "product_count":
         n = parse_product(v)
-        if n is None or not 1 <= n <= 30:
-            raise ValueError(f"Produktanzahl {v!r} ungültig (1..30)")
+        if n is None or not 1 <= n <= max_products:
+            raise ValueError(f"Produktanzahl {v!r} ungültig (1..{max_products})")
         return n
     if key == "table_seconds":
         x = parse_time(v)
@@ -349,7 +350,7 @@ def _parse_meta_value(key: str, v):
             return s
         raise ValueError(f"unbekannter Stil {v!r} (z. B. kreidetafel, karte, balken, led)")
     s = str(v).strip()
-    if not s:
+    if not s and key != "title":           # ein leerer Titel ist erlaubt (Tabelle ohne Überschrift)
         raise ValueError(f"{META_LABELS[key]} ist leer")
     return s
 
@@ -557,24 +558,34 @@ def parse_xml(text: str, persons: list[Person] | None = None) -> Vorgabe:
 
 # ---------------------------------------------------------------- Text
 _TIME_TOKEN = re.compile(r"^\[?(\d+(?::\d+){0,2}(?:[.,]\d+)?)s?\]?$")
+#: Text-Editor: auch Zeiten vor 0:00 („-0:05,00“, entstehen beim Verschieben aller Zeiten)
+_SIGNED_TIME_TOKEN = re.compile(r"^\[?-?(\d+(?::\d+){0,2}(?:[.,]\d+)?)s?\]?$")
 _META_LINE = re.compile(r"^\s*([A-Za-zÄÖÜäöüß_ -]+?)\s*[:=]\s*(.*)$")
-_CONF_RE = re.compile(r"\((\d{1,3})\s*%\)|\[(\d{1,3})\s*%\]")
+_CONF_RE = re.compile(r"(?<!\\)\((\d{1,3})\s*%\)|(?<!\\)\[(\d{1,3})\s*%\]")
+#: Markennamen wie „A|B“ oder „Schoko (70 %)“ werden mit \ davor geschrieben, damit sie nicht als
+#: Notiz bzw. Sicherheit gelesen werden
+_ESCAPE_RE = re.compile(r"\||\((?=\d{1,3}\s*%\))|\[(?=\d{1,3}\s*%\])")
+_UNESCAPE_RE = re.compile(r"\\(\||\((?=\d{1,3}\s*%\))|\[(?=\d{1,3}\s*%\]))")
+_REASON_PREFIXES = ("grund:", "begründung:", "ki:")
 
 
-def _parse_event_line(line: str, persons: list[Person] | None) -> Item:
-    body, _, note = line.partition("|")
+def _parse_event_line(line: str, persons: list[Person] | None, signed: bool = False) -> Item:
+    body, note = (re.split(r"(?<!\\)\|", line, maxsplit=1) + [""])[:2]
     note = note.strip()
     conf = None
     m = _CONF_RE.search(body)
     if m:
         conf = int(m.group(1) or m.group(2)) / 100
         body = body[:m.start()] + body[m.end():]
+    body = _UNESCAPE_RE.sub(r"\1", body)
     toks = body.split()
     if not toks:
         raise ValueError("leere Zeile")
-    if not _TIME_TOKEN.match(toks[0]):
+    if not (_SIGNED_TIME_TOKEN if signed else _TIME_TOKEN).match(toks[0]):
         raise ValueError(f"Zeile beginnt nicht mit einer Zeit (z. B. 1:07,8), sondern mit „{toks[0]}“")
-    t = parse_time(toks[0])
+    t = parse_time(toks[0].replace("-", ""))
+    if "-" in toks[0]:
+        t = -t
     rest = toks[1:]
     if not rest:
         raise ValueError("Typ fehlt (test, punkte, ende, auflösung, endstand)")
@@ -613,8 +624,10 @@ def _parse_event_line(line: str, persons: list[Person] | None) -> Item:
     if rest:
         raise ValueError(f"überzählige Angabe „{' '.join(rest)}“ (Notizen nach einem | schreiben)")
     quote, reason = note, ""
-    if note.lower().startswith(("grund:", "begründung:", "ki:")):
+    if note.lower().startswith(_REASON_PREFIXES):
         reason, quote = note.split(":", 1)[1].strip(), ""
+    elif note.lower().startswith("zitat:"):
+        quote = note.split(":", 1)[1].strip()
     return Item(make_event(t, kind, product, person, points, text, quote), conf, reason)
 
 
@@ -627,10 +640,11 @@ def parse_text(text: str, persons: list[Person] | None = None, strict: bool = Fa
     items: list[Item] = []
     errors: list[tuple[int, str]] = []
     lines = clean_text(text or "").splitlines()
+    time_token = _TIME_TOKEN if skip_prose else _SIGNED_TIME_TOKEN
     # Personen zuerst, damit Namen in Ereigniszeilen davor schon bekannt sind
     for ln, raw in enumerate(lines, start=1):
         line = raw.strip()
-        if not line or line.startswith("#") or _TIME_TOKEN.match(line.split()[0]):
+        if not line or line.startswith("#") or time_token.match(line.split()[0]):
             continue
         m = _META_LINE.match(line)
         if m and _meta_key(m.group(1)) == "persons":
@@ -644,21 +658,23 @@ def parse_text(text: str, persons: list[Person] | None = None, strict: bool = Fa
         if not line or line.startswith(("#", "//")) or line.startswith("```"):
             continue
         first = line.split()[0]
-        if not _TIME_TOKEN.match(first):
+        if not time_token.match(first):
             m = _META_LINE.match(line)
             if m and _meta_key(m.group(1)):
                 key = _meta_key(m.group(1))
                 if key == "persons":
                     continue
                 try:
-                    meta[key] = _parse_meta_value(key, m.group(2).strip())
+                    # Text-Editor: alles, was ein Projekt haben darf; KI-Antwort: nur plausible Anzahl
+                    limit = {} if skip_prose else {"max_products": NUMBER_LIMITS["product_count"][2]}
+                    meta[key] = _parse_meta_value(key, m.group(2).strip(), **limit)
                 except ValueError as e:
                     errors.append((ln, f"{META_LABELS[key]}: {e}"))
                 continue
             if skip_prose:
                 continue
         try:
-            it = _parse_event_line(line, persons)
+            it = _parse_event_line(line, persons, signed=not skip_prose)
             it.line = ln
             items.append(it)
         except ValueError as e:
@@ -795,33 +811,53 @@ def _parse_events_part(text: str, persons) -> Vorgabe:
 
 
 # ---------------------------------------------------------------- Schreiben
+def _one_line(s: str) -> str:
+    """Zeilenumbrüche (auch die exotischen, an denen ``splitlines`` trennt) -> Leerzeichen."""
+    return " ".join(x.strip() for x in str(s).splitlines() if x.strip()) if s else ""
+
+
+def _points_text(v) -> str:
+    """Punkte verlustfrei: der Text-Editor darf Werte nicht runden."""
+    if isinstance(v, float) and round(v, 2) != v:
+        return f"{v:.10f}".rstrip("0").replace(".", ",")
+    return format_points(v)
+
+
 def _event_line(project: Project, e: Event) -> str:
     k = TEXT_KIND.get(e.kind, e.kind)
-    parts = [f"{fmt_time(e.t):>10}", f"{k:<9}"]
+    zeit = fmt_time(abs(e.t))
+    if round(e.t, 3) < 0:
+        zeit = "-" + zeit
+    parts = [f"{zeit:>10}", f"{k:<9}"]
     if e.kind in ("test", "punkte", "aufloesung"):
         parts.append(str(e.product if e.product is not None else "?"))
     if e.kind == "punkte":
         parts.append(project.person_name(e.person) if e.person else "?")
-        parts.append(format_points(e.points))
+        parts.append(_points_text(e.points))
     elif e.kind == "aufloesung":
-        parts.append(e.text)
+        parts.append(_ESCAPE_RE.sub(r"\\\g<0>", _one_line(e.text)))
     s = " ".join(parts).rstrip()
-    if e.quote:
-        s = f"{s:<38} | {e.quote}"
+    quote = _one_line(e.quote)
+    if quote:
+        if quote.lower().startswith((*_REASON_PREFIXES, "zitat:")):
+            quote = "Zitat: " + quote
+        s = f"{s:<38} | {quote}"
     return s
 
 
 def to_text(project: Project, events=None, meta: bool = True) -> str:
     """Projekt als Text-Vorgabe (Format des Text-Editors)."""
+    from . import styles
     lines = []
     if meta:
         lines += [
             "# DiscoWars-Vorgabe: eine Zeile pro Ereignis. Zeit  Typ  Angaben  | Notiz",
             "# Typen: test <Nr.> · punkte <Nr.> <Person> <Punkte> · ende · auflösung <Nr.> <Marke> · endstand",
-            f"titel: {project.title}",
-            "personen: " + ", ".join(f"{p.key}={p.name}" for p in project.persons),
+            f"titel: {_one_line(project.title)}",
+            "personen: " + ", ".join(f"{p.key}=" + re.sub(r"[,;]", r"\\\g<0>", _one_line(p.name))
+                                     for p in project.persons),
             f"produkte: {project.product_count}",
-            f"stil: {project.style}",
+            f"stil: {styles.resolve(project.style)}",
             "",
         ]
     evs = sorted(project.events if events is None else events, key=lambda e: e.t)

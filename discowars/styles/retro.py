@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import functools
 import math
+import operator
 import random
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
@@ -199,6 +200,11 @@ def _dot_pattern(w: int, h: int) -> Image.Image:
     return pattern
 
 
+def led_step(t: float) -> int:
+    """Der Lauftext rückt 18-mal pro Sekunde um eine Spalte weiter."""
+    return int(t * 18)
+
+
 def led(img, ctx: Ctx, t, alpha):
     Z = ctx.tl.zeilen(t)
     if not Z:
@@ -211,7 +217,7 @@ def led(img, ctx: Ctx, t, alpha):
     fnt = ft("VT323-Regular.ttf", 12)
     msg = str(ctx.opt("lauftext", "+++ DISCOUNTER-CHECK +++ LIVE-WERTUNG +++ ")) or " "
     mlen = max(1, int(ld.textlength(msg, font=fnt)))
-    off = int(t * 18) % mlen
+    off = led_step(t) % mlen
     for rep in range(3 + cols // mlen):
         ld.text((-off + rep * ld.textlength(msg, font=fnt), 0), msg, font=fnt, fill=150)
     ld.line([0, 11, cols, 11], fill=60)
@@ -272,7 +278,7 @@ def _gauss_noise(w: int, h: int, sigma: float, seed: int) -> Image.Image:
     # Summe dreier Gleichverteilungen ~ Normalverteilung (sd 128 -> sigma)
     k = sigma / 127.8
     lut = bytes(max(0, min(255, int(128 + (s - 382.5) * k))) for s in range(766))
-    data = bytes(lut[x + y + z] for x, y, z in zip(a, b, c))
+    data = bytes(map(lut.__getitem__, map(operator.add, map(operator.add, a, b), c)))
     return Image.frombytes("L", (w, h), data)
 
 
@@ -286,14 +292,19 @@ def _tafel(w: int, h: int, col=TAFEL):
     tafel = Image.new("RGBA", (w, h), tuple(col) + (255,))
     wisch = tuple(min(255, v + d) for v, d in zip(col, (56, 60, 58)))
     for _ in range(260 * (w * h) // (560 * 760)):     # Wischspuren
-        sm = Image.new("RGBA", (w, h), (0, 0, 0, 0))
         x, y = r3.randrange(w), r3.randrange(h)
-        ww = r3.randrange(60, 220)
-        ImageDraw.Draw(sm).ellipse([x, y, x + ww, y + r3.randrange(10, 40)], fill=wisch + (r3.randrange(6, 16),))
-        tafel.alpha_composite(sm)
+        ww, hh = r3.randrange(60, 220), r3.randrange(10, 40)
+        sm = Image.new("RGBA", (ww + 1, hh + 1), (0, 0, 0, 0))      # nur so groß wie die Spur
+        ImageDraw.Draw(sm).ellipse([0, 0, ww, hh], fill=wisch + (r3.randrange(6, 16),))
+        composite(tafel, sm.crop((0, 0, min(ww + 1, w - x), min(hh + 1, h - y))), (x, y))
     tafel = tafel.filter(ImageFilter.GaussianBlur(6))
-    korn = _gauss_noise(w, h, 60, 5).point(lambda v: 255 if v > 120 else int(v * 1.6))
-    return tafel, korn
+    return tafel, _korn(w, h)
+
+
+@functools.lru_cache(maxsize=4)
+def _korn(w: int, h: int) -> Image.Image:
+    """Kreide-Körnung (unabhängig von der Tafelfarbe, daher eigener Cache)."""
+    return _gauss_noise(w, h, 60, 5).point(lambda v: 255 if v > 120 else int(v * 1.6))
 
 
 @functools.lru_cache(maxsize=16)
@@ -457,3 +468,4 @@ def popart(img, ctx: Ctx, t, alpha):
 STYLES = {"kassenbon": kassenbon, "regaletikett": regaletikett, "led": led, "kreidetafel": kreidetafel, "popart": popart}
 #: Stile, die sich auch ohne Ereignis ständig bewegen (Lauftext, wackelnder Störer)
 CONTINUOUS = {"led", "regaletikett"}
+CONTINUOUS_STEP = {"led": led_step}

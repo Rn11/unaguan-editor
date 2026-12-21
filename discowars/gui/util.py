@@ -113,7 +113,8 @@ def pil_to_qimage(img) -> QImage:
         img = img.convert("RGBA")
     data = img.tobytes("raw", "RGBA")
     q = QImage(data, img.width, img.height, img.width * 4, QImage.Format.Format_RGBA8888)
-    return q.copy()
+    # vormultipliziert: Format, das QPainter ohne Umrechnung je Bild zeichnet; legt zugleich eine Kopie an
+    return q.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
 
 
 def is_project_json(path: str) -> bool:
@@ -121,10 +122,13 @@ def is_project_json(path: str) -> bool:
     if str(path).lower().endswith(".punkte.json"):
         return True
     try:
-        with open(path, encoding="utf-8-sig") as f:
-            head = f.read(4096)
+        with open(path, "rb") as f:
+            raw = f.read(8192)
     except OSError:
         return False
+    # auch UTF-16 (Windows-Editor „Unicode“); ein am Blockende zerschnittenes Zeichen stört nicht
+    utf16 = raw[:2] in (b"\xff\xfe", b"\xfe\xff")
+    head = raw.decode("utf-16" if utf16 else "utf-8-sig", errors="replace")
     head = head.lstrip()
     return head.startswith("{") and ('"discowars-punkte"' in head or '"events"' in head or '"persons"' in head)
 

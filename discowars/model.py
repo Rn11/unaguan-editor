@@ -266,13 +266,14 @@ def _event_from_dict(x: dict) -> Event:
 
 
 def format_points(v) -> str:
-    """Punkte für die Anzeige: ``7``, ``7,5`` (ohne ``,0``)."""
+    """Punkte für die Anzeige: ``7``, ``7,5``, ``7,25`` (höchstens zwei Nachkommastellen, ohne ``,0``)."""
     if v is None:
         return "–"
     if isinstance(v, float):
         if v.is_integer():
             return str(int(v))
-        return f"{v:.1f}".rstrip("0").replace(".", ",")
+        s = f"{v:.2f}".rstrip("0").rstrip(".")      # rundet auch Summen wie 7,999999999
+        return "0" if s == "-0" else s.replace(".", ",")
     return str(v)
 
 
@@ -397,7 +398,7 @@ def export_csv(events, path) -> None:
         w = csv.writer(f, delimiter=";", lineterminator="\n")
         w.writerow(CSV_HEADER)
         for e in sorted(events, key=lambda e: e.t):
-            w.writerow([f"{e.t:g}", e.kind, "" if e.product is None else e.product, e.person or "",
+            w.writerow([f"{e.t:.3f}".rstrip("0").rstrip("."), e.kind, "" if e.product is None else e.product, e.person or "",
                         "" if e.points is None else e.points, e.text, e.quote])
 
 
@@ -423,7 +424,12 @@ def load_any(path) -> Project:
 
 
 def shift_events(events, dt: float) -> int:
-    """Verschiebt alle Ereignisse um ``dt`` Sekunden. Liefert die Anzahl, die danach vor 0:00 liegen."""
+    """Verschiebt alle Ereignisse um ``dt`` Sekunden. Liefert die Anzahl, die danach vor 0:00 liegen.
+
+    Läge ein Ereignis danach außerhalb von ±``MAX_TIME`` (Projekt ließe sich nicht mehr öffnen),
+    bleibt alles unverändert -> ValueError."""
+    if not math.isfinite(dt) or any(abs(e.t + dt) > MAX_TIME for e in events):
+        raise ValueError(f"Der Zeitversatz ist zu groß (erlaubt sind Zeiten bis {MAX_TIME / 3600:g} Stunden).")
     for e in events:
         e.t = round(e.t + dt, 3)
     return sum(1 for e in events if e.t < 0)
