@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import http.client
 import logging
 import os
 import shutil
@@ -162,7 +163,7 @@ def download(asset: Asset, dest: Path, sha256: str, progress: Progress | None = 
     except UpdateError:
         dest.unlink(missing_ok=True)
         raise
-    except OSError as e:
+    except (OSError, http.client.HTTPException) as e:
         dest.unlink(missing_ok=True)
         raise UpdateError(f"Download fehlgeschlagen: {e}") from e
     if h.hexdigest() != sha256.lower():

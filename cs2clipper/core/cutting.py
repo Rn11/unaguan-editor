@@ -40,6 +40,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable
 
+from .fsutil import DirCache, replace_retry
 from .matching import GroupMatch, VideoFile
 from .notes import Clip, VideoGroup, fmt
 from .tools import require_tool, subprocess_kwargs
@@ -231,37 +232,59 @@ def source_info(path: Path, ffprobe: str | Path) -> SourceInfo:
         if re.fullmatch(r"[1-9]\d*/[1-9]\d*", fr) and eval_fraction(fr) <= 1000:
             info.frame_rate = fr
     except (OSError, subprocess.TimeoutExpired, ValueError, TypeError):
-        pass
+        return info     # nicht merken: beim nächsten Clip klappt es vielleicht
     _source_cache[key] = info
     return info
 
 
 def keyframes_around(path: Path, t: float, ffprobe: str | Path, before: float = 30.0,
                      after: float = 10.0) -> tuple[float | None, float | None]:
-    """Letzter Keyframe <= ``t`` und erster danach (Quell-Zeitstempel), je None wenn unbekannt."""
-    lo = max(0.0, t - before)
-    try:
-        r = subprocess.run([str(ffprobe), "-v", "error", "-select_streams", "v:0",
-                            "-read_intervals", f"{lo:.3f}%{t + after:.3f}",
-                            "-show_entries", "packet=pts_time,flags", "-of", "csv=p=0", str(path)],
-                           capture_output=True, text=True, timeout=60, **subprocess_kwargs())
-    except (OSError, subprocess.TimeoutExpired):
-        return None, None
-    prev = nxt = None
-    for line in r.stdout.splitlines():
-        parts = line.strip().split(",")
-        if len(parts) < 2 or "K" not in parts[1]:
-            continue
-        try:
-            pts = float(parts[0])
-        except ValueError:
-            continue
-        if pts <= t + 1e-3:
-            if prev is None or pts > prev:
-                prev = pts
-        elif nxt is None or pts < nxt:
-            nxt = pts
+    """Letzter Keyframe <= ``t`` und erster danach (Quell-Zeitstempel), je None wenn unbekannt.
+
+    ffprobe springt von selbst zum Keyframe vor ``t``. Gelesen wird nur bis zum nächsten Keyframe,
+    nicht das ganze Fenster: Bei Aufnahmen mit hoher Bitrate wären das je Clip Hunderte MB.
+    Landet der Sprung (je nach Format) erst hinter ``t``, wird ``before`` Sekunden früher begonnen.
+    """
+    prev, nxt = _scan_keyframes(path, t, max(0.0, t), t + after, ffprobe)
+    if prev is None and t > 0:
+        prev, nxt2 = _scan_keyframes(path, t, max(0.0, t - before), t + after, ffprobe)
+        nxt = nxt2 if nxt2 is not None else nxt
     return prev, nxt
+
+
+def _scan_keyframes(path: Path, t: float, lo: float, hi: float,
+                    ffprobe: str | Path) -> tuple[float | None, float | None]:
+    cmd = [str(ffprobe), "-v", "error", "-select_streams", "v:0", "-read_intervals", f"{lo:.3f}%{hi:.3f}",
+           "-show_entries", "packet=pts_time,flags", "-of", "csv=p=0", str(path)]
+    try:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                                text=True, **subprocess_kwargs())
+    except OSError:
+        return None, None
+    timed_out = threading.Event()
+    watchdog = threading.Timer(60, lambda: (timed_out.set(), proc.kill()))
+    watchdog.daemon = True
+    watchdog.start()
+    prev = nxt = None
+    try:
+        for line in proc.stdout:
+            parts = line.strip().split(",")
+            if len(parts) < 2 or "K" not in parts[1]:
+                continue
+            try:
+                pts = float(parts[0])
+            except ValueError:
+                continue
+            if pts > t + 1e-3:
+                nxt = pts
+                break           # Keyframes kommen in zeitlicher Reihenfolge, mehr braucht es nicht
+            prev = pts if prev is None else max(prev, pts)
+    finally:
+        watchdog.cancel()
+        proc.kill()
+        proc.stdout.close()
+        proc.wait()
+    return (None, None) if timed_out.is_set() else (prev, nxt)
 
 
 GPU_ENCODERS = ("h264_nvenc", "h264_qsv", "h264_amf")
@@ -346,9 +369,25 @@ def safe_folder(name: str) -> str:
     return n or "video"
 
 
+def existing_output(output: Path, exists: Callable[[Path], bool] = Path.exists) -> Path | None:
+    """Die vorhandene Datei zu einem geplanten Clip, sonst None.
+
+    Aufnahmen, deren Format sich nicht neu kodieren lässt (.flv, .ts, …), werden als .mkv
+    gespeichert, wenn der Clip neu kodiert werden musste (siehe :func:`run_job`)."""
+    if exists(output):
+        return output
+    if output.suffix.lower() not in REENCODE_EXT:
+        alt = output.with_suffix(".mkv")
+        if exists(alt):
+            return alt
+    return None
+
+
 def plan_group(group: VideoGroup, video: VideoFile | Path | None, opts: CutOptions,
-               clips: Iterable[Clip] | None = None) -> CutPlan:
-    """Plant die Schnitte einer Gruppe. ``clips`` begrenzt auf eine Auswahl."""
+               clips: Iterable[Clip] | None = None, exists: Callable[[Path], bool] | None = None) -> CutPlan:
+    """Plant die Schnitte einer Gruppe. ``clips`` begrenzt auf eine Auswahl.
+    ``exists`` prüft, ob es eine Datei schon gibt (Standard: jeden Ordner einmal lesen)."""
+    exists = exists or DirCache().exists
     clips = list(group.clips if clips is None else clips)
     jobs: list[CutJob] = []
     skipped: list[Skipped] = []
@@ -396,7 +435,7 @@ def plan_group(group: VideoGroup, video: VideoFile | Path | None, opts: CutOptio
                     other = folder / (clip_filename(c, group, opts.optional_tag) + n_suffix + ext)
                 else:
                     other = folder / opts.optional_subdir / (clip_filename(c, group) + n_suffix + ext)
-            hit = next((o for o in (out, other) if o is not None and o.exists()), None)
+            hit = next((h for o in (out, other) if o is not None and (h := existing_output(o, exists))), None)
             if hit is not None:
                 skipped.append(Skipped(group, c, SKIP_EXISTS, "Clip existiert schon", hit))
                 continue
@@ -550,8 +589,14 @@ def run_job(job: CutJob, ffmpeg: str | Path | None = None, opts: CutOptions | No
     if err == TIMEOUT:
         err = "ffmpeg hat sich aufgehängt (Zeitlimit überschritten) und wurde beendet."
     if ok:
-        tmp.replace(job.output)
+        try:
+            replace_retry(tmp, job.output)
+        except OSError as e:    # z. B. alter Clip gerade in einem anderen Programm offen
+            tmp.unlink(missing_ok=True)
+            raise type(e)(e.errno, e.strerror, str(job.output)) from e
         job.preroll = 0.0 if accurate else (preroll or 0.0)
+        if (key := _offset_key(job)) is not None:
+            _offset_cache[key] = job.preroll
         return CutResult(job, True, accurate=accurate, note=note, preroll=None if accurate else preroll)
     return CutResult(job, False, err, accurate=accurate, note=note)
 
@@ -564,7 +609,30 @@ def _start_buffer(job: CutJob, opts: CutOptions) -> float:
     return max(0.0, clip.start - job.start)
 
 
+_offset_cache: dict[tuple, float] = {}
+
+
+def _offset_key(job: CutJob) -> tuple | None:
+    """Gleiche Clipdatei, gleiche Quelle, gleicher Abschnitt -> gleicher Versatz."""
+    try:
+        st = job.output.stat()
+    except OSError:
+        return None
+    return str(job.output), st.st_mtime_ns, st.st_size, str(job.source), round(job.start, 3), round(job.duration, 3)
+
+
 def clip_offset(job: CutJob, ffprobe: str | Path) -> float:
+    """Wie :func:`_measure_offset`, merkt sich aber das Ergebnis. Von selbst geschnittenen Clips
+    ist der Versatz schon aus :func:`run_job` bekannt."""
+    key = _offset_key(job)
+    if key is None:
+        return 0.0
+    if key not in _offset_cache:
+        _offset_cache[key] = _measure_offset(job, ffprobe)
+    return _offset_cache[key]
+
+
+def _measure_offset(job: CutJob, ffprobe: str | Path) -> float:
     """Wie viel früher (positiv) bzw. später (negativ) eine schon geschnittene Clipdatei
     gegenüber ``job.start`` beginnt – für die VEGAS-Liste, wenn ``job.preroll`` nicht aus dem
     Schneiden bekannt ist. Die Clip-Länge zeigt, welche der möglichen Varianten

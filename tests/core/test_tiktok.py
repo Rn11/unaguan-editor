@@ -195,3 +195,20 @@ def test_ai_prompt_and_answer_parsing():
     assert [w.text for w in S.words_from_ai_answer(ans)] == ["Ace", "gemacht"]
     assert [w.text for w in S.words_from_ai_answer("1\n00:00:01,000 --> 00:00:02,000\nnur so\n")] == ["nur", "so"]
     assert S.words_from_ai_answer("Ich kann keine Audiodateien hören.") == []
+
+
+def test_srt_from_ai_without_blank_lines_or_milliseconds():
+    text = "1\n00:00:00,500 --> 00:00:01,000\nRush B\n2\n00:00:01 --> 00:00:02\nlos gehts\n3\n00:03.250 --> 00:04.000\n1337"
+    words = S.words_from_srt(text)
+    assert [w.text for w in words] == ["Rush", "B", "los", "gehts", "1337"]
+    assert (words[0].start, words[2].start, words[4].start, words[4].end) == (0.5, 1.0, 3.25, 4.0)
+
+
+def test_noise_over_several_words_is_dropped_but_speech_stays():
+    def data(*texts):
+        return {"transcription": [{"text": " " + t, "offsets": {"from": i * 500, "to": i * 500 + 400}}
+                                  for i, t in enumerate(texts)]}
+    assert [w.text for w in S.words_from_whisper_json(data("[leise", "Musik]", "Go", "(lacht)", "go", "*", "5"))] \
+        == ["Go", "go", "*", "5"]
+    srt = "1\n00:00:00,000 --> 00:00:01,000\n(Nein) das war (krass)\n\n2\n00:00:02,000 --> 00:00:03,000\n[Musik]\n"
+    assert [w.text for w in S.words_from_srt(srt)] == ["(Nein)", "das", "war", "(krass)"]

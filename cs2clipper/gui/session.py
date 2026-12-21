@@ -27,7 +27,7 @@ class Session:
     free_text: str = ""
     out_dir: str = ""
     options: dict[str, Any] = field(default_factory=dict)
-    manual: dict[str, list[str] | None] = field(default_factory=dict)   # Video -> [Quelle, Gruppe] oder None
+    manual: dict[str, list[str] | None] = field(default_factory=dict)   # Video -> [Quelle, Gruppe(, Nr)] oder None
     geometry: str = ""          # QMainWindow.saveGeometry() als Base64
     tab: int = 0
     parsed: bool = False
@@ -52,7 +52,7 @@ class Session:
         manual = {}
         if isinstance(data.get("manual"), dict):
             for k, v in data["manual"].items():
-                if v is None or (isinstance(v, list) and len(v) == 2 and all(isinstance(x, str) for x in v)):
+                if v is None or (isinstance(v, list) and len(v) in (2, 3) and all(isinstance(x, str) for x in v)):
                     manual[str(k)] = v
         tab = data.get("tab")
         return cls(

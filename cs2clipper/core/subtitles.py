@@ -43,7 +43,7 @@ class Cue:
 
 
 # Geräusch-Markierungen von Whisper ([Musik], (lacht), *Applaus*, ♪) sind keine Untertitel
-_NOISE_RE = re.compile(r"^\s*([\[(*♪].*[\])*♪]|♪+)\s*$")
+_NOISE_RE = re.compile(r"^\s*(\[[^\]]*\]|\([^)]*\)|\*[^*]*\*|♪.*♪|♪+)\s*$")
 _SPECIAL_RE = re.compile(r"\[_[A-Z]+_?\d*\]")  # [_BEG_], [_TT_123] aus whisper.cpp
 
 
@@ -75,15 +75,37 @@ def words_from_whisper_json(data: dict | str) -> list[Word]:
             continue
         for part in raw.split():
             words.append(Word(t0, max(t1, t0 + 0.05), part))
-    return [w for w in words if not _NOISE_RE.match(w.text)]
+    return _drop_noise(words)
 
 
-_SRT_TIME = re.compile(r"(\d+):(\d{2}):(\d{2})[,.](\d{1,3})")
+_CLOSING = {"[": "]", "(": ")", "*": "*", "♪": "♪"}
+
+
+def _drop_noise(words: list[Word], max_len: int = 6) -> list[Word]:
+    """Geräusche entfernen, auch über mehrere Wörter: ``[leise`` ``Musik]``."""
+    out: list[Word] = []
+    i = 0
+    while i < len(words):
+        close = _CLOSING.get(words[i].text[:1])
+        if close:
+            end = next((k for k in range(i, min(i + max_len, len(words)))
+                        if words[k].text.rstrip(".,!?")[-1:] == close and (k > i or len(words[k].text) > 1)), None)
+            if end is not None:
+                i = end + 1
+                continue
+        if not _NOISE_RE.match(words[i].text):
+            out.append(words[i])
+        i += 1
+    return out
+
+
+# hh:mm:ss,mmm (SRT), mm:ss.mmm (VTT), auch ohne Millisekunden (kommt bei KI-Antworten vor)
+_SUB_TIME = re.compile(r"(?:(\d+):)?(\d+):(\d{2})(?:[,.](\d{1,3}))?")
 
 
 def _ts(m: re.Match) -> float:
     h, mi, s, ms = m.groups()
-    return int(h) * 3600 + int(mi) * 60 + int(s) + int(ms.ljust(3, "0")) / 1000
+    return int(h or 0) * 3600 + int(mi) * 60 + int(s) + int((ms or "0").ljust(3, "0")) / 1000
 
 
 def spread_words(text: str, start: float, end: float) -> list[Word]:
@@ -104,27 +126,28 @@ def spread_words(text: str, start: float, end: float) -> list[Word]:
 
 
 def words_from_srt(text: str) -> list[Word]:
-    """SRT oder VTT einlesen. Formatierungen (<i>, {\\an8}) werden entfernt."""
-    text = (text or "").replace("\r\n", "\n").replace("﻿", "")
+    """SRT oder VTT einlesen. Formatierungen (<i>, {\\an8}) werden entfernt.
+
+    Leerzeilen zwischen den Einblendungen dürfen fehlen (Online-KIs lassen sie gern weg)."""
+    text = (text or "").replace("\r\n", "\n").replace("\r", "\n").replace("\ufeff", "")
+    lines = [ln.strip() for ln in text.split("\n")]
+    heads = [i for i, ln in enumerate(lines) if "-->" in ln]
     words: list[Word] = []
-    for block in re.split(r"\n\s*\n", text):
-        lines = [ln for ln in block.strip().split("\n") if ln.strip()]
-        for i, ln in enumerate(lines):
-            if "-->" in ln:
-                times = list(_SRT_TIME.finditer(ln))
-                if len(times) < 2:
-                    # VTT erlaubt mm:ss.mmm
-                    short = re.findall(r"(\d+):(\d{2})[.,](\d{1,3})", ln)
-                    if len(short) < 2:
-                        break
-                    st = [int(a) * 60 + int(b) + int(c.ljust(3, "0")) / 1000 for a, b, c in short[:2]]
-                else:
-                    st = [_ts(times[0]), _ts(times[1])]
-                body = " ".join(lines[i + 1:])
-                body = re.sub(r"<[^>]+>|\{[^}]*\}", "", body)
-                if not _NOISE_RE.match(body):
-                    words += spread_words(body, st[0], st[1])
-                break
+    for n, i in enumerate(heads):
+        times = list(_SUB_TIME.finditer(lines[i]))
+        if len(times) < 2:
+            continue
+        nxt = heads[n + 1] if n + 1 < len(heads) else None
+        body = lines[i + 1:nxt]
+        if nxt is not None and body and body[-1].isdigit():
+            body.pop()          # Nummer der nächsten Einblendung
+        while body and not body[0]:
+            body.pop(0)
+        if "" in body:
+            body = body[:body.index("")]
+        joined = re.sub(r"<[^>]+>|\{[^}]*\}", "", " ".join(body))
+        if not _NOISE_RE.match(joined):
+            words += spread_words(joined, _ts(times[0]), _ts(times[1]))
     words.sort(key=lambda w: w.start)
     return words
 

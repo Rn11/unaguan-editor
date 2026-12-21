@@ -25,6 +25,7 @@ from pathlib import Path
 
 from .compress import VideoProps, video_props
 from .cutting import TIMEOUT, CutOptions, _ffprobe_for, _run_ffmpeg, encoder_args, pick_encoder
+from .fsutil import replace_retry
 from .subtitles import Cue, Word, group_words, to_srt
 from .tools import require_tool, subprocess_kwargs
 
@@ -417,7 +418,11 @@ def export(src: str | Path, output: str | Path, words: list[Word], settings: Tik
             cmd = build_command(ff, src, tmp.resolve(), props, settings, enc, start, props.duration, bool(wd.ass))
             ok, err = _run_ffmpeg_cwd(cmd, tmp, cancel, max(240.0, props.duration * 25), wd.dir)
             if ok:
-                tmp.replace(out)
+                try:
+                    replace_retry(tmp, out)
+                except OSError:
+                    tmp.unlink(missing_ok=True)
+                    raise
                 if write_srt and words:
                     out.with_suffix(".srt").write_text(to_srt(cues_for(words, settings.style)), encoding="utf-8")
                 size = out.stat().st_size

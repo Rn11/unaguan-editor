@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, Qt, QThread, QUrl
@@ -13,6 +14,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QProgressBar, QProgressDialog, QPushButton, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget,
     QVBoxLayout, QWidget,
 )
+from shiboken6 import isValid
 
 from cs2clipper import __version__
 from cs2clipper.core import selfupdate, state
@@ -51,9 +53,12 @@ def _tint(it, bg: QColor | None):
     return it
 
 
+_READ_ONLY = Qt.ItemIsSelectable | Qt.ItemIsEnabled | Qt.ItemIsDragEnabled | Qt.ItemIsDropEnabled
+
+
 def _item(text, data=None, tip: str = "") -> QTableWidgetItem:
     it = QTableWidgetItem(str(text))
-    it.setFlags(it.flags() & ~Qt.ItemIsEditable)
+    it.setFlags(_READ_ONLY)
     if data is not None:
         it.setData(Qt.UserRole, data)
     if tip:
@@ -72,6 +77,33 @@ def _table(headers: list[str]) -> QTableWidget:
     return t
 
 
+class GroupBox(QComboBox):
+    """Auswahlliste der Notiz-Gruppen eines Videos. Enthält zuerst nur die Vorschläge; alle übrigen
+    Gruppen kommen dazu, sobald man die Liste benutzt. Bei 200 Videos und 500 Gruppen wären das sonst
+    100.000 Einträge, die bei jeder Zuordnung neu entstehen."""
+
+    def __init__(self, fill_rest):
+        super().__init__()
+        self._fill_rest = fill_rest
+
+    def complete(self) -> None:
+        if self._fill_rest is not None:
+            fill, self._fill_rest = self._fill_rest, None
+            fill(self)
+
+    def showPopup(self) -> None:  # noqa: N802
+        self.complete()
+        super().showPopup()
+
+    def enterEvent(self, ev) -> None:  # noqa: N802 - Mausrad wirkt auch ohne Klick
+        self.complete()
+        super().enterEvent(ev)
+
+    def focusInEvent(self, ev) -> None:  # noqa: N802 - Pfeiltasten, Tippen
+        self.complete()
+        super().focusInEvent(ev)
+
+
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -82,7 +114,7 @@ class MainWindow(QMainWindow):
         self.videos: list[Path] = []
         self.infos: dict[Path, backend.MediaInfo] = {}
         self.assignments: list[backend.Assignment] = []
-        self.manual: dict[Path, tuple[str, str] | None] = {}  # Video -> (Quelle, Gruppenname) vom Nutzer
+        self.manual: dict[Path, tuple[str, ...] | None] = {}  # Video -> (Quelle, Gruppenname) vom Nutzer
         self._threads: list[QThread] = []
         self.cut_worker: CutWorker | None = None
         self.known = backend.KnownClips.load()           # Clips vom letzten Lauf
@@ -102,6 +134,7 @@ class MainWindow(QMainWindow):
         self.review_current: tuple[str, int] | None = None
         self.review_done = 0
         self._ts_stale = False
+        self._plan_stale = False                           # Clip-Liste in Tab 5 beim nächsten Zeigen neu
 
         self.tabs = QTabWidget()
         self.setCentralWidget(self.tabs)
@@ -207,7 +240,8 @@ class MainWindow(QMainWindow):
             self.add_videos(backend.scan_folder(d))
 
     def add_videos(self, paths: list[Path]) -> None:
-        new = [Path(p) for p in paths if Path(p) not in self.videos]
+        have = set(self.videos)
+        new = [p for p in dict.fromkeys(map(Path, paths)) if p not in have]
         if not new:
             return
         self.videos += new
@@ -216,7 +250,11 @@ class MainWindow(QMainWindow):
         w = ProbeWorker(new)
         w.probed.connect(self._on_probed)
         w.finished.connect(self._reassign)
-        self._threads.append(start_in_thread(w, self))
+        self._start_worker(w)
+
+    def _start_worker(self, worker) -> None:
+        self._threads = [t for t in self._threads if isValid(t)]   # fertige Threads vergessen
+        self._threads.append(start_in_thread(worker, self))
 
     def _on_probed(self, info: backend.MediaInfo) -> None:
         self.infos[info.path] = info
@@ -258,7 +296,6 @@ class MainWindow(QMainWindow):
                 "Übernommene Korrekturen sind noch nicht gespeichert und gehen beim Neu-Einlesen verloren. Trotzdem?"
         ) != QMessageBox.Yes:
             return
-        self.dirty.clear()
         docs, errors = [], []
         for i in range(self.notes_list.count()):
             path = self.notes_list.item(i).text()
@@ -274,6 +311,8 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Keine Notizen", "Bitte eine Notizdatei hinzufügen oder Freitext eingeben.")
             return
         self.docs = docs
+        self.dirty.clear()          # erst jetzt: klappt das Einlesen nicht, bleiben die Korrekturen offen
+        self.save_btn.setEnabled(False)
         self._parse_gen += 1
         self._reload_pending.clear()
         self.notes_watcher.known = {}
@@ -284,8 +323,8 @@ class MainWindow(QMainWindow):
 
     def _refresh_all(self) -> None:
         self._update_known()
+        self._reassign()            # zuerst: die Clip-Tabelle zeigt nur Abschnitte mit zugeordnetem Video
         self._fill_timestamps()
-        self._reassign()
 
     # =================================================================== 2 Timestamps
     def _build_timestamps(self) -> QWidget:
@@ -641,6 +680,9 @@ class MainWindow(QMainWindow):
         return self._row_target(t, t.currentRow())
 
     def edit_selected_line(self) -> None:
+        if self._ts_stale:          # im Player geändert: Tabelle zeigt noch alte Zeilennummern
+            self._ts_stale = False
+            self._fill_timestamps()
         tgt = self._selected_target()
         if tgt is None:
             self.statusBar().showMessage("Bitte erst einen Clip oder ein Problem auswählen.")
@@ -717,9 +759,20 @@ class MainWindow(QMainWindow):
 
     def _doc_for(self, issue) -> backend.NotesDoc | None:
         for d in self.docs:
-            if issue in d.issues:
+            if any(i is issue for i in d.issues):
                 return d
         return None
+
+    def _free_text_current(self, doc) -> bool:
+        """False (mit Hinweis), wenn der Freitext seit dem Einlesen geändert wurde.
+
+        Korrekturen schreiben den eingelesenen Stand zurück, neu Getipptes ginge sonst verloren."""
+        if doc.is_file or self.free_text.toPlainText().rstrip().splitlines() == doc.text().rstrip().splitlines():
+            return True
+        QMessageBox.warning(self, "Freitext geändert",
+                            "Der Freitext wurde seit dem Einlesen geändert. Bitte in Tab 1 erst neu „Einlesen“, "
+                            "sonst ginge das neu Geschriebene verloren.")
+        return False
 
     def apply_selected_fix(self) -> None:
         r = self.issue_table.currentRow()
@@ -742,7 +795,7 @@ class MainWindow(QMainWindow):
         new_docs = []
         for d in self.docs:
             fixes = per_doc.get(id(d)) or []
-            if not fixes:
+            if not fixes or not self._free_text_current(d):
                 new_docs.append(d)
                 continue
             lines, rejected = backend.apply_fixes(d, fixes)
@@ -769,11 +822,13 @@ class MainWindow(QMainWindow):
                 except OSError as e:
                     msg = str(e) if isinstance(e, backend.NotesFileError) else backend.describe_os_error(e, d.source)
                     QMessageBox.critical(self, "Speichern fehlgeschlagen", msg)
-                    return backups
+                    break
                 self.notes_watcher.remember(d.source)
-        self.backed_up.update(d.source for d in self.docs if d.source in self.dirty)
-        self.dirty.clear()
-        self.save_btn.setEnabled(False)
+                self.backed_up.add(d.source)
+                self.dirty.discard(d.source)
+        else:
+            self.dirty.clear()
+        self.save_btn.setEnabled(bool(self.dirty))
         if backups:
             self.statusBar().showMessage("Gespeichert. Sicherung: " + ", ".join(b.name for b in backups))
         return backups
@@ -811,9 +866,17 @@ class MainWindow(QMainWindow):
         if self._signature(groups) != self._group_sig or len(old) != len(groups) or not self.assignments:
             self._reassign()
             return
-        remap = {id(o): n for o, n in zip(old, groups)}
+        self._swap_groups({id(o): n for o, n in zip(old, groups)})
+        self._group_objs = groups
+        self._fill_player_videos()
+        self._update_plan()
+        self._refill_clips_for_assignment()
+
+    def _swap_groups(self, remap: dict[int, backend.VideoGroup]) -> None:
+        """Alte Gruppen-Objekte (``id``) in Zuordnung und Auswahllisten durch die neu eingelesenen ersetzen."""
         for a in self.assignments:
-            a.chosen = remap.get(id(a.chosen)) if a.chosen is not None else None
+            if a.chosen is not None:
+                a.chosen = remap.get(id(a.chosen), a.chosen)
             for c in a.candidates:
                 c.group = remap.get(id(c.group), c.group)
         for r in range(self.assign_table.rowCount()):
@@ -828,25 +891,37 @@ class MainWindow(QMainWindow):
                             box.setItemText(i, _CLIPS_RE.sub(f"({len(ng.clips)} Clips)", box.itemText(i), count=1))
             if r < len(self.assignments):
                 self.assign_table.setItem(r, 5, self._clips_item(self.assignments[r].chosen))
-        self._group_objs = groups
-        self._fill_player_videos()
-        self._update_plan()
-        self._refill_clips_for_assignment()
 
     def _reassign(self) -> None:
         groups = self.all_groups()
         self._group_sig = self._signature(groups)
         self._group_objs = groups
         self.assignments = backend.assign(self.videos, self.infos, groups)
-        by_key = {(g.source, g.name): g for g in groups}
+        by_ref = {ref: g for g, ref in zip(groups, self._group_refs(groups))}
         for a in self.assignments:
             if a.video in self.manual:
                 m = self.manual[a.video]
-                a.chosen = by_key.get(m) if m else None
+                if m and m not in by_ref:
+                    continue        # Abschnitt gibt es nicht mehr: automatische Zuordnung lassen
+                a.chosen = by_ref[m] if m else None
+                a.ambiguous, a.warnings = False, []
         self._fill_assign_table()
         self._fill_player_videos()
         self._update_plan()
         self._refill_clips_for_assignment()
+
+    @staticmethod
+    def _group_refs(groups) -> list[tuple[str, ...]]:
+        """Merkbarer Schlüssel je Gruppe: (Quelle, Name), beim zweiten Abschnitt mit gleichem
+        Namen in derselben Quelle (Quelle, Name, "1") usw."""
+        count: dict[tuple[str, str], int] = {}
+        refs = []
+        for g in groups:
+            k = (g.source, g.name)
+            n = count.get(k, 0)
+            count[k] = n + 1
+            refs.append(k if n == 0 else (*k, str(n)))
+        return refs
 
     def _refill_clips_for_assignment(self) -> None:
         """Der Filter „nur geladene Videos“ hängt an der Zuordnung."""
@@ -862,22 +937,18 @@ class MainWindow(QMainWindow):
         t = self.assign_table
         t.setRowCount(len(self.assignments))
         groups = self.all_groups()
+        labels = {id(g): self._group_label(g) for g in groups}
         for r, a in enumerate(self.assignments):
             dur = backend.fmt(a.info.duration) if a.info.duration else (a.info.error or "…")
             t.setItem(r, 0, _item(a.video.name, str(a.video), str(a.video)))
             t.setItem(r, 1, _item(dur))
             t.setItem(r, 2, _item(a.info.audio_streams or "–"))
-            box = QComboBox()
+            box = GroupBox(self._add_other_groups)
             box.addItem("(keine – nicht schneiden)", None)
-            cand_ids = set()
             for i, c in enumerate(a.candidates):
-                box.addItem(("★ " if i == 0 else "") + self._group_label(c.group) + f"  – {c.score:.0f} Pkt.", c.group)
-                cand_ids.add(id(c.group))
-            if len(groups) > len(cand_ids):
-                box.insertSeparator(box.count())
-                for g in groups:
-                    if id(g) not in cand_ids and g.clips:
-                        box.addItem(self._group_label(g), g)
+                box.addItem(("★ " if i == 0 else "") + labels[id(c.group)] + f"  – {c.score:.0f} Pkt.", c.group)
+            if a.chosen is not None and all(c.group is not a.chosen for c in a.candidates):
+                box.complete()
             idx = next((i for i in range(box.count()) if box.itemData(i) is a.chosen), 0)
             box.setCurrentIndex(idx)
             box.currentIndexChanged.connect(lambda _i, row=r, b=box: self._choose(row, b.currentData()))
@@ -893,6 +964,15 @@ class MainWindow(QMainWindow):
                 _tint(t.item(r, col), bg)
         t.resizeColumnsToContents()
 
+    def _add_other_groups(self, box: QComboBox) -> None:
+        """Alle Gruppen, die nicht als Vorschlag in der Liste stehen, unten anhängen."""
+        have = {id(box.itemData(i)) for i in range(box.count())}
+        rest = [g for g in self.all_groups() if g.clips and id(g) not in have]
+        if rest:
+            box.insertSeparator(box.count())
+            for g in rest:
+                box.addItem(self._group_label(g), g)
+
     def _clips_item(self, group) -> QTableWidgetItem:
         n = len(group.clips) if group else 0
         new = self.new_count(group)
@@ -906,7 +986,8 @@ class MainWindow(QMainWindow):
         a.chosen = group
         a.ambiguous = False
         a.warnings = []
-        self.manual[a.video] = (group.source, group.name) if group else None
+        groups = self.all_groups()
+        self.manual[a.video] = next((ref for g, ref in zip(groups, self._group_refs(groups)) if g is group), None)
         self.assign_table.setItem(row, 5, self._clips_item(group))
         self._fill_player_videos()
         self._update_plan()
@@ -923,6 +1004,18 @@ class MainWindow(QMainWindow):
         i = box.findData(cur)
         box.setCurrentIndex(i if i >= 0 else -1)
         box.blockSignals(False)
+        self._sync_player_group()
+
+    def _sync_player_group(self) -> None:
+        """Player auf den aktuellen Stand der Zuordnung bringen, ohne das Video neu zu laden."""
+        p = self.player
+        if p.source is None:
+            return
+        a = next((a for a in self.assignments if a.video == p.source), None)
+        if a is None:
+            p.unload()              # Video wurde entfernt: auch die Datei freigeben
+        elif a.chosen is not p.group:
+            p.set_group(a.chosen)
 
     def _player_video_changed(self, idx: int) -> None:
         if 0 <= idx < len(self.assignments):
@@ -941,6 +1034,9 @@ class MainWindow(QMainWindow):
         if idx == 1 and self._ts_stale:
             self._ts_stale = False
             self._fill_timestamps()
+        elif idx == 4 and self.cut_worker is None:
+            # auch Clips erkennen, die inzwischen im Explorer gelöscht oder umbenannt wurden
+            self._update_plan()
 
     def _doc_of_group(self, group) -> backend.NotesDoc | None:
         for d in self.docs:
@@ -958,6 +1054,8 @@ class MainWindow(QMainWindow):
         Die Zuordnung bleibt erhalten (gleiche Gruppen an gleicher Stelle). Vor dem ersten Speichern
         einer Datei in dieser Sitzung wird eine Sicherungskopie angelegt.
         """
+        if not self._free_text_current(doc):
+            return False
         old_groups = list(doc.groups)
         nd = backend.reparse(doc, lines)
         if len(nd.groups) != len(old_groups):  # darf nicht passieren, Sicherheitsnetz
@@ -971,6 +1069,8 @@ class MainWindow(QMainWindow):
                                     f"{e}\n\nDie Notizdatei wurde nicht geändert. Bitte in Tab 1 neu einlesen.")
                 return False
             self.backed_up.add(doc.source)
+            self.dirty.discard(doc.source)      # offene Korrekturen aus Tab 2 wurden mitgespeichert
+            self.save_btn.setEnabled(bool(self.dirty))
             if hasattr(self, "notes_watcher"):
                 try:
                     self.notes_watcher.remember(doc.source)
@@ -985,18 +1085,21 @@ class MainWindow(QMainWindow):
         if record_undo:
             self.undo_stack.append((doc.source, list(doc.lines), list(nd.lines), what))
             del self.undo_stack[:-200]
-        self.docs[self.docs.index(doc)] = nd
+        self.docs = [nd if d is doc else d for d in self.docs]
         remap = {id(o): n for o, n in zip(old_groups, nd.groups)}
-        for a in self.assignments:
-            if a.chosen is not None and id(a.chosen) in remap:
-                a.chosen = remap[id(a.chosen)]
         if self.player.group is not None and id(self.player.group) in remap:
             self.player.update_group(remap[id(self.player.group)], select_line)
         self._update_known()  # neue Clip-Objekte -> Markierung "neu" neu bestimmen
+        self._swap_groups(remap)
+        self._group_objs = self.all_groups()
+        self._group_sig = self._signature(self._group_objs)
         self._ts_stale = True
         if self.tabs.currentIndex() == 1:
             self._tab_changed(1)
-        self._update_plan()
+        if self.tabs.currentIndex() == 4:
+            self._update_plan()
+        else:
+            self._plan_stale = True     # erst rechnen, wenn die Liste gebraucht wird (Bearbeiten bleibt flüssig)
         self.statusBar().showMessage(what)
         return True
 
@@ -1291,8 +1394,10 @@ class MainWindow(QMainWindow):
     def _update_plan(self, *_):
         if not hasattr(self, "cut_table"):
             return
+        self._plan_stale = False
         opts = self.cut_options()
-        plan = backend.plan_cuts(self.assignments, opts)
+        exists = backend.DirCache().exists      # je Ordner einmal lesen statt jede Datei einzeln prüfen
+        plan = backend.plan_cuts(self.assignments, opts, exists)
         everything = backend.plan_cuts(self.assignments, backend.CutOptions(**{**opts.__dict__, "overwrite": True}))
         new_ids = {id(j.clip) for j in plan.jobs}
         self._plan_skipped = plan.skipped
@@ -1314,7 +1419,7 @@ class MainWindow(QMainWindow):
             check.setFlags((check.flags() | Qt.ItemIsUserCheckable) & ~Qt.ItemIsEditable)
             on = self._cut_choice.get(self._cut_key(job), not done)
             check.setCheckState(Qt.Checked if on else Qt.Unchecked)
-            marks = (["geschnitten"] if done else []) + self._export_marks(job)
+            marks = (["geschnitten"] if done else []) + self._export_marks(job, exists)
             vals = [("* " if job.group.star else "") + job.group.name, c.nr, backend.fmt(c.start), backend.fmt(c.end),
                     ("[vielleicht] " if c.optional else "") + c.comment, ", ".join(marks)]
             t.setItem(r, 0, check)
@@ -1332,20 +1437,20 @@ class MainWindow(QMainWindow):
         self._n_done_hidden = n_done_hidden
         self._update_plan_label()
 
-    def _export_marks(self, job) -> list[str]:
+    @staticmethod
+    def _export_marks(job, exists) -> list[str]:
         """Was es zu diesem Clip schon gibt (Discord-/TikTok-Fassung)."""
         marks = []
-        try:
-            if backend.discord_output(job).exists():
-                marks.append("Discord")
-            if tiktok_core.output_for(job.output).exists():
-                marks.append("TikTok")
-        except OSError:
-            pass
+        if exists(backend.discord_output(job)):
+            marks.append("Discord")
+        if exists(tiktok_core.output_for(job.output)):
+            marks.append("TikTok")
         return marks
 
     def selected_jobs(self) -> list:
         """Die angehakten Clips im Tab „Schneiden“."""
+        if self._plan_stale:
+            self._update_plan()
         t = self.cut_table
         return [job for r, (job, _done) in enumerate(self._cut_rows)
                 if t.item(r, 0) is not None and t.item(r, 0).checkState() == Qt.Checked]
@@ -1438,7 +1543,7 @@ class MainWindow(QMainWindow):
         import dataclasses
         out = job.output
         n = 2
-        while (cand := out.with_name(f"{out.stem}_fassung{n}{out.suffix}")).exists():
+        while backend.existing_output(cand := out.with_name(f"{out.stem}_fassung{n}{out.suffix}")):
             n += 1
         return dataclasses.replace(job, output=cand)
 
@@ -1473,23 +1578,28 @@ class MainWindow(QMainWindow):
         self._existing = 0 if again else self._existing_total
         self._cut_choice = {}   # nach dem Lauf wieder Standard: nur Neues angehakt
         self._discord_after = list(jobs) if self.opt_discord.isChecked() else []
+        self._discord_overwrite = overwrite
         first = jobs[0]
         self._last_cut_folder = first.folder or first.output.parent
         opts = self.cut_options()
         opts.overwrite = overwrite
-        self.cut_worker = w = CutWorker(jobs, opts)
+        prepare = None
+        if self.opt_vegas.isChecked():
+            # misst die Clipdateien im Hintergrund, die Liste selbst ist danach sofort geschrieben
+            prepare = partial(backend.prepare_vegas, list(self.assignments), opts)
+        self.cut_worker = w = CutWorker(jobs, opts, prepare=prepare)
         w.progress.connect(self._cut_progress)
         w.jobDone.connect(self._cut_job_done)
         w.finished.connect(self._cut_finished)
         self.cut_btn.setEnabled(False)
         self.cancel_btn.setEnabled(True)
-        self._threads.append(start_in_thread(w, self))
+        self._start_worker(w)
 
     def cancel_cut(self) -> None:
         if self.cut_worker:
             self.cut_worker.cancel()
             self.cancel_btn.setEnabled(False)
-            self.log.appendPlainText("Abbruch angefordert – der laufende Clip wird noch fertig geschnitten.")
+            self.log.appendPlainText("Abbruch angefordert – der laufende Clip wird verworfen, fertige bleiben.")
 
     def _cut_progress(self, done: int, total: int, text: str) -> None:
         self.progress.setValue(done)
@@ -1502,7 +1612,7 @@ class MainWindow(QMainWindow):
             self.log.appendPlainText(f"FEHLER {job.group.name} Clip {job.clip.nr} (Zeile {job.clip.line}): {msg}")
         elif status == "neu":
             self.log.appendPlainText(f"neu: {msg}")
-            if "Keyframe" in msg and "framegenau" in msg:
+            if "neu kodiert, damit" in msg:     # siehe cutting.run_job
                 self._keyframe_reencodes = getattr(self, "_keyframe_reencodes", 0) + 1
 
     def _cut_finished(self, counts: dict) -> None:
@@ -1525,7 +1635,7 @@ class MainWindow(QMainWindow):
         jobs = [j for j in getattr(self, "_discord_after", []) if j.output.exists()]
         self._discord_after = []
         if jobs and not counts["abgebrochen"]:
-            self._start_discord(jobs, [], open_folder=False)
+            self._start_discord(jobs, [], open_folder=False, overwrite=self._discord_overwrite)
             return
         self._update_plan()
         if counts["neu"]:
@@ -1594,12 +1704,21 @@ class MainWindow(QMainWindow):
         if not jobs:
             self.statusBar().showMessage("Geht nicht: " + ("; ".join(skipped) or "kein Clip"))
             return None
+        for old in list(getattr(self, "_tiktok_editors", [])):
+            if not old.isVisible() and not old.busy:
+                self._tiktok_editors.remove(old)
+                old.deleteLater()
+            elif old.out == tiktok_core.output_for(jobs[0].output):
+                old.show()          # schon offen: nach vorn holen statt zweimal dieselbe Datei schreiben
+                old.raise_()
+                old.activateWindow()
+                return old
         try:
             ed = TikTokEditor(jobs[0], self)
         except Exception as e:  # noqa: BLE001 - z. B. ffmpeg fehlt, Video kaputt
             QMessageBox.warning(self, "TikTok", f"Der Clip kann nicht geöffnet werden: {e}")
             return None
-        self._tiktok_editors = [e for e in getattr(self, "_tiktok_editors", []) if e.isVisible()] + [ed]
+        self._tiktok_editors = getattr(self, "_tiktok_editors", []) + [ed]
         ed.show()
         return ed
 
@@ -1616,7 +1735,7 @@ class MainWindow(QMainWindow):
         self._start_discord(jobs, skipped, open_folder=True)
         return True
 
-    def _start_discord(self, jobs: list, skipped: list[str], open_folder: bool) -> None:
+    def _start_discord(self, jobs: list, skipped: list[str], open_folder: bool, overwrite: bool = False) -> None:
         mb = self.opt_discord_mb.value()
         for sk in skipped:
             self.log.appendPlainText("ausgelassen: " + sk)
@@ -1626,14 +1745,15 @@ class MainWindow(QMainWindow):
         self._discord_open = open_folder
         self._discord_folder = backend.discord_output(jobs[0]).parent
         self.cut_worker = w = CutWorker(jobs, self.cut_options(), label="Discord: ",
-                                        runner=lambda job, cancel: backend.compress_job(job, mb, cancel))
+                                        runner=lambda job, cancel: backend.compress_job(job, mb, cancel,
+                                                                                            overwrite))
         w.progress.connect(self._cut_progress)
         w.jobDone.connect(self._discord_job_done)
         w.finished.connect(self._discord_finished)
         self.cut_btn.setEnabled(False)
         self.discord_btn.setEnabled(False)
         self.cancel_btn.setEnabled(True)
-        self._threads.append(start_in_thread(w, self))
+        self._start_worker(w)
 
     def _discord_job_done(self, status: str, msg: str, job) -> None:
         where = f"{job.group.name} Clip {job.clip.nr}: " if job is not None else ""
@@ -1842,7 +1962,7 @@ class MainWindow(QMainWindow):
         self._parse_gen += 1
         w = ParseWorker(sorted(self._reload_pending), self._parse_gen)
         w.finished.connect(self._notes_reparsed)
-        self._threads.append(start_in_thread(w, self))
+        self._start_worker(w)
 
     @staticmethod
     def _matches_memory(doc) -> bool:
@@ -1867,6 +1987,8 @@ class MainWindow(QMainWindow):
         by_src = {d.source: d for d in docs}
         known = {d.source for d in self.docs}
         if not any(s in known for s in by_src):
+            if errors:
+                self.statusBar().showMessage("Neu einlesen nicht möglich: " + "; ".join(errors), 8000)
             return
         self.docs = [by_src.get(d.source, d) if d.source not in self.dirty else d for d in self.docs]
         self._refresh_after_reload()
@@ -1989,7 +2111,7 @@ class MainWindow(QMainWindow):
         self._parse_gen += 1
         self.notes_watcher.set_files([])
         self._clip_cache = None
-        self.player.player.stop()
+        self.player.unload()
         self._refresh_all()
         self.summary.setText("")
         self.tabs.setCurrentIndex(0)
@@ -2052,7 +2174,15 @@ class MainWindow(QMainWindow):
         self.save_session()
         if self.cut_worker:
             self.cut_worker.cancel()
-        for th in list(self._threads):
+        editors = [e for e in getattr(self, "_tiktok_editors", []) if isValid(e)]
+        for ed in editors:
+            ed.close()              # bricht Export/Spracherkennung ab
+        threads = [t for t in self._threads + [t for ed in editors for t in ed.threads()] if isValid(t)]
+        for th in threads:
+            cancel = getattr(getattr(th, "_worker", None), "cancel", None)
+            if cancel is not None:
+                cancel()
+        for th in threads:
             try:
                 th.quit()
                 th.wait(5000)

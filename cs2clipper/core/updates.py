@@ -20,7 +20,7 @@ from cs2clipper import __version__
 log = logging.getLogger("cs2clipper")
 
 REPO = "Rn11/unaguan-editor"
-API_URL = f"https://api.github.com/repos/{REPO}/releases?per_page=20"
+API_URL = f"https://api.github.com/repos/{REPO}/releases?per_page=100"
 RELEASES_PAGE = f"https://github.com/{REPO}/releases"
 SETTING_KEY = "update_check"
 
@@ -111,7 +111,7 @@ def fetch_releases(timeout: float = 6.0) -> list:
     req = urllib.request.Request(API_URL, headers={
         "Accept": "application/vnd.github+json", "User-Agent": f"CS2Clipper/{__version__}"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 (feste https-URL)
-        return json.loads(resp.read(2_000_000).decode("utf-8"))
+        return json.loads(resp.read(20_000_000).decode("utf-8"))
 
 
 def check(current: str = __version__, timeout: float = 6.0, raise_errors: bool = False) -> UpdateInfo | None:

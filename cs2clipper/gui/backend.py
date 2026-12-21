@@ -10,12 +10,14 @@ import os
 import re
 import shutil
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from cs2clipper.core.known import KnownClips  # noqa: F401
 from cs2clipper.core import compress, cutting, edit, matching, state, tools, vegas  # noqa: F401
-from cs2clipper.core.cutting import SKIP_EXISTS, CutJob, CutOptions, CutPlan  # noqa: F401
+from cs2clipper.core.cutting import (  # noqa: F401
+    SKIP_EXISTS, CutJob, CutOptions, CutPlan, DirCache, existing_output,
+)
 from cs2clipper.core.matching import VIDEO_EXT, VideoFile  # noqa: F401
 from cs2clipper.core.notes import (  # noqa: F401
     FEHLER, FREITEXT, HINWEIS, WARNUNG, Clip, Fix, Issue, NotesDoc, NotesFileError, VideoGroup,
@@ -105,9 +107,10 @@ class Assignment:
         return VideoFile(self.video, self.info.duration)
 
 
-def candidates_for(video: VideoFile, groups: list[VideoGroup], limit: int = 8) -> list[Candidate]:
+def candidates_for(video: VideoFile, groups: list[VideoGroup], limit: int = 8,
+                   max_times: dict[int, int] | None = None) -> list[Candidate]:
     out = []
-    for g, score in matching.suggest_groups_for_video(video, groups, limit=limit):
+    for g, score in matching.suggest_groups_for_video(video, groups, limit=limit, max_times=max_times):
         reason = "; ".join(matching.score_candidate(g, video).reasons)
         out.append(Candidate(g, round(score * 100, 1), reason))
     return out
@@ -122,13 +125,14 @@ def assign(videos: list[Path], infos: dict[Path, MediaInfo], groups: list[VideoG
     for m in result.matches:
         if m.needs_choice and m.candidates:
             open_top.setdefault(id(m.candidates[0].video), []).extend(m.warnings)
+    max_times = {id(g): g.max_time for g in groups}
     taken = {id(m.group) for m in result.matches if m.chosen}
     out = []
     for v, vf in zip(videos, vfs):
         m = by_video.get(id(vf))
         # Gruppen, die schon automatisch einem anderen Video gehören, nicht als Top-Vorschlag
         others = taken - ({id(m.group)} if m else set())
-        cands = candidates_for(vf, [g for g in groups if id(g) not in others])
+        cands = candidates_for(vf, [g for g in groups if id(g) not in others], max_times=max_times)
         warns = list(m.warnings) if m else list(dict.fromkeys(open_top.get(id(vf), [])))
         out.append(Assignment(
             v, infos.get(v) or MediaInfo(v), cands,
@@ -148,8 +152,9 @@ class Plan:
     skipped: list[str]
 
 
-def plan_cuts(assignments: list[Assignment], opts: CutOptions) -> Plan:
+def plan_cuts(assignments: list[Assignment], opts: CutOptions, exists=None) -> Plan:
     """Alle zu schneidenden Clips. Alles Ausgelassene steht mit Grund in ``skipped``."""
+    exists = exists or DirCache().exists
     jobs, skipped, existing = [], [], 0
     for a in assignments:
         if a.chosen is None:
@@ -160,7 +165,7 @@ def plan_cuts(assignments: list[Assignment], opts: CutOptions) -> Plan:
             continue
         if a.info.duration:
             _durations[a.video] = a.info.duration
-        p = cutting.plan_group(a.chosen, a.video_file, opts)
+        p = cutting.plan_group(a.chosen, a.video_file, opts, exists=exists)
         jobs += p.jobs
         existing += len(p.existing)
         reasons = [s for s in p.skipped if s.reason != SKIP_EXISTS]
@@ -181,8 +186,8 @@ def run_job(job: CutJob, opts: CutOptions, cancel: threading.Event | None = None
     Wirft nie: jeder Fehler kommt als deutsche Meldung mit Lösungsvorschlag zurück.
     """
     try:
-        if job.output.exists() and not opts.overwrite:
-            return "vorhanden", str(job.output)
+        if not opts.overwrite and (have := existing_output(job.output)):
+            return "vorhanden", str(have)
         if not job.source.exists():
             return "fehler", f"Video {job.source.name} nicht mehr vorhanden (verschoben oder gelöscht?)"
         r = cutting.run_job(job, opts=opts, cancel=cancel)
@@ -316,8 +321,9 @@ def _existing_parent(p: Path) -> Path | None:
 def preflight(jobs: list[CutJob]) -> list[str]:
     """Prüft vor dem Schneiden Zielordner (beschreibbar, genug Platz). Liefert deutsche Probleme."""
     problems: list[str] = []
-    need: dict[Path, float] = {}
-    dirs: dict[Path, Path] = {}
+    need: dict[int, float] = {}         # je Laufwerk: mehrere Zielordner teilen sich den Platz
+    device: dict[Path, int] = {}
+    dirs: dict[Path, None] = {}
     for j in jobs:
         root = _existing_parent(j.output.parent)
         if root is None:
@@ -326,17 +332,23 @@ def preflight(jobs: list[CutJob]) -> list[str]:
         if root.is_file():
             problems.append(f"{root} ist eine Datei, kein Ordner – bitte einen anderen Zielordner wählen.")
             continue
-        dirs.setdefault(root, j.output.parent)
+        dirs.setdefault(root)
         try:
             size, dur = j.source.stat().st_size, None
             dur = _durations.get(j.source)
             rate = size / dur if dur else 0
         except OSError:
             rate = 0
-        need[root] = need.get(root, 0.0) + rate * j.duration
+        if root not in device:
+            try:
+                device[root] = root.stat().st_dev
+            except OSError:
+                device[root] = -len(device) - 1
+        need[device[root]] = need.get(device[root], 0.0) + rate * j.duration
         if len(str(j.output)) > 250 and os.name == "nt":
             problems.append(f"Pfad zu lang für Windows: {j.output} – bitte einen kürzeren Zielordner wählen.")
-    for root, target in dirs.items():
+    full: set[int] = set()
+    for root in dirs:
         test = root / f".cs2clipper-schreibtest-{os.getpid()}"
         try:
             test.write_bytes(b"x")
@@ -348,14 +360,30 @@ def preflight(jobs: list[CutJob]) -> list[str]:
             free = shutil.disk_usage(root).free
         except OSError:
             continue
-        if need.get(root, 0) * 1.1 > free:
+        dev = device[root]
+        if need.get(dev, 0) * 1.1 > free and dev not in full:
+            full.add(dev)
             problems.append(f"Vermutlich zu wenig Platz in {root}: frei {free / 1e9:.1f} GB, "
-                            f"benötigt etwa {need[root] / 1e9:.1f} GB.")
+                            f"benötigt etwa {need[dev] / 1e9:.1f} GB.")
     return list(dict.fromkeys(problems))
 
 
 #: Videolängen für die Platzschätzung (wird von plan_cuts gefüllt)
 _durations: dict[Path, float] = {}
+
+
+def _vegas_jobs(assignments: list[Assignment], opts: CutOptions) -> list[CutJob]:
+    return plan_cuts(assignments, replace(opts, overwrite=True)).jobs   # auch schon vorhandene Clips
+
+
+def prepare_vegas(assignments: list[Assignment], opts: CutOptions, cancel: threading.Event) -> None:
+    """Vorarbeit für :func:`vegas_lists` im Hintergrund: misst, wo die vorhandenen Clipdateien beginnen.
+    Das Ergebnis merkt sich der Kern, ``vegas_lists`` muss danach kein ffprobe mehr starten."""
+    try:
+        ffprobe = tools.require_tool("ffprobe")
+    except tools.ToolNotFound:
+        return
+    vegas.measure_offsets(_vegas_jobs(assignments, opts), ffprobe, cancel)
 
 
 def vegas_lists(assignments: list[Assignment], opts: CutOptions, mode: str = "clips") -> list[Path]:
@@ -364,9 +392,7 @@ def vegas_lists(assignments: list[Assignment], opts: CutOptions, mode: str = "cl
     ``clips``: nur vorhandene Clipdateien; ``original``: verweist auf die Originalvideos
     (dafür muss nichts geschnitten sein).
     """
-    from dataclasses import replace
-    all_opts = replace(opts, overwrite=True)  # auch schon vorhandene Clips einplanen
-    jobs = plan_cuts(assignments, all_opts).jobs
+    jobs = _vegas_jobs(assignments, opts)
     try:
         ffprobe = tools.require_tool("ffprobe") if mode == "clips" else None
     except Exception:  # noqa: BLE001  ohne ffprobe: Liste ohne Vorlauf-Korrektur

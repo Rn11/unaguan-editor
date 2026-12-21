@@ -217,17 +217,17 @@ def test_next_keyframe_is_used_when_keyframe_far_before(sources, tmp_path):
     assert ev.length == pytest.approx(9.5 + r.preroll)
     # VEGAS-Liste aus neu geplanten Jobs (preroll unbekannt): wird an der Datei gemessen
     planned = C.CutJob(job.group, job.clip, path, job.output, 10.0, 9.5, False)
-    assert C.clip_offset(planned, FFPROBE) == pytest.approx(r.preroll, abs=1e-3)
+    assert C._measure_offset(planned, FFPROBE) == pytest.approx(r.preroll, abs=1e-3)
 
 
 def test_clip_offset_measures_copy_and_accurate(sources, tmp_path):
     path, fps, _ = sources["h264_mkv_obsauto"]
     job, r, _ = _cut_opts(sources["h264_mkv_obsauto"], tmp_path, 12.3, 16.3, C.CutOptions(mode=C.MODE_COPY), "o1")
     planned = C.CutJob(None, None, path, job.output, 12.3, 4.0, False)
-    assert C.clip_offset(planned, FFPROBE) == pytest.approx(r.preroll, abs=1e-3)
+    assert C._measure_offset(planned, FFPROBE) == pytest.approx(r.preroll, abs=1e-3)
     job, r, _ = _cut_opts(sources["h264_mkv_obsauto"], tmp_path, 12.3, 16.3, C.CutOptions(mode=C.MODE_ACCURATE), "o2")
     planned = C.CutJob(None, None, path, job.output, 12.3, 4.0, False)
-    assert C.clip_offset(planned, FFPROBE) == 0.0
+    assert C._measure_offset(planned, FFPROBE) == 0.0
 
 
 def test_fast_encoding_is_frame_exact_too(sources, tmp_path):

@@ -15,6 +15,8 @@ optional mit einer Lücke dazwischen.
 """
 from __future__ import annotations
 
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
@@ -144,6 +146,19 @@ def _with_existing_output(job: CutJob) -> CutJob | None:
             from dataclasses import replace
             return replace(job, output=alt)
     return None
+
+
+def measure_offsets(jobs: Iterable[CutJob], ffprobe: str | Path, cancel: threading.Event | None = None) -> None:
+    """Versatz aller vorhandenen Clipdateien messen und merken (:func:`cutting.clip_offset`).
+    Dauert bei vielen Clips, darum für den Hintergrund und mit mehreren ffprobe nebeneinander."""
+    def one(job: CutJob) -> None:
+        if cancel is not None and cancel.is_set():
+            return
+        have = _with_existing_output(job)
+        if have is not None:
+            _with_offset(have, ffprobe)
+    with ThreadPoolExecutor(max_workers=4, thread_name_prefix="vegas") as pool:
+        list(pool.map(one, jobs))
 
 
 def _with_offset(job: CutJob, ffprobe: str | Path) -> CutJob:

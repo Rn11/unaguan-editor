@@ -21,7 +21,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .cutting import TIMEOUT, _ffprobe_for, _run_ffmpeg, eval_fraction, pick_encoder
-from .tools import require_tool, subprocess_kwargs
+from .fsutil import replace_retry
+from .tools import ToolNotFound, require_tool, subprocess_kwargs
 
 DISCORD_MB = 20
 #: Anteil der Zielgröße, der tatsächlich genutzt wird (Rest = Sicherheitsabstand)
@@ -184,6 +185,25 @@ def build_command(ffmpeg: str | Path, src: Path, out: Path, props: VideoProps, s
     return base + vargs + aargs + ["-movflags", "+faststart", str(out)]
 
 
+def _same_length(src: Path, out: Path, start: float | None, duration: float | None,
+                 ffmpeg: str | Path | None) -> bool:
+    """Passt die vorhandene Datei noch zum Abschnitt? Wurde das Clipende (oder der Puffer) seitdem
+    geändert, hat sie denselben Namen, aber eine andere Länge. Im Zweifel ja."""
+    try:
+        fp = _ffprobe_for(ffmpeg or require_tool("ffmpeg"))
+        have = video_props(out, fp).duration
+    except ToolNotFound:
+        return True
+    except CompressError:
+        return False        # kaputt: neu erzeugen
+    try:
+        total = video_props(src, fp).duration
+    except CompressError:
+        return True         # Aufnahme nicht (mehr) lesbar: behalten, was da ist
+    want = total if start is None else min(duration or total, total - start)
+    return want <= 0 or abs(have - want) < 0.75
+
+
 def compress(src: str | Path, output: str | Path | None = None, target_mb: float = DISCORD_MB, *,
              ffmpeg: str | Path | None = None, encoder: str = "auto", overwrite: bool = False,
              start: float | None = None, duration: float | None = None,
@@ -196,7 +216,8 @@ def compress(src: str | Path, output: str | Path | None = None, target_mb: float
     src = Path(src)
     out = Path(output) if output else output_for(src)
     try:
-        if out.exists() and not overwrite and out.stat().st_size <= target_bytes(target_mb):
+        if (out.exists() and not overwrite and out.stat().st_size <= target_bytes(target_mb)
+                and _same_length(src, out, start, duration, ffmpeg)):
             return CompressResult(True, out, out.stat().st_size, note="schon vorhanden", skipped=True)
         if not src.exists():
             raise CompressError(f"{src.name} nicht gefunden (verschoben oder gelöscht?).")
@@ -228,7 +249,11 @@ def compress(src: str | Path, output: str | Path | None = None, target_mb: float
                 break
             size = tmp.stat().st_size
             if size <= limit:
-                tmp.replace(out)
+                try:
+                    replace_retry(tmp, out)
+                except OSError:
+                    tmp.unlink(missing_ok=True)
+                    raise
                 res = f"{s.height}p" if s.height else f"{props.height}p" if props.height else "Originalgröße"
                 fps = s.fps or props.fps
                 note = (f"{size / 1e6:.1f} MB, {res}" + (f", {fps:.0f} fps" if fps else "")

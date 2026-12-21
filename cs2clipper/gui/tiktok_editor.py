@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QSlider, QSpinBox,
     QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
+from shiboken6 import isValid
 
 from cs2clipper.core import state, subtitles, tiktok, whisper
 from cs2clipper.core.compress import video_props
@@ -189,6 +190,9 @@ class TikTokEditor(QDialog):
 
         self._timer = QTimer(self, singleShot=True, interval=120)
         self._timer.timeout.connect(self._render_preview)
+        # Regler liefern beim Ziehen Dutzende Werte pro Sekunde: erst danach auf die Platte schreiben
+        self._save_timer = QTimer(self, singleShot=True, interval=500)
+        self._save_timer.timeout.connect(lambda: save_settings(self.settings))
         self._load_into_widgets()
         self._fill_cues()
         self._time_changed()
@@ -489,7 +493,7 @@ class TikTokEditor(QDialog):
             return
         self._update_labels()
         self.settings = self.current_settings()
-        save_settings(self.settings)
+        self._save_timer.start()
         self._timer.start()
 
     # ------------------------------------------------------------------ Vorschau
@@ -503,7 +507,8 @@ class TikTokEditor(QDialog):
             self._preview_again = True
             return
         self._preview_busy = True
-        t = self.time_slider.value() / 10
+        # am Clipende kann das Video zu Ende sein, dort gibt es kein Bild mehr
+        t = max(0.0, min(self.time_slider.value() / 10, self.job.duration - 0.1))
         words = list(self.words)
         sets = self.current_settings()
         src, start, props, ff = self.job.source, self.job.start, self.props, self.ffmpeg
@@ -782,8 +787,20 @@ class TikTokEditor(QDialog):
         else:
             self.status.setText(res.error if res.error != "abgebrochen" else "Export abgebrochen.")
 
+    @property
+    def busy(self) -> bool:
+        return self._job_worker is not None or self._preview_busy
+
+    def threads(self) -> list:
+        """Noch laufende Hintergrund-Threads (das Hauptfenster wartet beim Beenden darauf)."""
+        ths = [getattr(self, "_preview_thread", None), getattr(self, "_job_thread", None)]
+        return [t for t in ths if t is not None and isValid(t)]
+
     def closeEvent(self, ev) -> None:  # noqa: N802
         if self._job_worker is not None:
             self._job_worker.cancel_event.set()
+        self._timer.stop()
+        self._save_timer.stop()
+        self._preview_again = False
         save_settings(self.current_settings())
         super().closeEvent(ev)
