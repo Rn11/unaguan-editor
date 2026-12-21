@@ -26,7 +26,7 @@ def test_editor_preview_style_import_export(win, qtbot, video_dir, notes_file, t
     first = ed._pixmap.toImage()
     ed.zoom.setValue(0)                             # Balken
     qtbot.waitUntil(lambda: ed._pixmap.toImage() != first, timeout=20000)
-    assert tiktok_editor.load_settings().framing.zoom == 0   # gemerkt
+    qtbot.waitUntil(lambda: tiktok_editor.load_settings().framing.zoom == 0, timeout=5000)   # gemerkt
 
     srt = tmp_path / "u.srt"
     srt.write_text("1\n00:00:00,000 --> 00:00:02,000\nwas für ein clutch\n", encoding="utf-8")

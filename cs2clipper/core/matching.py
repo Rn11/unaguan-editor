@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
@@ -92,9 +93,13 @@ def scan_videos(paths: Iterable[str | Path], exclude_dirs: Iterable[str] = ("cli
     out: dict[Path, VideoFile] = {}
     for p in map(Path, paths):
         if p.is_dir():
-            for f in sorted(p.rglob("*")):
-                if f.is_file() and f.suffix.lower() in VIDEO_EXT and \
-                        not any(part.lower() in excl for part in f.relative_to(p).parts[:-1]):
+            # ausgelassene Ordner gar nicht erst betreten, nur bei Videos die Platte fragen
+            found = []
+            for folder, dirs, files in os.walk(p):
+                dirs[:] = [d for d in dirs if d.lower() not in excl]
+                found += [Path(folder, f) for f in files if os.path.splitext(f)[1].lower() in VIDEO_EXT]
+            for f in sorted(found):
+                if f.is_file():
                     out.setdefault(f.resolve(), VideoFile(f))
         elif p.is_file() and p.suffix.lower() in VIDEO_EXT:
             out.setdefault(p.resolve(), VideoFile(p))
@@ -115,7 +120,7 @@ def _numbers(s: str) -> list[int]:
     return [int(x) for x in re.findall(r"\d+", s)]
 
 
-@lru_cache(maxsize=65536)
+@lru_cache(maxsize=262144)
 def name_similarity(group_name: str, file_stem: str) -> float:
     """0..1. Gleiche Hauptnummer zählt stark (cs2_045 vs. 'cs2 045 (1)')."""
     if not group_name:
@@ -137,11 +142,12 @@ def name_similarity(group_name: str, file_stem: str) -> float:
     return round(ratio, 3)
 
 
-def length_fit(group: VideoGroup, video: VideoFile) -> tuple[bool | None, float]:
-    """(passt, Score 0..1). Score belohnt Notizen, die das Video gut ausfüllen."""
+def length_fit(group: VideoGroup, video: VideoFile, max_time: int | None = None) -> tuple[bool | None, float]:
+    """(passt, Score 0..1). Score belohnt Notizen, die das Video gut ausfüllen.
+    ``max_time``: schon bekannte ``group.max_time`` (sparen, wenn viele Videos verglichen werden)."""
     if video.duration is None or not group.clips:
         return None, 0.5
-    mx = group.max_time
+    mx = group.max_time if max_time is None else max_time
     if mx > video.duration + LENGTH_TOLERANCE:
         return False, 0.0
     cover = min(1.0, mx / video.duration) if video.duration > 0 else 0.0
@@ -157,10 +163,23 @@ def _length_warnings(group: VideoGroup, video: VideoFile) -> list[str]:
     return []
 
 
+def _score(group: VideoGroup, video: VideoFile, stem: str,
+           max_time: int | None = None) -> tuple[float, float, bool | None]:
+    """(Score, Namensähnlichkeit, Länge passt?) ohne Begründungstexte."""
+    ns = name_similarity(group.name, stem)
+    fits, ls = length_fit(group, video, max_time)
+    if fits is False:
+        score = 0.0
+    elif group.name:
+        score = 0.65 * ns + 0.35 * ls
+    else:
+        score = ls  # Freitext ohne Namen: nur Plausibilität
+    return round(score, 3), ns, fits
+
+
 def score_candidate(group: VideoGroup, video: VideoFile) -> Candidate:
     from .notes import fmt
-    ns = name_similarity(group.name, video.stem)
-    fits, ls = length_fit(group, video)
+    score, ns, fits = _score(group, video, video.stem)
     reasons = []
     if ns >= 0.8:
         reasons.append(f"Name ähnlich ({video.stem})")
@@ -170,13 +189,7 @@ def score_candidate(group: VideoGroup, video: VideoFile) -> Candidate:
         reasons.append(f"zu kurz ({fmt(video.duration)} < {fmt(group.max_time)})")
     else:
         reasons.append("Länge unbekannt")
-    if fits is False:
-        score = 0.0
-    elif group.name:
-        score = 0.65 * ns + 0.35 * ls
-    else:
-        score = ls  # Freitext ohne Namen: nur Plausibilität
-    return Candidate(video, round(score, 3), reasons, fits)
+    return Candidate(video, score, reasons, fits)
 
 
 def match(groups: Iterable[VideoGroup], videos: Iterable[VideoFile], *, include_starred: bool = True,
@@ -223,10 +236,10 @@ def match(groups: Iterable[VideoGroup], videos: Iterable[VideoFile], *, include_
     for g in groups:
         if id(g) in results:
             continue
-        cands = [score_candidate(g, v) for v in (free if not g.duplicate else videos)]
-        cands = [c for c in cands if c.score > 0]
-        if g.name:  # benannte Gruppe: völlig andere Namen nur, wenn die Länge passt
-            cands = [c for c in cands if c.score >= 0.3]
+        mx = g.max_time
+        # benannte Gruppe: völlig andere Namen nur, wenn die Länge passt
+        cands = [score_candidate(g, v) for v in (free if not g.duplicate else videos)
+                 if (sc := _score(g, v, v.stem, mx)[0]) > 0 and (not g.name or sc >= 0.3)]
         cands.sort(key=lambda c: -c.score)
         if g.duplicate:
             m = GroupMatch(g, cands, None, CHOICE if cands else NONE,
@@ -260,9 +273,12 @@ def match(groups: Iterable[VideoGroup], videos: Iterable[VideoFile], *, include_
     return MatchResult(matches, unused)
 
 
-def suggest_groups_for_video(video: VideoFile, groups: Iterable[VideoGroup], limit: int = 5) -> list[tuple[VideoGroup, float]]:
-    """Umgekehrte Richtung: passende Notizgruppen für ein einzelnes Video (für die Auswahl in der GUI)."""
-    scored = [(g, score_candidate(g, video).score) for g in groups if g.clips]
+def suggest_groups_for_video(video: VideoFile, groups: Iterable[VideoGroup], limit: int = 5,
+                             max_times: dict[int, int] | None = None) -> list[tuple[VideoGroup, float]]:
+    """Umgekehrte Richtung: passende Notizgruppen für ein einzelnes Video (für die Auswahl in der GUI).
+    ``max_times``: ``id(Gruppe) -> max_time``, falls schon berechnet."""
+    stem, mx = video.stem, max_times or {}
+    scored = [(g, _score(g, video, stem, mx.get(id(g)))[0]) for g in groups if g.clips]
     scored = [x for x in scored if x[1] > 0]
     scored.sort(key=lambda x: -x[1])
     return scored[:limit]

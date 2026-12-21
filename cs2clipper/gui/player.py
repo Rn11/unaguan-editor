@@ -212,6 +212,10 @@ class ClipTimeline(QWidget):
             i, which, _s, _e = self._drag
             t = float(round(self.seconds_at(x)))
             m = self.markers[i]
+            if _s < _e:     # ein gültiger Clip bleibt gültig: mindestens 1 s lang
+                t = min(t, m.end - 1) if which == "start" else max(t, m.start + 1)
+            if t == (m.start if which == "start" else m.end):
+                return      # gleiche Sekunde: nicht für jeden Pixel neu ins Video springen
             if which == "start":
                 m.start = t
             else:
@@ -459,7 +463,7 @@ class PlayerWidget(QWidget):
         self.source = Path(path)
         self.group = group
         self._pending_seek = None
-        self._pos = 0.0
+        self._pos = self._last_pos = 0.0
         self.timeline.pending_start = None
         self.timeline.reset_zoom()
         self.player.setSource(QUrl.fromLocalFile(str(path)))
@@ -467,6 +471,30 @@ class PlayerWidget(QWidget):
             self.timeline.set_duration(duration)
         self._fill_clips()
         self.status.setText(f"{self.source.name}" + (f"  ↔  {group.name} ({len(group.clips)} Clips)" if group else ""))
+
+    def unload(self) -> None:
+        """Kein Video mehr zeigen und die Datei freigeben (z. B. Video aus der Liste entfernt)."""
+        self.player.stop()
+        self.player.setSource(QUrl())
+        self.source = None
+        self._pending_seek = None
+        self._pos = self._last_pos = 0.0
+        self.timeline.pending_start = None
+        self.timeline.set_duration(0.0)
+        self.timeline.reset_zoom()
+        self.end_lbl.setVisible(False)
+        self.status.setText("")
+        self.set_group(None)
+
+    def set_group(self, group) -> None:
+        """Anderen Notiz-Abschnitt zum laufenden Video zeigen. Ist es derselbe Abschnitt, neu
+        eingelesen, bleibt die Auswahl."""
+        old = self.group
+        if old is not None and group is not None and (old.source, old.name) == (group.source, group.name):
+            self.update_group(group)
+            return
+        self.group = group
+        self._fill_clips()
 
     def update_group(self, group, select_line: int | None = None) -> None:
         """Neu eingelesene Gruppe anzeigen, ohne das Video neu zu laden. Auswahl bleibt (oder ``select_line``)."""
@@ -724,6 +752,10 @@ class PlayerWidget(QWidget):
         if c is None:
             self.status.setText("Erst einen Clip in der Liste oder Zeitleiste auswählen.")
             return
+        new = (c.start + delta, c.end) if which == "start" else (c.start, c.end + delta)
+        if new[1] <= new[0] and c.end > c.start:
+            self.status.setText("Kürzer als 1 Sekunde geht nicht.")
+            return
         if which == "start":
             self._request_times(c, c.start + delta, c.end)
             self.seek(max(0.0, c.start + delta))
@@ -754,6 +786,9 @@ class PlayerWidget(QWidget):
             self.select_row(idx)
             return
         self._request_times(c, start, end)
+        if self.group is not None and idx < len(self.group.clips) and self.group.clips[idx] is c:
+            self._fill_clips(keep_selection=True)   # nicht gespeichert: wieder den echten Stand zeigen
+            self.select_row(idx)
 
     def mark_in(self) -> None:
         if not self._editing():

@@ -14,6 +14,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from .fsutil import replace_retry
+
 log = logging.getLogger("cs2clipper")
 
 SETTINGS_FILE = "settings.json"
@@ -49,7 +51,7 @@ def write_json(name: str, data: dict[str, Any]) -> bool:
     try:
         d.mkdir(parents=True, exist_ok=True)
         tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, d / name)
+        replace_retry(tmp, d / name, tries=6)
         return True
     except OSError as e:
         log.warning("Zustandsdatei %s nicht schreibbar: %s", d / name, e)

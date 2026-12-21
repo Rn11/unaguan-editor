@@ -163,6 +163,29 @@ def test_vegas_lists_after_cut_and_original(win, qtbot, video_dir, notes_file, t
     assert "VEGAS-Importliste" in win.log.toPlainText()
 
 
+def test_vegas_list_after_cut_does_not_measure_in_window_thread(win, qtbot, video_dir, notes_file, tmp_path,
+                                                                 monkeypatch):
+    """Das Messen der Clipdateien (ffprobe) ließ die Oberfläche bei vielen Clips lange einfrieren."""
+    import threading
+
+    from cs2clipper.core import cutting
+    load(win, qtbot, video_dir, notes_file)
+    win.out_dir.setText(str(tmp_path / "out"))
+    win.start_cut()
+    qtbot.waitUntil(lambda: win.cut_worker is None, timeout=60000)
+    cutting._offset_cache.clear()           # wie nach einem Neustart: vorhandene Clips sind noch nicht vermessen
+    threads = []
+    real = cutting._measure_offset
+    monkeypatch.setattr(cutting, "_measure_offset", lambda *a: threads.append(threading.current_thread()) or real(*a))
+    monkeypatch.setattr(win, "ask_recut", lambda n: "version")
+    win.hide_done.setChecked(False)
+    win.set_cut_selection("alle")
+    win.start_cut()
+    qtbot.waitUntil(lambda: win.cut_worker is None, timeout=60000)
+    assert "VEGAS-Importliste" in win.log.toPlainText()
+    assert threads and threading.main_thread() not in threads
+
+
 def test_keyboard_shortcuts(win, qtbot, video_dir, notes_file):
     load(win, qtbot, video_dir, notes_file)
     p = open_video(win, "cs2_002.mkv")

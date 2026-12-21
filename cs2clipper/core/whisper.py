@@ -11,6 +11,7 @@ die die TikTok-Untertitel für die Wort-Hervorhebung brauchen.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -141,7 +142,7 @@ def _download(url: str, dest: Path, progress: Progress | None, cancel: threading
     except Cancelled:
         part.unlink(missing_ok=True)
         raise
-    except OSError as e:
+    except (OSError, http.client.HTTPException) as e:
         part.unlink(missing_ok=True)
         raise WhisperError(f"Download fehlgeschlagen ({label}): {e}. Internetverbindung prüfen.") from e
     if sha256 and h.hexdigest() != sha256:

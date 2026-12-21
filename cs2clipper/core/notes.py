@@ -22,6 +22,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Iterable
 
+from .fsutil import replace_retry
+
 # Zeit: m:ss, mm:ss, h:mm:ss (auch mit . statt :), optional ~ dahinter
 TIME_RE = re.compile(r"(?<![\d:.])(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?(?![\d])\s*(~)?")
 # Zeile beginnt mit etwas Zeitähnlichem, das TIME_RE nicht erkennt (z.B. "12;30", "12,30", "1230")
@@ -301,12 +303,21 @@ def _is_header_raw(line: str) -> tuple[str, str, bool] | None:
 # --------------------------------------------------------------------------- Parser
 
 
+def split_lines(text: str) -> list[str]:
+    """Zeilen wie in jedem Editor. ``str.splitlines`` trennt auch an Seitenvorschub, U+2028 u. ä.;
+    dann stimmten die Zeilennummern nicht mehr, und beim Speichern würden daraus Zeilenumbrüche."""
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    if not lines[-1]:
+        lines.pop()
+    return lines
+
+
 def parse_text(text: str, source: str = FREITEXT) -> NotesDoc:
     if text.startswith("﻿"):
         text = text[1:]
     newline = "\r\n" if "\r\n" in text else "\n"
     trailing = text.endswith(("\n", "\r"))
-    lines = text.splitlines()
+    lines = split_lines(text)
     groups: list[VideoGroup] = []
     issues: list[Issue] = []
     cur: VideoGroup | None = None
@@ -597,7 +608,7 @@ def _suggest_unreadable_fixes(line: str, ln: int) -> list[Fix]:
             continue
         seen.add(new)
         times = list(TIME_RE.finditer(new))
-        pre = re.match(r"^\s*(\*)?\s*(\[)?\s*", new).end()
+        pre = PREFIX_RE.match(new).end()
         if len(times) < 2 or times[0].start() > pre + 1:
             continue
         if any(_valid_time_text(new[sp[0]:sp[1]]) is None for sp in (_digits_span(times[0]), _digits_span(times[1]))):
@@ -735,7 +746,7 @@ def parse_file(path: str | Path) -> NotesDoc:
 def reparse(doc: NotesDoc, lines: list[str]) -> NotesDoc:
     """Liest geänderte Zeilen neu ein und behält die Dateieigenschaften
     (BOM, Zeilenende, Kodierung, Änderungszeit für den Schutz vor Überschreiben)."""
-    nd = parse_text("\n".join(lines), doc.source)
+    nd = parse_text("".join(ln + "\n" for ln in lines), doc.source)  # auch leere Zeilen am Ende behalten
     for attr in ("bom", "newline", "trailing_newline", "encoding", "mtime_ns"):
         setattr(nd, attr, getattr(doc, attr))
     return nd
@@ -827,23 +838,6 @@ def _merge_line_change(old: str, new: str, cur: str) -> str | None:
     return None
 
 
-def _replace_retry(src: Path, dst: Path, tries: int = 20, wait: float = 0.05) -> None:
-    """``src.replace(dst)``, unter Windows mit kurzen Wiederholungen.
-
-    Virenscanner, Indexdienst oder ein Editor halten die Datei oft für Millisekunden
-    offen; dann schlägt das Ersetzen mit PermissionError fehl, obwohl es kurz danach geht.
-    """
-    import time
-    for i in range(tries):
-        try:
-            src.replace(dst)
-            return
-        except PermissionError:
-            if i == tries - 1:
-                raise
-            time.sleep(wait)
-
-
 def save_lines_with_backup(doc: NotesDoc, lines: list[str], backup: bool = True) -> Path | None:
     """Schreibt die Notizdatei neu und legt vorher eine Sicherungskopie an.
 
@@ -872,7 +866,7 @@ def save_lines_with_backup(doc: NotesDoc, lines: list[str], backup: bool = True)
     tmp = p.with_name(p.name + ".tmp")
     try:
         tmp.write_bytes(data)
-        _replace_retry(tmp, p)
+        replace_retry(tmp, p)
     except OSError as e:
         tmp.unlink(missing_ok=True)
         raise NotesFileError(describe_os_error(e, p)) from e

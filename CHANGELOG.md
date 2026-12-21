@@ -10,6 +10,44 @@ schreiben, dass schon der **erste Satz** sagt, was neu oder anders ist und, wo n
 wie es geht oder wo man es findet (z. B. „Im Player mit Strg+E …“). Wird die Nachricht zu
 lang, bleibt von jedem Punkt nur der erste Satz übrig.
 
+Noch nicht veröffentlichte Änderungen sammeln sich unter `## Unveröffentlicht` (CI ignoriert diesen
+Abschnitt). Beim Erhöhen der Version wird die Überschrift durch die Versionsnummer ersetzt.
+
+## Unveröffentlicht
+
+**Schneller**
+- **Das Fenster friert nach dem Schneiden nicht mehr ein,** wenn schon viele Clips vorhanden sind. Die
+  Clipdateien für die VEGAS-Liste werden jetzt im Hintergrund vermessen.
+- **Schneiden startet schneller:** Für die Keyframe-Suche liest die App nur noch das nötige Stück der
+  Aufnahme statt bis zu 40 Sekunden und mehr. Das hilft vor allem bei großen Aufnahmen auf Festplatten.
+- **Viele Videos auf einmal hinzufügen geht deutlich schneller,** weil mehrere gleichzeitig geprüft werden.
+- **Einlesen, Zuordnen und Bearbeiten im Player reagieren flotter** bei langen Notizdateien und vielen Videos.
+
+**Behoben**
+- **Zuordnung ging verloren,** wenn man im Player etwas geändert hatte und die Notizdatei danach in einem
+  anderen Programm gespeichert wurde.
+- **Alte Clip-Zeiten nach Bearbeiten im Player:** Wählte man danach im Tab Zuordnung eine Gruppe neu aus,
+  galten wieder die alten Zeiten.
+- **Player zeigt immer den aktuellen Stand,** auch nach Korrekturen im Tab Timestamps oder einer neuen
+  Zuordnung. Vorher ließen sich Clips dann nicht mehr bearbeiten. Entfernte Videos gibt er wieder frei.
+- **Freitext wird nicht mehr überschrieben,** wenn man nach dem Einlesen weitergeschrieben hat und dann
+  einen Clip ändert. Die App bittet stattdessen, neu einzulesen.
+- **Ungespeicherte Korrekturen bleiben erhalten,** wenn das Neu-Einlesen nicht klappt.
+- **Kommt ein Videoname doppelt vor,** bleibt der von dir gewählte Abschnitt gewählt.
+- **Clips aus FLV-, TS-, AVI- und WebM-Aufnahmen werden als fertig erkannt,** auch wenn sie neu kodiert
+  werden mussten. Vorher wurden sie jedes Mal noch einmal geschnitten.
+- **Discord-Export nach geändertem Clipende:** Die App erstellt die Datei neu, statt die alte als „schon
+  vorhanden“ zu melden.
+- **Liste im Tab Schneiden aktualisiert sich beim Öffnen,** z. B. wenn Clips im Explorer gelöscht wurden.
+- **Ränder ziehen und Zeiten verschieben** kann einen Clip im Player nicht mehr umdrehen (Ende vor Start).
+- **Untertitel von der Online-KI** werden auch ohne Leerzeilen oder Millisekunden richtig gelesen, und
+  Geräusche wie „[leise Musik]“ landen nicht mehr als Text im Video.
+- **Beenden während Videos geprüft werden oder ein TikTok-Export läuft** bricht sauber ab.
+- **Der Tipp zum Keyframe-Intervall in OBS** erscheint nach dem Schneiden wieder im Protokoll.
+- Ist die Zieldatei beim Schneiden in einem anderen Programm offen, kommt eine klare Meldung, und es
+  bleiben keine halben Dateien liegen.
+- Die Platzprüfung vor dem Schneiden zählt mehrere Zielordner auf demselben Laufwerk zusammen.
+
 ## 0.9.0
 
 **Neu**
