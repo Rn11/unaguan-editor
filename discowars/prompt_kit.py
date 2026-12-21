@@ -227,6 +227,16 @@ class _SafeDict(dict):
         return "{" + key + "}"
 
 
+def _fill(text: str, ph: dict) -> str:
+    """Platzhalter einsetzen. Andere geschweifte Klammern (z. B. ein eigenes JSON-Beispiel) bleiben stehen."""
+    if "{" not in text and "}" not in text:
+        return text
+    try:
+        return text.format_map(_SafeDict(ph))
+    except (ValueError, LookupError, AttributeError, TypeError):
+        return re.sub(r"\{(\w+)\}", lambda m: str(ph.get(m.group(1), m.group(0))), text)
+
+
 def _example_project(project: Project) -> Project:
     persons = project.persons[:2] if len(project.persons) >= 2 else [Person("A", "Sven"), Person("B", "Lars")]
     return Project(persons=list(persons), product_count=project.product_count)
@@ -418,7 +428,7 @@ def render(template: PromptTemplate, project: Project, segments: Iterable | None
             continue
         if b.id == "transkript" and not with_transcript:
             continue
-        text = b.text.format_map(_SafeDict(ph)) if "{" in b.text else b.text
+        text = _fill(b.text, ph)
         text = text.strip("\n")
         if b.id == "daten" and not text.strip():
             continue

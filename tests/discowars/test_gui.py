@@ -125,6 +125,7 @@ def test_undo_redo_and_delete(qtbot, win):
     win.seek(8)
     key(qtbot, win, Qt.Key.Key_N)
     assert [e.product for e in win.project.events] == [1, 2]
+    win.tabs.setCurrentWidget(win.ev_tab)
     key(qtbot, win, Qt.Key.Key_Delete)     # neues Ereignis ist markiert
     assert [e.product for e in win.project.events] == [1]
     qtbot.keyClick(win.preview, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)

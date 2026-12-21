@@ -22,7 +22,7 @@ from .. import vorgabe as V
 from ..model import Project
 from .util import KIND_COLORS
 
-_TIME_AT_START = re.compile(r"^(\s*)(\[?\d+(?::\d+){0,2}(?:[.,]\d+)?s?\]?)(?=\s|$)")
+_TIME_AT_START = re.compile(r"^(\s*)(\[?-?\d+(?::\d+){0,2}(?:[.,]\d+)?s?\]?)(?=\s|$)")
 
 HELP = ("Eine Zeile pro Ereignis:  Zeit  Typ  Angaben  | Notiz\n"
         "  0:43,5  test 2\n"
@@ -47,7 +47,7 @@ class _Highlighter(QSyntaxHighlighter):
                 f.setFontWeight(QFont.Weight.Bold)
             f.setFontItalic(italic)
             return f
-        self.rules.append((QRegularExpression(r"^\s*\[?\d+(?::\d+){0,2}(?:[.,]\d+)?s?\]?"), fmt("#9ecbff")))
+        self.rules.append((QRegularExpression(r"^\s*\[?-?\d+(?::\d+){0,2}(?:[.,]\d+)?s?\]?"), fmt("#9ecbff")))
         kinds = {
             "test": r"(?:jetzt\s+im\s+)?test", "punkte": r"punkte?|wertung", "ende": r"ende(?:\s+verkostung)?",
             "aufloesung": r"aufl(?:ö|oe|o)sung", "tabelle": r"endstand|tabelle",
@@ -71,6 +71,11 @@ class _Highlighter(QSyntaxHighlighter):
 
 class _Edit(QPlainTextEdit):
     lineActivated = Signal(int)          # Doppelklick: Zeilennummer (1-basiert)
+    focusLeft = Signal()
+
+    def focusOutEvent(self, ev):
+        super().focusOutEvent(ev)
+        self.focusLeft.emit()
 
     def mouseDoubleClickEvent(self, ev):
         super().mouseDoubleClickEvent(ev)
@@ -93,6 +98,7 @@ class TextEditorPanel(QWidget):
         self._setting = False
         self._applying = False
         self._last: V.Vorgabe | None = None
+        self._base = ""                 # Projektstand (als Text), auf dem der getippte Text beruht
 
         v = QVBoxLayout(self)
         v.setContentsMargins(4, 4, 4, 4)
@@ -137,6 +143,7 @@ class TextEditorPanel(QWidget):
         self.edit.setTabStopDistance(self.edit.fontMetrics().horizontalAdvance(" ") * 4)
         self.edit.setToolTip(HELP)
         self.edit.setPlaceholderText(HELP)
+        self.edit.focusLeft.connect(self.flush)
         self._hl = _Highlighter(self.edit.document())
         self.edit.textChanged.connect(self._on_changed)
         self.edit.lineActivated.connect(self._line_activated)
@@ -180,7 +187,10 @@ class TextEditorPanel(QWidget):
         """Text aus dem Projekt neu erzeugen. Ohne ``force`` nur, wenn hier nichts Ungespeichertes steht."""
         if not force and self.has_pending_edits():
             return
+        if force:
+            self._timer.stop()
         text = V.to_text(self.project)
+        self._base = text
         if text == self.edit.toPlainText():
             self._synced_text = text
             self._validate()
@@ -249,9 +259,21 @@ class TextEditorPanel(QWidget):
         if self.live_cb.isChecked():
             self.apply_now(quiet=True)
 
+    def flush(self):
+        """Wartende Live-Übernahme sofort ausführen (vor Speichern, Rückgängig, Reiterwechsel …)."""
+        if self._timer.isActive():
+            self._auto_apply()
+
     def apply_now(self, quiet: bool = False) -> bool:
+        """Text ins Projekt übernehmen. ``quiet`` = automatisch: nicht, wenn das Projekt inzwischen woanders
+        geändert wurde (z. B. Punkte per Tastatur erfasst, während hier ein Fehler stand)."""
         self._timer.stop()
         v = self._validate()
+        if quiet and not v.errors and self.has_pending_edits() and V.to_text(self.project) != self._base:
+            self.status.setText("<span style='color:#FFC43D'>⚠ Projekt inzwischen geändert</span>")
+            self.status.setToolTip("Das Projekt wurde außerhalb des Text-Editors geändert. „Übernehmen“ ersetzt es "
+                                   "durch diesen Text, „Verwerfen“ zeigt den Stand des Projekts.")
+            return False
         if v.errors:
             if not quiet and self.errors.count():
                 self._error_clicked(self.errors.item(0))
@@ -264,6 +286,7 @@ class TextEditorPanel(QWidget):
             self._applying = False
         if ok:
             self._synced_text = text
+            self._base = V.to_text(self.project)
         self._validate()
         return ok
 

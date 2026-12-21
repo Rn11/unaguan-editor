@@ -49,6 +49,8 @@ Unbekannte Schlüssel werden ignoriert. Farben als ``"#RRGGBB"``.
 from __future__ import annotations
 
 import bisect
+import copy
+import dataclasses
 import hashlib
 import json
 import threading
@@ -95,6 +97,9 @@ def resolved_options(project: Project) -> dict:
 # ---------------------------------------------------------------- Zustand-Cache
 class _State:
     def __init__(self, project: Project, fp: str):
+        # Eigene Kopie: der Editor ändert Projekt und Ereignisse direkt. Sonst zeigte der Cache nach
+        # „Rückgängig“ (gleicher Schlüssel) die inzwischen geänderten Werte.
+        project = copy.deepcopy(dataclasses.replace(project, transcript=[], ai={}))
         self.fp = hashlib.sha1(fp.encode("utf-8")).hexdigest()[:16]
         self.style = S.resolve(project.style)
         self.tl = Timeline(project)
@@ -109,9 +114,15 @@ _states: OrderedDict[str, _State] = OrderedDict()
 _states_lock = threading.Lock()  # Vorschau (UI-Thread) und Export (Worker) teilen den Cache
 
 
+#: Projektfelder ohne Einfluss auf das Bild
+_NOT_IN_IMAGE = {"video", "transcript", "ai", "persons", "events"}
+
+
 def _fingerprint(project: Project) -> str:
-    d = project.to_dict()
-    d.pop("video", None)
+    # läuft je Vorschaubild: ohne Transkript/KI-Einstellungen (nicht im Bild, aber oft tausende Zeilen)
+    d = {f.name: getattr(project, f.name) for f in dataclasses.fields(project) if f.name not in _NOT_IN_IMAGE}
+    d["persons"] = [vars(p) for p in project.persons]
+    d["events"] = [vars(e) for e in project.events]
     return json.dumps(d, sort_keys=True, ensure_ascii=False, default=str)
 
 
@@ -263,14 +274,15 @@ def _visible(st: _State, t: float, layer: str) -> bool:
 def _key(st: _State, t: float, layer: str, size) -> Hashable:
     if not _visible(st, t, layer):
         return ("leer", size)
+    lauf = None
     if layer == "tabelle" and st.continuous:
-        return (st.fp, layer, "anim", round(t, 6))
+        lauf = S.CONTINUOUS_STEP.get(st.style, lambda x: round(x, 6))(t)
     for a, b in st.anim[layer]:
         if a > t:
             break
         if t <= b:
             return (st.fp, layer, "anim", round(t, 6))
-    return (st.fp, layer, "ruhig", bisect.bisect_right(st.bounds[layer], t))
+    return (st.fp, layer, "ruhig", bisect.bisect_right(st.bounds[layer], t), lauf)
 
 
 def static_key(project: Project, t: float, layer: str) -> Hashable:

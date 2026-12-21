@@ -3,6 +3,22 @@
 Jeder Abschnitt `## <Version>` wird Release-Notiz und (gekürzt) Discord-Nachricht. Erster Satz
 jedes Punkts: was neu ist und kurz, wie es geht.
 
+## Unveröffentlicht
+
+Viele Fehler behoben, dazu schnellerer Export und flüssigere Vorschau.
+
+- **Originalvideo geschützt:** Das Kontrollvideo kann das Originalvideo nicht mehr überschreiben. Abbruch oder Fehler lassen auch ein älteres Kontrollvideo unangetastet.
+- **Rückgängig zeigt wieder den richtigen Stand:** Nach Strg+Z auf geänderte Punkte, Zeiten oder Namen zeigten Vorschau und Export noch die geänderten Werte. Außerdem geht ein inzwischen geladenes Transkript beim Rückgängigmachen nicht mehr verloren.
+- **Entf löscht wieder in der Ereignistabelle:** Die Taste wirkt jetzt im Reiter *Ereignisse* und nicht mehr unbemerkt, während der Reiter *KI* offen ist.
+- **Letzte Eingabe wird mitgespeichert:** Strg+S, Export und Schließen übernehmen auch den Text, in dem der Cursor gerade noch steht (Text-Editor, Titel, KI-Kontext).
+- **Text-Editor überschreibt nichts mehr still:** Wurde das Projekt inzwischen woanders geändert, zeigt er das an, und du entscheidest mit *Übernehmen* oder *Verwerfen*. Leerer Titel, mehr als 30 Produkte, Zeiten vor 0:00 und Marken wie „Schoko (70%)“ funktionieren jetzt auch dort.
+- **Tabelle:** Eine Zelle öffnen und unverändert bestätigen ändert den Wert nicht mehr. Bisher wurden dabei Zeiten und Punkte gerundet oder die Person ersetzt.
+- **Punkte und Zeiten genauer:** Werte wie 7,25 werden vollständig angezeigt, krumme Summen nicht mehr als „8,“. Der CSV-Export behält Hundertstel auch nach 16 Minuten.
+- **Kontrollvideo:** Ein Zeitbereich über das Videoende hinaus und ungerade Bildgrößen brechen nicht mehr mit einem Fehler ab.
+- **Dateien:** Projekte im Format „Unicode“ lassen sich ins Fenster ziehen, Videos und Transkripte auch auf das Programmsymbol. Transkripte von Hugging-Face-Whisper behalten ihre Zeiten, und vor dem Überschreiben wird auch gefragt, wenn der Editor die Endung ergänzt.
+- **Eigene Prompt-Bausteine:** Geschweifte Klammern, etwa in einem JSON-Beispiel, führen nicht mehr zu einem Fehler.
+- **Schneller:** Das Overlay-Paket entsteht je nach Stil etwa 1,3- bis 3-mal so schnell (am meisten bei der LED-Anzeige) und braucht weniger Arbeitsspeicher. Die Vorschau bleibt auch mit langem Transkript flüssig, und Farben der Kreidetafel erscheinen beim Aussuchen schneller.
+
 ## 0.4.0
 
 Farben, Größen und Texte jedes Stils lassen sich jetzt einzeln anpassen – mit Live-Vorschau. Außerdem: robuster bei kaputten oder unsinnigen Eingaben – Fehler werden verständlich auf Deutsch gemeldet statt das Programm abstürzen oder hängen zu lassen.

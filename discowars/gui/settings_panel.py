@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDoubleSpinBo
 
 from .. import presets as PR
 from .. import styles as ST
-from ..model import Person, Project
+from ..model import NUMBER_LIMITS, Person, Project
 from ..sample import sample_project
 from . import util as U
 from ..render import list_styles, style_options_schema
@@ -184,7 +184,7 @@ class SettingsPanel(QScrollArea):
         self.title_edit.editingFinished.connect(lambda: self._set("Titel ändern", "title", self.title_edit.text()))
         f.addRow("Titel", self.title_edit)
         self.count_spin = QSpinBox()
-        self.count_spin.setRange(1, 20)
+        self.count_spin.setRange(*NUMBER_LIMITS["product_count"][1:3])
         self.count_spin.setToolTip("Wie viele Produkte werden getestet?")
         self.count_spin.valueChanged.connect(lambda v: self._set("Produktanzahl ändern", "product_count", v))
         f.addRow("Produkte", self.count_spin)
@@ -220,7 +220,7 @@ class SettingsPanel(QScrollArea):
         g = QGroupBox("Ausgabe")
         f = QFormLayout(g)
         self.table_spin = QDoubleSpinBox()
-        self.table_spin.setRange(1, 60)
+        self.table_spin.setRange(*NUMBER_LIMITS["table_seconds"][1:3])
         self.table_spin.setSingleStep(0.5)
         self.table_spin.setSuffix(" s")
         self.table_spin.setToolTip("So lange bleibt die Tabelle nach einer neuen Wertung sichtbar")
@@ -394,11 +394,16 @@ class SettingsPanel(QScrollArea):
                 cb.setChecked(bool((p.layers or {}).get(k, True)))
             self.table_spin.setValue(p.table_seconds)
             best = min(range(len(FPS_CHOICES)), key=lambda j: abs(FPS_CHOICES[j][1] - p.fps))
+            while self.fps_combo.count() > len(FPS_CHOICES):      # Eintrag eines früheren Projekts
+                self.fps_combo.removeItem(self.fps_combo.count() - 1)
             if abs(FPS_CHOICES[best][1] - p.fps) > 0.01:
                 self.fps_combo.addItem(f"{p.fps:.3f} fps".replace(".", ","), p.fps)
                 best = self.fps_combo.count() - 1
             self.fps_combo.setCurrentIndex(best)
-            j = self.res_combo.findData((p.width, p.height))
+            while self.res_combo.count() > len(RES_CHOICES):
+                self.res_combo.removeItem(self.res_combo.count() - 1)
+            # findData vergleicht Python-Tupel nicht zuverlässig
+            j = next((i for i, wh in enumerate(RES_CHOICES) if wh == (p.width, p.height)), -1)
             if j < 0:
                 self.res_combo.addItem(f"{p.width} × {p.height}", (p.width, p.height))
                 j = self.res_combo.count() - 1
@@ -725,7 +730,7 @@ class SettingsPanel(QScrollArea):
             return
         try:
             v = int(float(s)) if typ == "int" else float(s)
-        except ValueError:
+        except (ValueError, OverflowError):
             edit.setStyleSheet("border: 1px solid #e05050;")
             edit.setToolTip("Bitte eine Zahl eingeben oder leer lassen (= automatisch)")
             return

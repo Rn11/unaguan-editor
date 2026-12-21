@@ -1,6 +1,8 @@
 """Vorschau (Video + Overlay), Zeitleiste, Transport (Video oder virtuelle Uhr), Toast."""
 from __future__ import annotations
 
+import math
+
 from PySide6.QtCore import QElapsedTimer, QObject, QPointF, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QLabel, QSizePolicy, QWidget
@@ -186,6 +188,7 @@ class PreviewWidget(QWidget):
         self.frame_size = (1920, 1080)
         self.video_image: QImage | None = None
         self.overlay_image: QImage | None = None
+        self._overlay_scaled: QPixmap | None = None     # auf Fenstergröße gebracht, für alle Videobilder dazwischen
         self.show_overlay = True
         self._checker = _checker()
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
@@ -193,7 +196,10 @@ class PreviewWidget(QWidget):
         self.toast = Toast(self)
 
     def set_frame_size(self, w: int, h: int):
-        self.frame_size = (max(1, w), max(1, h))
+        size = (max(1, w), max(1, h))
+        if size != self.frame_size:
+            self.frame_size = size
+            self._overlay_scaled = None
         self.update()
 
     def set_video_image(self, img: QImage | None):
@@ -202,6 +208,7 @@ class PreviewWidget(QWidget):
 
     def set_overlay_image(self, img: QImage | None):
         self.overlay_image = img
+        self._overlay_scaled = None
         self.update()
 
     def target_rect(self) -> QRectF:
@@ -221,8 +228,24 @@ class PreviewWidget(QWidget):
         else:
             p.fillRect(r, QBrush(self._checker))
         if self.show_overlay and self.overlay_image is not None:
-            p.drawImage(r, self.overlay_image)
+            p.drawPixmap(0, 0, self._scaled_overlay(r))
         p.end()
+
+    def _scaled_overlay(self, r: QRectF) -> QPixmap:
+        """Overlay fertig skaliert auf einer Fläche in Größe der ganzen Vorschau."""
+        dpr = self.devicePixelRatioF()
+        w, h = max(1, math.ceil(self.width() * dpr)), max(1, math.ceil(self.height() * dpr))
+        pm = self._overlay_scaled
+        if pm is None or pm.width() != w or pm.height() != h:
+            pm = QPixmap(w, h)
+            pm.setDevicePixelRatio(dpr)
+            pm.fill(Qt.GlobalColor.transparent)
+            q = QPainter(pm)
+            q.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+            q.drawImage(r, self.overlay_image)
+            q.end()
+            self._overlay_scaled = pm
+        return pm
 
     def resizeEvent(self, ev):
         super().resizeEvent(ev)

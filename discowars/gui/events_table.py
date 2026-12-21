@@ -7,11 +7,17 @@ from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QComboBox, QDoubleSpinBox, QLineEdit, QSpinBox, QStyledItemDelegate
 
-from ..model import EVENT_KINDS, Event, Project, format_points
+from ..model import EVENT_KINDS, MAX_PRODUCT, MAX_TIME, Event, Project, clean_text, format_points
 from .util import KIND_COLORS, KIND_NAMES, fmt_time, parse_time
 
 COLUMNS = ["Zeit", "Typ", "Nr.", "Person", "Punkte", "Name/Marke", "Zitat"]
 C_TIME, C_KIND, C_NR, C_PERSON, C_POINTS, C_TEXT, C_QUOTE = range(7)
+
+
+def _time_text(t: float) -> str:
+    """Zeit für die Tabelle, auch vor 0:00 (nach „Alle Zeiten verschieben“)."""
+    s = fmt_time(abs(t))
+    return "−" + s if t < 0 and s != fmt_time(0) else s
 
 
 class EventTableModel(QAbstractTableModel):
@@ -80,7 +86,7 @@ class EventTableModel(QAbstractTableModel):
         c = index.column()
         if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole):
             if c == C_TIME:
-                return fmt_time(e.t)
+                return _time_text(e.t)
             if c == C_KIND:
                 return KIND_NAMES.get(e.kind, e.kind)
             if c == C_NR:
@@ -95,7 +101,7 @@ class EventTableModel(QAbstractTableModel):
                 return e.quote
         if role == Qt.ItemDataRole.EditRole:
             if c == C_TIME:
-                return fmt_time(e.t)
+                return _time_text(e.t)
             if c == C_KIND:
                 return e.kind
             if c == C_NR:
@@ -123,9 +129,13 @@ class EventTableModel(QAbstractTableModel):
         c = index.column()
         try:
             if c == C_TIME:
+                if str(value).strip() == _time_text(e.t):
+                    return False         # unverändert bestätigt: Millisekunden nicht wegrunden
                 new = parse_time(str(value)) if not isinstance(value, (int, float)) else float(value)
                 if new < 0:
                     raise ValueError("Zeit darf nicht negativ sein")
+                if not new <= MAX_TIME:
+                    raise ValueError(f"Zeit ist zu groß (höchstens {MAX_TIME / 3600:g} Stunden)")
                 if abs(new - e.t) < 1e-9:
                     return False
                 self._modify("Zeit ändern", lambda: setattr(e, "t", round(new, 3)))
@@ -164,12 +174,12 @@ class EventTableModel(QAbstractTableModel):
                     return False
                 self._modify("Punkte ändern", lambda: setattr(e, "points", pts))
             elif c == C_TEXT:
-                s = str(value).strip()
+                s = clean_text(str(value)).strip()
                 if s == e.text:
                     return False
                 self._modify("Name ändern", lambda: setattr(e, "text", s))
             elif c == C_QUOTE:
-                s = str(value)
+                s = clean_text(str(value))
                 if s == e.quote:
                     return False
                 self._modify("Zitat ändern", lambda: setattr(e, "quote", s))
@@ -198,17 +208,21 @@ class EventDelegate(QStyledItemDelegate):
             return cb
         if c == C_PERSON:
             cb = QComboBox(parent)
+            keys = [p.key for p in self.model.project.persons]
             for p in self.model.project.persons:
                 cb.addItem(f"{p.name} ({p.key})", p.key)
+            cur = index.data(Qt.ItemDataRole.EditRole)
+            if cur not in keys:          # fehlende/unbekannte Person nicht still durch die erste ersetzen
+                cb.addItem(cur or "–", cur)
             return cb
         if c == C_NR:
             sb = QSpinBox(parent)
-            sb.setRange(0, 99)
+            sb.setRange(0, MAX_PRODUCT)
             sb.setSpecialValueText("–")
             return sb
         if c == C_POINTS:
             sb = QDoubleSpinBox(parent)
-            sb.setDecimals(1)
+            sb.setDecimals(2)
             sb.setRange(-0.5, 10.0)
             sb.setSingleStep(0.5)
             sb.setSpecialValueText("–")
@@ -237,8 +251,12 @@ class EventDelegate(QStyledItemDelegate):
         elif isinstance(editor, (QSpinBox, QDoubleSpinBox)):
             editor.interpretText()
             v = editor.value()
-            if isinstance(editor, QDoubleSpinBox) and v >= 0:
-                v = round(v * 2) / 2
+            if isinstance(editor, QDoubleSpinBox):
+                old = index.data(Qt.ItemDataRole.EditRole)
+                if abs(v - old) < 0.006:
+                    return               # unverändert: 7,25 bleibt 7,25
+                if v >= 0:
+                    v = round(v * 2) / 2
             model.setData(index, v)
         elif isinstance(editor, QLineEdit):
             model.setData(index, editor.text())
