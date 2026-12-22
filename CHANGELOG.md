@@ -15,6 +15,12 @@ Abschnitt). Beim Erhöhen der Version wird die Überschrift durch die Versionsnu
 
 ## Unveröffentlicht
 
+**Neu**
+- **Clips mit geänderten Zeiten sind im Tab Schneiden gelb markiert:** Änderst du bei einem schon
+  geschnittenen Clip das Ende, steht dort „Zeiten geändert“. Mit dem Knopf **Geänderte** hakst du genau
+  diese Clips an und schneidest sie neu. Die alten Zeiten zeigt die Spalte **Erledigt** beim Draufzeigen.
+  Die App merkt sich die Zeiten ab dieser Version, frühere Änderungen erkennt sie nicht.
+
 **Schneller**
 - **Das Fenster friert nach dem Schneiden nicht mehr ein,** wenn schon viele Clips vorhanden sind. Die
   Clipdateien für die VEGAS-Liste werden jetzt im Hintergrund vermessen.

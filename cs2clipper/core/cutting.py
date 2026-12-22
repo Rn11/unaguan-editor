@@ -115,6 +115,7 @@ class CutJob:
     # negativ = beginnt so viel später (ab nächstem Keyframe kopiert)
     preroll: float = 0.0
     folder: Path | None = None  # Clip-Ordner des Videos (ohne Vielleicht-Unterordner)
+    previous: Path | None = None  # erneut schneiden: die schon vorhandene Clipdatei
 
     def command(self, ffmpeg: str | Path, tmp_output: Path | None = None, opts: CutOptions | None = None,
                 *, accurate: bool | None = None, encoder: str | None = None,
