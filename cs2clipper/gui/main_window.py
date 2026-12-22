@@ -118,6 +118,7 @@ class MainWindow(QMainWindow):
         self._threads: list[QThread] = []
         self.cut_worker: CutWorker | None = None
         self.known = backend.KnownClips.load()           # Clips vom letzten Lauf
+        self.cut_times = backend.CutTimes.load()          # mit welchen Zeiten die Clips geschnitten wurden
         self.new_ids: set[int] = set()                    # id(clip) der neuen Clips
         self._clip_cache: list[tuple] | None = None       # Inhalt der Clip-Tabelle (für schnelles Neu-Einlesen)
         self._group_sig: list[tuple] = []                  # Gruppen-Stand der letzten Zuordnung
@@ -1321,13 +1322,16 @@ class MainWindow(QMainWindow):
         self.plan_lbl.setWordWrap(True)
         # Auswahl der Clips: einzelne Clips schneiden, Fertige ausblenden, nochmal schneiden
         self._cut_rows: list = []                 # (CutJob, schon geschnitten?) je Tabellenzeile
+        self._changed: dict[int, tuple] = {}      # id(clip) -> alte Zeiten: seit dem Schneiden geändert
         self._cut_choice: dict[tuple, bool] = {}  # Haken, die der Nutzer selbst gesetzt hat
         self.cut_table = _table(["Schneiden", "Video", "Nr", "Start", "Ende", "Kommentar", "Erledigt"])
         self.cut_table.setToolTip("Haken = wird geschnitten. Schon geschnittene Clips haben keinen Haken;\n"
-                                  "mit Haken werden sie noch einmal geschnitten (überschreiben oder als neue Fassung).")
+                                  "mit Haken werden sie noch einmal geschnitten (überschreiben oder als neue Fassung).\n"
+                                  "Gelb = geschnitten, aber die Zeiten in der Notiz sind inzwischen andere.")
         self.cut_table.itemChanged.connect(self._cut_item_changed)
         self.hide_done = QCheckBox("Fertige Clips ausblenden")
-        self.hide_done.setToolTip("Clips, die schon geschnitten sind, nicht in der Liste zeigen (Übersicht)")
+        self.hide_done.setToolTip("Clips, die schon geschnitten sind, nicht in der Liste zeigen (Übersicht).\n"
+                                  "Clips mit geänderten Zeiten bleiben sichtbar.")
         self.hide_done.setChecked(True)
         self.hide_done.toggled.connect(self._update_plan)
         sel_row = QHBoxLayout()
@@ -1338,6 +1342,11 @@ class MainWindow(QMainWindow):
             b = QPushButton(txt)
             b.clicked.connect(fn)
             sel_row.addWidget(b)
+        self.changed_btn = QPushButton("Geänderte")
+        self.changed_btn.setToolTip("Nur die Clips anhaken, deren Zeiten seit dem Schneiden geändert wurden")
+        self.changed_btn.setEnabled(False)
+        self.changed_btn.clicked.connect(lambda: self.set_cut_selection("geändert"))
+        sel_row.addWidget(self.changed_btn)
         sel_row.addWidget(self.hide_done)
         sel_row.addStretch()
         self.cut_btn = QPushButton("Schneiden starten")
@@ -1400,12 +1409,15 @@ class MainWindow(QMainWindow):
         plan = backend.plan_cuts(self.assignments, opts, exists)
         everything = backend.plan_cuts(self.assignments, backend.CutOptions(**{**opts.__dict__, "overwrite": True}))
         new_ids = {id(j.clip) for j in plan.jobs}
+        files = {id(c): p for p, c in plan.existing_files}
+        self._changed = changed = self.cut_times.check(plan.existing_files)
         self._plan_skipped = plan.skipped
         rows = []
         n_done_hidden = 0
         for job in everything.jobs:
             done = id(job.clip) not in new_ids
-            if done and self.hide_done.isChecked() and not self._cut_choice.get(self._cut_key(job), False):
+            job.previous = files.get(id(job.clip))
+            if done and id(job.clip) not in changed and self.hide_done.isChecked() and not self._cut_choice.get(self._cut_key(job), False):
                 n_done_hidden += 1
                 continue
             rows.append((job, done))
@@ -1419,13 +1431,21 @@ class MainWindow(QMainWindow):
             check.setFlags((check.flags() | Qt.ItemIsUserCheckable) & ~Qt.ItemIsEditable)
             on = self._cut_choice.get(self._cut_key(job), not done)
             check.setCheckState(Qt.Checked if on else Qt.Unchecked)
-            marks = (["geschnitten"] if done else []) + self._export_marks(job, exists)
+            was = changed.get(id(c))
+            marks = (["geschnitten"] if done else []) + (["Zeiten geändert"] if was else [])
+            marks += self._export_marks(job, exists)
+            tip = str(job.previous or job.output)
+            if was:
+                tip += (f"\nGeschnitten mit {backend.fmt(was[0])}–{backend.fmt(was[1])}, "
+                        f"in der Notiz steht jetzt {backend.fmt(c.start)}–{backend.fmt(c.end)}.")
             vals = [("* " if job.group.star else "") + job.group.name, c.nr, backend.fmt(c.start), backend.fmt(c.end),
                     ("[vielleicht] " if c.optional else "") + c.comment, ", ".join(marks)]
             t.setItem(r, 0, check)
             for col, v in enumerate(vals, start=1):
-                it = _item(v, tip=str(job.output) if col == 6 else "")
-                if done:
+                it = _item(v, tip=tip if col == 6 or was else "")
+                if was:
+                    _tint(it, BG_WARN)
+                elif done:
                     it.setForeground(QBrush(t.palette().placeholderText().color()))
                 t.setItem(r, col, it)
         t.setUpdatesEnabled(True)
@@ -1435,6 +1455,7 @@ class MainWindow(QMainWindow):
         self._cut_rows = rows
         self._existing_total = len(everything.jobs) - len(plan.jobs)
         self._n_done_hidden = n_done_hidden
+        self.changed_btn.setEnabled(bool(changed))
         self._update_plan_label()
 
     @staticmethod
@@ -1465,6 +1486,10 @@ class MainWindow(QMainWindow):
         if self._existing_total:
             txt += f", {self._existing_total} schon vorhanden"
             txt += (" (ausgeblendet)" if self._n_done_hidden else " (ohne Haken werden sie übersprungen)")
+        if self._changed:
+            n = len(self._changed)
+            txt += (f". Bei {n} geschnittenen Clips" if n > 1 else ". Bei 1 geschnittenen Clip")
+            txt += " haben sich die Zeiten geändert (gelb, mit „Geänderte“ anhaken und neu schneiden)"
         if self._plan_skipped:
             txt += f". Ausgelassen: {len(self._plan_skipped)} (Details im Protokoll beim Start)"
         self.plan_lbl.setText(txt + ".")
@@ -1478,11 +1503,13 @@ class MainWindow(QMainWindow):
         self._update_plan_label()
 
     def set_cut_selection(self, what: str) -> None:
-        """„alle“, „keine“ oder „neu“ (nur noch nicht geschnittene) anhaken."""
+        """„alle“, „keine“, „neu“ (nur noch nicht geschnittene) oder „geändert“ (Zeiten seit dem
+        Schneiden geändert) anhaken."""
         self._cut_choice = {}
-        if what in ("alle", "keine"):
+        if what != "neu":
             for job, _done in self._cut_rows:
-                self._cut_choice[self._cut_key(job)] = what == "alle"
+                self._cut_choice[self._cut_key(job)] = (what == "alle" or what == "geändert"
+                                                        and id(job.clip) in self._changed)
         self._update_plan()
 
     def cut_only(self, picks: list) -> int:
@@ -1612,6 +1639,7 @@ class MainWindow(QMainWindow):
             self.log.appendPlainText(f"FEHLER {job.group.name} Clip {job.clip.nr} (Zeile {job.clip.line}): {msg}")
         elif status == "neu":
             self.log.appendPlainText(f"neu: {msg}")
+            self.cut_times.cut(job.output, job.clip, job.previous)
             if "neu kodiert, damit" in msg:     # siehe cutting.run_job
                 self._keyframe_reencodes = getattr(self, "_keyframe_reencodes", 0) + 1
 

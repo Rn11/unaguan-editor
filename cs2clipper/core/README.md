@@ -158,6 +158,10 @@ known.new_clips(groups)           # set[id(clip)], Schlüssel: vkey(Name)|Start|
 known.remember(groups)            # speichern (nur wenn neue Clips dazukamen), Vergleichsstand bleibt bis zum nächsten Start
 known.mark_all_seen(groups)
 
+times = CutTimes.load()           # cut_times.py, cut_times.json: Clipdatei -> Notiz-Zeiten beim Schneiden
+times.check([(datei, clip), …])   # {id(clip): alte Zeiten} für geänderte; unbekannte Dateien werden gemerkt
+times.cut(output, clip, previous) # nach dem Schneiden; previous = vorhandene Datei bei „neue Fassung“
+
 updates.check(current, raise_errors=False) -> UpdateInfo | None   # blockiert (Netz), nur im Hintergrund
 # liest /releases (nicht /latest, weil 0.x Pre-Releases sind); UpdateInfo.url = Setup.exe-Link
 ```

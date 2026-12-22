@@ -13,6 +13,7 @@ import threading
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from cs2clipper.core.cut_times import CutTimes  # noqa: F401
 from cs2clipper.core.known import KnownClips  # noqa: F401
 from cs2clipper.core import compress, cutting, edit, matching, state, tools, vegas  # noqa: F401
 from cs2clipper.core.cutting import (  # noqa: F401
@@ -150,12 +151,13 @@ class Plan:
     jobs: list[CutJob]
     existing: int
     skipped: list[str]
+    existing_files: list[tuple[Path, Clip]] = field(default_factory=list)   # schon geschnittene Clips
 
 
 def plan_cuts(assignments: list[Assignment], opts: CutOptions, exists=None) -> Plan:
     """Alle zu schneidenden Clips. Alles Ausgelassene steht mit Grund in ``skipped``."""
     exists = exists or DirCache().exists
-    jobs, skipped, existing = [], [], 0
+    jobs, skipped, existing, files = [], [], 0, []
     for a in assignments:
         if a.chosen is None:
             skipped.append(f"{a.video.name}: keine Notiz-Gruppe zugeordnet")
@@ -168,6 +170,7 @@ def plan_cuts(assignments: list[Assignment], opts: CutOptions, exists=None) -> P
         p = cutting.plan_group(a.chosen, a.video_file, opts, exists=exists)
         jobs += p.jobs
         existing += len(p.existing)
+        files += [(s.output, s.clip) for s in p.existing]
         reasons = [s for s in p.skipped if s.reason != SKIP_EXISTS]
         if reasons and all(s.reason == cutting.SKIP_STARRED for s in reasons):
             skipped.append(f"{a.video.name}: {a.chosen.name} hat Stern (schon in Vegas)")
@@ -177,7 +180,7 @@ def plan_cuts(assignments: list[Assignment], opts: CutOptions, exists=None) -> P
                 continue
             where = f"{s.group.name} Clip {s.clip.nr} (Zeile {s.clip.line})" if s.clip else s.group.name
             skipped.append(f"{where}: {s.message}")
-    return Plan(jobs, existing, skipped)
+    return Plan(jobs, existing, skipped, files)
 
 
 def run_job(job: CutJob, opts: CutOptions, cancel: threading.Event | None = None) -> tuple[str, str]:
