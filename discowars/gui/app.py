@@ -4,7 +4,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QLibraryInfo, QLocale, QTranslator
+from PySide6.QtCore import QLibraryInfo, QLocale, QTimer, QTranslator
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
@@ -69,6 +69,7 @@ def main(argv: list[str] | None = None) -> int:
     app._dw_mutex = hold_mutex()      # damit Setup/Update eine laufende App erkennt
     win = create_window(argv)
     win.show()
+    QTimer.singleShot(0, win.offer_recovery)
     return app.exec()
 
 

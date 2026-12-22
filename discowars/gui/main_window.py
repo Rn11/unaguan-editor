@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import copy
 import dataclasses
-import json
 import os
 import re
 import time
@@ -24,6 +23,7 @@ from .. import presets as PR
 from .. import render as R
 from ..model import Event, Project, format_points
 from . import util as U
+from .autosave import Autosave, Backup
 from .dialogs import (AiReplyDialog, RevealDialog, ShortcutsDialog, SuggestionDialog, VideoExportDialog)
 from .events_table import EventDelegate, EventTableModel
 from .settings_panel import SettingsPanel
@@ -93,6 +93,7 @@ class MainWindow(QMainWindow):
         self._check_timer.setSingleShot(True)
         self._check_timer.setInterval(300)
         self._check_timer.timeout.connect(self.update_checks)
+        self.backups = Autosave()
         self._autosave_timer = QTimer(self)
         self._autosave_timer.setInterval(AUTOSAVE_MS)
         self._autosave_timer.timeout.connect(self.autosave)
@@ -969,6 +970,7 @@ class MainWindow(QMainWindow):
     def new_project(self):
         if not self.maybe_save():
             return
+        self.backups.discarded()
         self.project = PR.new_project(U.presets_dir())
         self.path = None
         self.segments = self._project_segments()
@@ -1028,6 +1030,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Öffnen fehlgeschlagen",
                                  f"{Path(path).name} konnte nicht geöffnet werden:\n{U.friendly_error(exc)}")
             return False
+        self.backups.discarded()
         self.project = proj
         is_csv = str(path).lower().endswith(".csv")
         self.path = None if is_csv else str(path)
@@ -1073,6 +1076,7 @@ class MainWindow(QMainWindow):
             return False
         self.path = str(path)
         self.set_dirty(False)
+        self.backups.saved()
         self._add_recent(self.path)
         self.notify(f"Gespeichert: {Path(path).name}")
         return True
@@ -1129,11 +1133,7 @@ class MainWindow(QMainWindow):
         if not self.dirty:
             return None
         try:
-            dst = U.autosave_path()
-            proj = copy.deepcopy(self.project)
-            M.save_project(proj, dst)
-            meta = {"path": self.path or "", "time": time.time()}
-            (dst.parent / "autosave.meta.json").write_text(json.dumps(meta), encoding="utf-8")
+            dst = self.backups.write(self.project, self.path)
             self.statusBar().showMessage(f"Automatisch gesichert ({time.strftime('%H:%M')})", 3000)
             return dst
         except Exception as exc:  # noqa: BLE001
@@ -1141,27 +1141,71 @@ class MainWindow(QMainWindow):
             return None
 
     def restore_autosave(self):
-        p = U.autosave_path()
-        if not p.exists():
+        """Menü: vorhandene Sicherung wiederherstellen, bei mehreren auswählen lassen."""
+        found = self.backups.available()
+        if not found:
             QMessageBox.information(self, "Automatische Sicherung", "Es gibt keine automatische Sicherung.")
             return
-        if not self.maybe_save():
-            return
-        when = time.strftime("%d.%m.%Y %H:%M", time.localtime(p.stat().st_mtime))
+        backup = found[0]
+        if len(found) > 1:
+            names = [f"{i}. {b.when} – {b.title}" for i, b in enumerate(found, 1)]
+            name, ok = QInputDialog.getItem(self, "Automatische Sicherung", "Welche Sicherung wiederherstellen?",
+                                            names, 0, False)
+            if not ok:
+                return
+            backup = found[names.index(name)]
+        self._restore_backup(backup)
+
+    def _restore_backup(self, backup: Backup) -> bool:
+        when, source = backup.when, backup.source
         try:
-            proj = M.load_project(p)
+            proj = backup.load()             # vor maybe_save: „Speichern“ räumt die eigene Sicherung weg
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "Wiederherstellen fehlgeschlagen", str(exc))
-            return
+            QMessageBox.critical(self, "Wiederherstellen fehlgeschlagen", U.friendly_error(exc))
+            return False
+        if not self.maybe_save():
+            return False
+        self.backups.discarded()
         self.project = proj
-        try:
-            meta = json.loads((p.parent / "autosave.meta.json").read_text(encoding="utf-8"))
-            self.path = meta.get("path") or None
-        except Exception:  # noqa: BLE001
-            self.path = None
+        self.path = source
+        self.segments = self._project_segments()
         self._project_replaced()
         self.set_dirty(True)
+        if self.autosave() is not None:      # erst löschen, wenn der Stand wieder gesichert ist
+            self.backups.settle(backup, restored=True)
         self.notify(f"Sicherung vom {when} wiederhergestellt – bitte speichern")
+        return True
+
+    def offer_recovery(self) -> None:
+        """Beim Start: nach einem Absturz die automatische Sicherung anbieten."""
+        for backup in self.backups.crashed:
+            try:
+                count = len(backup.load().events)
+            except Exception:  # noqa: BLE001 – unlesbar: nicht bei jedem Start wieder melden
+                self.backups.settle(backup, restored=False)
+                continue
+            if self._ask_recovery(backup, count):
+                self._restore_backup(backup)
+                return                       # weitere Sicherungen beim nächsten Start
+            self.backups.settle(backup, restored=False)
+
+    def _ask_recovery(self, backup: Backup, count: int) -> bool:
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle("Projekt wiederherstellen")
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText("Der Editor wurde nicht richtig beendet. Es gibt noch ungespeicherte Änderungen.")
+        events = "1 Ereignis" if count == 1 else f"{count} Ereignisse"
+        box.setInformativeText(
+            f"Projekt: {backup.title}\nGesichert: {backup.when}, {events}\n\n"
+            "Wenn du sie jetzt nicht wiederherstellst, findest du sie vorerst noch unter "
+            "Datei › Automatische Sicherung wiederherstellen.")
+        yes = box.addButton("Wiederherstellen", QMessageBox.ButtonRole.AcceptRole)
+        no = box.addButton("Nicht wiederherstellen", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(yes)
+        box.setEscapeButton(no)
+        box.exec()
+        return box.clickedButton() is yes
 
     # ================================================================ Drag & Drop
     def dragEnterEvent(self, ev):
@@ -1613,11 +1657,12 @@ class MainWindow(QMainWindow):
         if not self.maybe_save():
             ev.ignore()
             return
-        if not self.dirty:
-            try:
-                U.autosave_path().unlink(missing_ok=True)
-            except OSError:
-                pass
+        if self.dirty:
+            self.backups.discarded()
+        else:
+            self.backups.saved()
+        self._autosave_timer.stop()
+        self.backups.release()
         app = QApplication.instance()
         if app is not None:
             app.removeEventFilter(self)

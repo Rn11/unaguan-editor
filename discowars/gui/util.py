@@ -81,10 +81,6 @@ def state_dir() -> Path:
     return p
 
 
-def autosave_path() -> Path:
-    return state_dir() / "autosave.punkte.json"
-
-
 def presets_dir() -> Path:
     """Benutzer-Vorlagenordner (``<Zustandsordner>/vorlagen``)."""
     p = state_dir() / "vorlagen"
