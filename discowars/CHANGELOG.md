@@ -7,6 +7,7 @@ jedes Punkts: was neu ist und kurz, wie es geht.
 
 Viele Fehler behoben, dazu schnellerer Export und flüssigere Vorschau.
 
+- **Wiederherstellen nach Absturz:** Wurde der Editor nicht richtig beendet, bietet er beim nächsten Start von selbst an, die ungespeicherten Änderungen wiederherzustellen. Bei *Nicht wiederherstellen* bleibt die Sicherung vorerst im Menü *Datei* erreichbar. Zwei gleichzeitig offene Editoren überschreiben sich ihre Sicherungen nicht mehr.
 - **Originalvideo geschützt:** Das Kontrollvideo kann das Originalvideo nicht mehr überschreiben. Abbruch oder Fehler lassen auch ein älteres Kontrollvideo unangetastet.
 - **Rückgängig zeigt wieder den richtigen Stand:** Nach Strg+Z auf geänderte Punkte, Zeiten oder Namen zeigten Vorschau und Export noch die geänderten Werte. Außerdem geht ein inzwischen geladenes Transkript beim Rückgängigmachen nicht mehr verloren.
 - **Entf löscht wieder in der Ereignistabelle:** Die Taste wirkt jetzt im Reiter *Ereignisse* und nicht mehr unbemerkt, während der Reiter *KI* offen ist.

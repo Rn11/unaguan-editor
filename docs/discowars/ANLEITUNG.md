@@ -126,6 +126,12 @@ API-Schlüssel nötig, jede Chat-KI geht (ChatGPT, Claude, Gemini …).
 Die eigenen Prompt-Vorlagen liegen unter `%APPDATA%\DiscoWars\prompts\*.prompt.json` und
 lassen sich als Datei weitergeben.
 
+## Nach einem Absturz
+Ungespeicherte Änderungen sichert der Editor jede Minute automatisch. Wurde er nicht richtig
+beendet (Absturz, Stromausfall), fragt er beim nächsten Start, ob er sie **wiederherstellen**
+soll. Danach wie gewohnt mit **Datei › Speichern** sichern. Lehnst du ab, liegt die Sicherung
+vorerst noch unter *Datei › Automatische Sicherung wiederherstellen …*.
+
 ## Updates
 Der Editor sucht beim Start nach einer neuen Version (abschaltbar unter *Hilfe › Beim Start
 nach Updates suchen*). Gibt es eine, steht unten rechts **Jetzt aktualisieren**: ein Klick lädt
