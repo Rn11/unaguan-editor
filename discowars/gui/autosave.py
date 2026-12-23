@@ -95,7 +95,7 @@ class _Slot:
             return
         try:
             meta = {**self.current.meta(), "open": False}
-            self.old.meta_path.write_text(json.dumps(meta), encoding="utf-8")
+            M.write_json(self.old.meta_path, meta)
             os.replace(self.current.path, self.old.path)
             self.current.meta_path.unlink(missing_ok=True)
         except OSError:
@@ -138,8 +138,7 @@ class Autosave:
         if self._own is None:
             raise OSError(f"kein Schreibzugriff auf {U.state_dir()}")
         b = self._own.current
-        b.meta_path.write_text(json.dumps({"path": source or "", "time": time.time(), "open": True}),
-                               encoding="utf-8")
+        M.write_json(b.meta_path, {"path": source or "", "time": time.time(), "open": True})
         M.save_project(project, b.path)
         return b.path
 
@@ -153,8 +152,13 @@ class Autosave:
         if self._own is not None:
             self._own.retire()
 
-    def settle(self, backup: Backup, restored: bool) -> None:
-        """Sicherung eines Absturzes ist erledigt (wiederhergestellt oder abgelehnt)."""
+    def settle(self, backup: Backup, restored: bool, broken: bool = False) -> None:
+        """Sicherung eines Absturzes ist erledigt (wiederhergestellt, abgelehnt oder unlesbar)."""
+        if broken:      # beiseitelegen, statt damit eine ältere lesbare Sicherung zu überschreiben
+            try:
+                os.replace(backup.path, backup.path.with_name(backup.path.name + ".defekt"))
+            except OSError:
+                pass
         for s in list(self._crashed):
             if s.current is backup:
                 if restored:

@@ -3,6 +3,19 @@
 Jeder Abschnitt `## <Version>` wird Release-Notiz und (gekürzt) Discord-Nachricht. Erster Satz
 jedes Punkts: was neu ist und kurz, wie es geht.
 
+## Unveröffentlicht
+
+Stabiler bei langen Sitzungen, beim Export und beim Speichern.
+
+- **Overlay-Paket sauber ersetzt:** Beim erneuten Export in denselben Ordner bleiben keine alten Bilder mehr zwischen den neuen liegen. VEGAS konnte solche Reste bisher als Teil einer Animation einlesen. Bei Abbruch oder Fehler bleibt das vorherige Paket vollständig erhalten.
+- **Text-Editor verliert nichts mehr still:** Steht dort noch Text, der wegen eines Fehlers oder ohne *Live* nicht im Projekt ist, fragt der Editor vor *Neu*, *Öffnen* und dem Beenden nach. Beim Speichern weist er darauf hin.
+- **Projekte lassen sich immer wieder öffnen:** Sehr hohe Produktnummern, etwa aus einer CSV-Datei, ergaben bisher ein Projekt, das sich speichern, aber nicht mehr öffnen ließ.
+- **Speichern in Nextcloud und OneDrive:** Ist die Datei durch den Abgleich oder den Virenscanner kurz gesperrt, versucht es der Editor von selbst noch einmal. Kaputte Zeichen aus der Zwischenablage verhindern das Speichern nicht mehr.
+- **Abbrechen wirkt immer:** Das Kontrollvideo lässt sich auch abbrechen, wenn das Laufwerk mit dem Video nicht mehr antwortet. Brichst du das Beenden ab, läuft ein Export weiter.
+- **Fehlerprotokoll:** Bei einem unerwarteten Fehler sichert der Editor den Stand und schreibt Einzelheiten in `fehler.log` im Ordner `%APPDATA%\DiscoWars`.
+- **Startet auch ohne Profilordner:** Ist der Ordner für Einstellungen nicht erreichbar, startet der Editor trotzdem.
+- **Weitere Korrekturen:** Fehler in der Fortschrittsanzeige am Ende eines Exports behoben. Eine beschädigte Sicherung verdrängt keine ältere, lesbare mehr. Sehr lange Lücken in KI-Antworten und Transkripten frieren das Fenster nicht mehr ein.
+
 ## 0.5.0
 
 Viele Fehler behoben, dazu schnellerer Export und flüssigere Vorschau.

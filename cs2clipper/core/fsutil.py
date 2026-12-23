@@ -22,6 +22,20 @@ def replace_retry(src: Path, dst: Path, tries: int = 20, wait: float = 0.05) -> 
             time.sleep(wait)
 
 
+def discard(path: Path, tries: int = 20, wait: float = 0.05) -> None:
+    """Teildatei löschen, wirft nie. Unter Windows hält ein gerade beendetes ffmpeg (oder der
+    Virenscanner) sie oft noch kurz fest, darum mit Wiederholungen."""
+    for i in range(tries):
+        try:
+            path.unlink(missing_ok=True)
+            return
+        except PermissionError:
+            if i < tries - 1:
+                time.sleep(wait)
+        except OSError:
+            return
+
+
 class DirCache:
     """``exists()`` für viele Dateien in wenigen Ordnern: liest jeden Ordner nur einmal.
 

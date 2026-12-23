@@ -11,12 +11,10 @@ darin ist die Standard-Vorlage für Datei › Neu.
 from __future__ import annotations
 
 import json
-import math
-import os
 import re
 from pathlib import Path
 
-from .model import DEFAULT_LAYERS, Person, Project
+from .model import DEFAULT_LAYERS, Person, Project, clean_text, write_json
 
 PRESET_FORMAT = "discowars-vorlage"
 PRESET_VERSION = 1
@@ -55,18 +53,7 @@ def save_preset(project: Project, path, name: str | None = None) -> Path:
         name = preset_name_from_path(path)
     data = preset_from_project(project, name)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    try:
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-            f.write("\n")
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            tmp.unlink()
-        except OSError:
-            pass
-        raise
+    write_json(path, data)
     return path
 
 
@@ -188,8 +175,8 @@ def builtin_default_preset() -> dict:
 
 
 def _safe_filename(name: str) -> str:
-    s = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", name).strip(" .")
-    return s or "Vorlage"
+    s = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "_", clean_text(name)).strip(" .")
+    return s[:120].strip(" .") or "Vorlage"
 
 
 def preset_path_for(directory, name: str) -> Path:

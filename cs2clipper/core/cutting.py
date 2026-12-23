@@ -43,7 +43,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Iterable
 
-from .fsutil import DirCache, replace_retry
+from .errors import CANCELLED, HUNG, NO_PICTURE, TIMEOUT, retry_useless
+from .fsutil import DirCache, discard, replace_retry
 from .matching import GroupMatch, VideoFile
 from .notes import Clip, VideoGroup, fmt
 from .tools import require_tool, subprocess_kwargs
@@ -129,13 +130,14 @@ class CutJob:
     def command(self, ffmpeg: str | Path, tmp_output: Path | None = None, opts: CutOptions | None = None,
                 *, accurate: bool | None = None, encoder: str | None = None,
                 src: "SourceInfo | None" = None, copy_seek: float | None = None,
-                precise: bool = True) -> list[str]:
+                precise: bool = True, input_seek: float | None = None) -> list[str]:
         opts = opts or CutOptions()
         accurate = self.accurate if accurate is None else accurate
         src = src or SourceInfo()
         out = str(tmp_output or self.output)
         base = [str(ffmpeg), "-hide_banner", "-nostdin", "-loglevel", "error", "-y"]
-        zoom = self.zoom_filter(src.width, src.height) if accurate else ""
+        # der Zoom liefert schon gerade Kantenlängen
+        zoom = (self.zoom_filter(src.width, src.height) or even_crop(src.width, src.height)) if accurate else ""
         if accurate and not precise:
             # Klassisch (Rückfall): genaues Vorspulen ohne -copyts. Bildgenau, Ton bei
             # MKV-Quellen ca. 13 ms versetzt (unhörbar).
@@ -149,7 +151,7 @@ class CutJob:
             # synchron, auch wenn der Ton in der Quelle früher beginnt (MKV/AAC).
             a = src.video_start + self.start
             b = a + self.duration
-            seek = max(0.0, self.start - 1.0)
+            seek = max(0.0, self.start - 1.0) if input_seek is None else input_seek
             return base + ["-ss", f"{seek:.3f}", "-copyts", "-i", str(self.source),
                            "-map", "0:v:0", "-map", "0:a?",
                            # fps: Zeitstempel auf das Bildraster der Quelle legen (MKV speichert nur
@@ -212,6 +214,26 @@ class SourceInfo:
     height: int = 0
 
 
+def even_crop(width: int, height: int) -> str:
+    """Filter für ungerade (oder unbekannte) Bildgrößen: H.264 mit 4:2:0 braucht gerade Kantenlängen."""
+    if width > 0 and height > 0 and width % 2 == 0 and height % 2 == 0:
+        return ""
+    return "crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0"
+
+
+def display_size(stream: dict) -> tuple[int, int]:
+    """Bildgröße eines ffprobe-Videostroms, so wie ffmpeg das Bild dreht (Handy-Videos hochkant).
+    Braucht ``stream_side_data=rotation`` in der Abfrage."""
+    w, h = int(stream.get("width") or 0), int(stream.get("height") or 0)
+    for sd in stream.get("side_data_list") or []:
+        try:
+            if round(float(sd.get("rotation") or 0)) % 180 == 90:
+                return h, w
+        except (TypeError, ValueError):
+            pass
+    return w, h
+
+
 def eval_fraction(fr: str) -> float:
     a, b = fr.split("/")
     return int(a) / int(b)
@@ -238,13 +260,17 @@ def source_info(path: Path, ffprobe: str | Path) -> SourceInfo:
     info = SourceInfo()
     try:
         r = subprocess.run([str(ffprobe), "-v", "error", "-of", "json", "-show_entries",
-                            "format=start_time:stream=codec_type,start_time,r_frame_rate,width,height", str(path)],
-                           capture_output=True, text=True, timeout=60, **subprocess_kwargs())
+                            "format=start_time:stream=codec_type,start_time,r_frame_rate,width,height"
+                            ":stream_side_data=rotation", str(path)],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
+                           stdin=subprocess.DEVNULL, **subprocess_kwargs())
         data = json.loads(r.stdout or "{}")
         info.format_start = float(data.get("format", {}).get("start_time") or 0.0)
-        v = next((st for st in data.get("streams", []) if st.get("codec_type") == "video"), {})
+        v = next((st for st in data.get("streams", []) if st.get("codec_type") == "video"), None)
+        if v is None:
+            return info     # gerade nicht lesbar (gesperrt, Netzlaufwerk weg …): nicht merken
         info.video_start = float(v.get("start_time") or info.format_start)
-        info.width, info.height = int(v.get("width") or 0), int(v.get("height") or 0)
+        info.width, info.height = display_size(v)
         fr = str(v.get("r_frame_rate") or "")
         if re.fullmatch(r"[1-9]\d*/[1-9]\d*", fr) and eval_fraction(fr) <= 1000:
             info.frame_rate = fr
@@ -304,8 +330,27 @@ def _scan_keyframes(path: Path, t: float, lo: float, hi: float,
     return (None, None) if timed_out.is_set() else (prev, nxt)
 
 
+#: In diesen Formaten springt ffmpeg nicht zum Keyframe, sondern mitten in die Bildfolge. Alle Bilder
+#: bis zum nächsten Keyframe fehlen dann, darum muss der Sprung selbst vor den Keyframe zielen.
+NO_KEYFRAME_SEEK = (".ts", ".m2ts", ".mts")
+_TS_MARGIN = 0.2
+
+
+def decode_seek(path: Path, start: float, ffprobe: str | Path | None) -> float:
+    """Sprungziel (``-ss`` vor ``-i``), ab dem sich das Bild bei ``start`` vollständig dekodieren lässt.
+    Bei den meisten Formaten ``start`` selbst, sonst knapp vor dem Keyframe davor."""
+    if path.suffix.lower() not in NO_KEYFRAME_SEEK or start <= 0:
+        return start
+    if ffprobe is None:
+        return max(0.0, start - 10.0)
+    src = source_info(path, ffprobe)
+    kf, _ = keyframes_around(path, src.video_start + start, ffprobe)
+    return max(0.0, start - 10.0) if kf is None else min(start, max(0.0, kf - src.format_start - _TS_MARGIN))
+
+
 GPU_ENCODERS = ("h264_nvenc", "h264_qsv", "h264_amf")
 _encoder_cache: dict[str, str] = {}
+_gpu_failures: dict[str, int] = {}
 
 
 def encoder_args(name: str, opts: CutOptions) -> list[str]:
@@ -332,7 +377,7 @@ def pick_encoder(ffmpeg: str | Path, wanted: str = "auto") -> str:
         return wanted
     key = str(ffmpeg)
     if key not in _encoder_cache:
-        _encoder_cache[key] = "libx264"
+        found = "libx264"
         for enc in GPU_ENCODERS:
             try:
                 r = subprocess.run([str(ffmpeg), "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
@@ -342,9 +387,24 @@ def pick_encoder(ffmpeg: str | Path, wanted: str = "auto") -> str:
             except (OSError, subprocess.TimeoutExpired):
                 continue
             if r.returncode == 0:
-                _encoder_cache[key] = enc
+                found = enc
                 break
-    return _encoder_cache[key]
+        _encoder_cache[key] = found
+        return found
+    return _encoder_cache.get(key, "libx264")
+
+
+def gpu_failed(ffmpeg: str | Path, err: str = "") -> None:
+    """Merkt sich, dass die Grafikkarte an einem Video gescheitert ist, das die CPU geschafft hat.
+
+    Beim ersten Mal wird sie nur neu geprüft (vielleicht lag es am Video oder ein Spiel hat gerade
+    alle Encoder belegt). Beim zweiten Mal, oder wenn sie hängt, bleibt es bis zum Neustart bei der CPU."""
+    key = str(ffmpeg)
+    _gpu_failures[key] = _gpu_failures.get(key, 0) + 1
+    if err == TIMEOUT or _gpu_failures[key] > 1:
+        _encoder_cache[key] = "libx264"
+    else:
+        _encoder_cache.pop(key, None)
 
 
 _SAFE_RE = re.compile(r"[^\w\- ]+", re.UNICODE)
@@ -492,9 +552,6 @@ def plan(matches: Iterable[GroupMatch], opts: CutOptions | None = None) -> CutPl
     return CutPlan(jobs, skipped)
 
 
-TIMEOUT = "zeitlimit"
-
-
 def _kill_tree(proc: subprocess.Popen) -> None:
     """Beendet ffmpeg samt Kindprozessen (unter Windows kann ffmpeg.exe ein Starter sein,
     z. B. von Chocolatey, dessen Kind sonst weiterläuft und die Pipe offen hält)."""
@@ -515,10 +572,12 @@ def _kill_tree(proc: subprocess.Popen) -> None:
 
 
 def _run_ffmpeg(cmd: list[str], tmp: Path, cancel: threading.Event | None,
-                timeout: float | None = None) -> tuple[bool, str]:
+                timeout: float | None = None, cwd: Path | None = None) -> tuple[bool, str]:
+    if cancel is not None and cancel.is_set():
+        return False, CANCELLED
     try:
         proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                                stdin=subprocess.DEVNULL, **subprocess_kwargs())
+                                stdin=subprocess.DEVNULL, cwd=cwd, **subprocess_kwargs())
     except OSError as e:
         return False, f"ffmpeg konnte nicht gestartet werden: {e}"
     err = b""
@@ -531,11 +590,14 @@ def _run_ffmpeg(cmd: list[str], tmp: Path, cancel: threading.Event | None,
             timed_out = timeout is not None and time.monotonic() - t0 > timeout
             if timed_out or (cancel is not None and cancel.is_set()):
                 _kill_tree(proc)
-                tmp.unlink(missing_ok=True)
-                return False, TIMEOUT if timed_out else "abgebrochen"
-    if proc.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
-        return True, ""
-    tmp.unlink(missing_ok=True)
+                discard(tmp)
+                return False, TIMEOUT if timed_out else CANCELLED
+    if proc.returncode == 0:
+        if tmp.exists() and tmp.stat().st_size > 0:
+            return True, ""
+        discard(tmp)
+        return False, NO_PICTURE        # ffmpeg war zufrieden, hatte aber nichts zu schreiben
+    discard(tmp)
     msg = err.decode("utf-8", "replace").strip() or f"ffmpeg Rückgabewert {proc.returncode}"
     return False, msg[-2000:]
 
@@ -558,12 +620,38 @@ def _encode_turn(cancel: threading.Event | None):
             _encode_lock.release()
 
 
+def output_length(path: Path, ffprobe: str | Path) -> float | None:
+    """Länge einer gerade geschriebenen Datei, 0 ohne Bild, None wenn nicht feststellbar.
+
+    Fehlt der Abschnitt in der Aufnahme, meldet ffmpeg trotzdem Erfolg und hinterlässt eine leere Datei."""
+    try:
+        r = subprocess.run([str(ffprobe), "-v", "error", "-of", "json", "-show_entries",
+                            "format=duration:stream=codec_type,width", str(path)],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+                           stdin=subprocess.DEVNULL, **subprocess_kwargs())
+        data = json.loads(r.stdout or "{}")
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+    if not any(st.get("codec_type") == "video" and st.get("width") for st in data.get("streams") or []):
+        return 0.0
+    try:
+        return float(data["format"]["duration"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def short_note(have: float, want: float) -> str:
+    return (f"nur {max(0.0, have):.1f} von {want:.1f} s, weil die Aufnahme dort endet oder beschädigt ist"
+            ).replace(".", ",")
+
+
 def run_job(job: CutJob, ffmpeg: str | Path | None = None, opts: CutOptions | None = None,
             cancel: threading.Event | None = None) -> CutResult:
     """Schneidet einen Clip. Schreibt erst ``*.teil.ext`` und benennt bei Erfolg um.
 
     Im Modus ``auto`` wird pro Clip geprüft, wie weit der Keyframe vor dem Start
     liegt; liegt er weiter als ``max_preroll`` davor, wird framegenau kodiert.
+    Lässt sich ein Clip im Modus ``auto`` nicht kopieren, wird er ebenfalls neu kodiert.
     """
     opts = opts or CutOptions()
     ff = ffmpeg or require_tool("ffmpeg")
@@ -575,6 +663,8 @@ def run_job(job: CutJob, ffmpeg: str | Path | None = None, opts: CutOptions | No
     zoomed = bool(job.zoom_filter(src.width, src.height))   # kopieren kann das Bild nicht ändern
     mode = MODE_ACCURATE if job.accurate or zoomed else opts.effective_mode
     accurate = mode == MODE_ACCURATE
+    # Sprung landet nicht am Keyframe: knapp davor zielen statt knapp dahinter
+    raw_seek = job.source.suffix.lower() in NO_KEYFRAME_SEEK
     note, preroll, seek = "", None, None
     if zoomed:
         note = f"mit Zoom: {describe(job.zooms)}"
@@ -586,15 +676,16 @@ def run_job(job: CutJob, ffmpeg: str | Path | None = None, opts: CutOptions | No
         if kf is not None:
             preroll = max(0.0, want - kf)
             gap = (nxt - kf) if nxt is not None else 1.0
+            aim = -_TS_MARGIN if raw_seek else min(0.25, gap / 2)
             # knapp hinter den Keyframe zielen (nie bis zum nächsten), in ffmpeg-Zeit umrechnen
-            seek = max(0.0, kf + min(0.25, gap / 2) - src.format_start)
+            seek = max(0.0, kf + aim - src.format_start)
             if mode == MODE_AUTO and preroll > opts.max_preroll + 1e-3:
                 late = (nxt - want) if nxt is not None else None
                 buffer = _start_buffer(job, opts)
                 if (opts.keyframe_fallback == FALLBACK_NEXT_KEYFRAME and late is not None
                         and late < job.duration - 0.5):
                     # ab dem nächsten Keyframe kopieren: Clip beginnt etwas später, bleibt verlustfrei
-                    seek = max(0.0, nxt + min(0.25, gap / 2) - src.format_start)
+                    seek = max(0.0, nxt + aim - src.format_start)
                     preroll = -late
                     note = f"verlustfrei kopiert, beginnt {late:.1f} s später (ab dem nächsten Keyframe)"
                     if late > buffer + 0.05:
@@ -608,44 +699,78 @@ def run_job(job: CutJob, ffmpeg: str | Path | None = None, opts: CutOptions | No
                         note += "; ab dem nächsten Keyframe ging nicht, der liegt zu spät"
             elif preroll > 0.05:
                 note = f"verlustfrei kopiert, beginnt {preroll:.1f} s früher (am Keyframe davor)"
-    if accurate and job.output.suffix.lower() not in REENCODE_EXT:
-        job.output = job.output.with_suffix(".mkv")
     job.output.parent.mkdir(parents=True, exist_ok=True)
-    tmp = job.output.with_name(job.output.stem + ".teil" + job.output.suffix)
-    encoder = pick_encoder(ff, opts.encoder) if accurate else None
-    # Sicherheitsnetz: framegenau darf höchstens 30x so lange dauern wie der Clip (min. 2 min)
-    limit = max(120.0, job.duration * 30) if accurate else None
 
-    def attempt(enc, precise=True):
+    def attempt(enc: str | None, precise: bool = True) -> tuple[bool, str]:
+        # Sicherheitsnetz gegen Hänger. Framegenau darf höchstens 30x so lange dauern wie der Clip (min. 2 min),
+        # Kopieren hängt nur am Laufwerk (min. 10 min für langsame Netzlaufwerke).
+        limit = max(120.0, job.duration * 30) if accurate else max(600.0, job.duration * 20)
         cmd = job.command(ff, tmp, opts, accurate=accurate, encoder=enc, src=src,
-                          copy_seek=None if accurate else seek, precise=precise)
+                          copy_seek=None if accurate else seek, precise=precise, input_seek=in_seek)
         with _encode_turn(cancel) if accurate else nullcontext():
             return _run_ffmpeg(cmd, tmp, cancel, limit)
 
-    ok, err = attempt(encoder)
-    if not ok and accurate and encoder != "libx264" and err != "abgebrochen":
-        # GPU-Encoder hat versagt (Treiber, Auflösung, Sitzungen): mit CPU wiederholen
-        _encoder_cache[str(ff)] = "libx264"
-        encoder = "libx264"
+    in_seek = None
+    ok, err = False, ""
+    if not accurate:
+        tmp = _part_file(job.output)
+        ok, err = attempt(None)
+        if not ok and mode == MODE_AUTO and err not in (NO_PICTURE, TIMEOUT) and not retry_useless(err):
+            accurate, preroll = True, None
+            note = "neu kodiert, weil sich diese Aufnahme nicht verlustfrei kopieren ließ"
+    if accurate:
+        if job.output.suffix.lower() not in REENCODE_EXT:
+            job.output = job.output.with_suffix(".mkv")
+        tmp = _part_file(job.output)
+        if raw_seek:
+            in_seek = decode_seek(job.source, max(0.0, job.start - 1.0), fp)
+        encoder = pick_encoder(ff, opts.encoder)
         ok, err = attempt(encoder)
-    if not ok and accurate and err != "abgebrochen":
-        # manche ffmpeg-Versionen kommen mit -copyts + trim nicht klar: klassisch wiederholen
-        ok, err = attempt(encoder, precise=False)
-        if ok:
-            note = (note + "; " if note else "") + "klassisch kodiert (Ton evtl. bis 15 ms versetzt)"
+        if not ok and encoder != "libx264" and not retry_useless(err):
+            # GPU-Encoder hat versagt (Treiber, Auflösung, Sitzungen): mit CPU wiederholen
+            encoder, gpu_err = "libx264", err
+            ok, err = attempt(encoder)
+            if ok:
+                gpu_failed(ff, gpu_err)
+        if not ok and err != NO_PICTURE and not retry_useless(err):
+            # manche ffmpeg-Versionen kommen mit -copyts + trim nicht klar: klassisch wiederholen
+            ok, err = attempt(encoder, precise=False)
+            if ok:
+                note = (note + "; " if note else "") + "klassisch kodiert (Ton evtl. bis 15 ms versetzt)"
+    if ok and fp and (length := output_length(tmp, fp)) is not None:
+        lead = 0.0 if accurate else (preroll or 0.0)
+        have, want_len = length - max(0.0, lead), job.duration + min(0.0, lead)
+        if have < 0.05:         # auch: kopiert, aber die Aufnahme endet schon vor dem Clip
+            discard(tmp)
+            ok, err = False, NO_PICTURE
+        elif want_len - have > _end_buffer(job) + 0.5:
+            note = (note + "; " if note else "") + short_note(have, want_len)
     if err == TIMEOUT:
-        err = "ffmpeg hat sich aufgehängt (Zeitlimit überschritten) und wurde beendet."
+        err = HUNG
     if ok:
+        if raw_seek and not accurate and preroll is not None:
+            made = source_info(tmp, fp)     # die Datei beginnt mit etwas Ton, kurz vor dem Keyframe
+            preroll += max(0.0, made.video_start - made.format_start)
         try:
             replace_retry(tmp, job.output)
         except OSError as e:    # z. B. alter Clip gerade in einem anderen Programm offen
-            tmp.unlink(missing_ok=True)
+            discard(tmp)
             raise type(e)(e.errno, e.strerror, str(job.output)) from e
         job.preroll = 0.0 if accurate else (preroll or 0.0)
         if (key := _offset_key(job)) is not None:
             _offset_cache[key] = job.preroll
         return CutResult(job, True, accurate=accurate, note=note, preroll=None if accurate else preroll)
     return CutResult(job, False, err, accurate=accurate, note=note)
+
+
+def _part_file(output: Path) -> Path:
+    return output.with_name(output.stem + ".teil" + output.suffix)
+
+
+def _end_buffer(job: CutJob) -> float:
+    """Puffer nach dem markierten Ende (0, wenn der Job keinen Notiz-Clip hat)."""
+    end = getattr(job.clip, "end", None)
+    return 0.0 if end is None else max(0.0, job.start + job.duration - end)
 
 
 def _start_buffer(job: CutJob, opts: CutOptions) -> float:
@@ -686,7 +811,8 @@ def _measure_offset(job: CutJob, ffprobe: str | Path) -> float:
     (neu kodiert, ab Keyframe davor, ab nächstem Keyframe) geschnitten wurde. 0 bei Fehlern."""
     try:
         r = subprocess.run([str(ffprobe), "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
-                            str(job.output)], capture_output=True, text=True, timeout=30, **subprocess_kwargs())
+                            str(job.output)], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           timeout=30, stdin=subprocess.DEVNULL, **subprocess_kwargs())
         length = float(r.stdout.strip())
     except (OSError, subprocess.TimeoutExpired, ValueError):
         return 0.0

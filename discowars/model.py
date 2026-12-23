@@ -12,6 +12,7 @@ import json
 import math
 import os
 import re
+import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -334,20 +335,43 @@ def load_project(path) -> Project:
         raise ValueError(f"Die Projektdatei ist fehlerhaft ({_reason(exc)}).") from None
 
 
-def save_project(project: Project, path) -> None:
+#: Wartezeiten (s), wenn eine Datei kurz gesperrt ist (Virenscanner, Nextcloud/OneDrive beim Abgleich)
+REPLACE_WAITS = (0.05, 0.1, 0.2, 0.4, 0.8)
+
+
+def replace_file(src, dst) -> None:
+    """``os.replace``, das eine kurz gesperrte Zieldatei (Windows) abwartet."""
+    for wait in REPLACE_WAITS:
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            time.sleep(wait)
+    os.replace(src, dst)
+
+
+def write_json(path, data, indent: int | None = 2) -> None:
+    """JSON-Datei ganz oder gar nicht schreiben: Fehler, Absturz oder Stromausfall lassen die alte Datei heil."""
     path = Path(path)
     tmp = path.with_name(path.name + ".tmp")
     try:
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(project.to_dict(), f, ensure_ascii=False, indent=2)
+        # errors="replace": ein kaputtes Zeichen aus der Zwischenablage darf das Speichern nicht verhindern
+        with open(tmp, "w", encoding="utf-8", errors="replace") as f:
+            json.dump(data, f, ensure_ascii=False, indent=indent)
             f.write("\n")
-        os.replace(tmp, path)
+            f.flush()
+            os.fsync(f.fileno())
+        replace_file(tmp, path)
     except BaseException:
         try:
             tmp.unlink()
-        except OSError:
+        except (OSError, ValueError):
             pass
         raise
+
+
+def save_project(project: Project, path) -> None:
+    write_json(path, project.to_dict())
 
 
 def import_csv(path) -> list[Event]:
@@ -410,7 +434,7 @@ def project_from_csv(path, **kw) -> Project:
     """
     ev = import_csv(path)
     nums = [e.product for e in ev if e.product is not None]
-    p = Project(events=ev, product_count=max(nums) if nums else 7)
+    p = Project(events=ev, product_count=min(max(1, *nums), NUMBER_LIMITS["product_count"][2]) if nums else 7)
     for k, v in kw.items():
         setattr(p, k, v)
     return p

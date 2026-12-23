@@ -91,6 +91,11 @@ Standard hoch (libx264 CRF 16/medium, NVENC CQ 17/p6, AAC 320k), `fast=True` sch
 NVENC/QSV/AMF, sonst libx264 (`CS2CLIPPER_ENCODER` erzwingt einen). `CutResult.accurate/note/preroll`
 sagen, was passiert ist.
 
+Nach dem Schneiden/Exportieren prüft `output_length` die Teildatei: ffmpeg meldet auch dann Erfolg, wenn der
+Abschnitt in der Aufnahme fehlt. Ohne Bild gibt es den Fehler `errors.NO_PICTURE`, fehlt ein Teil, steht es in `note`.
+`.ts` & Co. (`NO_KEYFRAME_SEEK`): ffmpeg springt dort nicht zum Keyframe, darum `decode_seek`. GPU-Ausfälle meldet
+`gpu_failed` (ab dem zweiten bleibt es bei libx264). Fehlertexte: `errors.py`.
+
 Gemessen in `tests/core/test_cut_accuracy.py` (Bilder mit eingebrannter Frame-Nummer, Piepser auf
 mehreren Tonspuren, H.264/HEVC, MKV/MP4, GOP 2 s bis 250 Bilder): framegenau = Start/Ende exakt,
 Ton zu Bild < 2 ms; Kopie = Start genau `preroll` früher (Keyframe), Ende +0..0,15 s, Ton < 2 ms;
