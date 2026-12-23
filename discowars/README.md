@@ -144,7 +144,7 @@ Alles oben gilt unverändert; folgende Ergänzungen sind abwärtskompatibel.
 
 ### package.py
 - `export_package(project, out_dir, progress=None, cancel=None, *, start=None, end=None)`; `start/end` begrenzen den Zeitbereich (Startzeiten in platzierung.csv bleiben absolut).
-- Abbruch: `cancel()` -> True löst `package.Cancelled` aus (bei Paket bleiben Teildateien liegen, beim Video wird die MP4 gelöscht).
+- Abbruch: `cancel()` -> True löst `package.Cancelled` aus (ein schon vorhandenes Paket bzw. Video bleibt dabei unverändert).
 - `export_preview_video`: Ende standardmäßig Videolänge bzw. letztes Ereignis + 20 s; ffmpeg über `core.tools`.
 
 ### CLI
