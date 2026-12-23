@@ -20,8 +20,11 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-from .cutting import TIMEOUT, _ffprobe_for, _run_ffmpeg, eval_fraction, pick_encoder
-from .fsutil import replace_retry
+from .cutting import (_ffprobe_for, _part_file, _run_ffmpeg, decode_seek, display_size, eval_fraction, even_crop,
+                      gpu_failed, output_length, pick_encoder, short_note)
+from .errors import CANCELLED, HUNG, NO_PICTURE, TIMEOUT, retry_useless
+from .fsutil import discard, replace_retry
+from .notes import describe_os_error
 from .tools import ToolNotFound, require_tool, subprocess_kwargs
 from .zoom import ZoomStep, filter_chain
 
@@ -31,6 +34,8 @@ SAFETY = 0.94
 #: unter dieser Videobitrate (kbit/s) wird es unansehnlich -> Fehler statt Pixelbrei
 MIN_VIDEO_KBPS = 150
 SUBDIR = "discord"
+#: fehlt mehr (Sekunden) als der übliche Puffer am Clipende, steht es in der Meldung
+SHORT_TOLERANCE = 1.5
 
 
 class CompressError(RuntimeError):
@@ -117,7 +122,8 @@ def choose_settings(props: VideoProps, target_mb: float = DISCORD_MB) -> Setting
 def video_props(path: Path, ffprobe: str | Path) -> VideoProps:
     try:
         r = subprocess.run([str(ffprobe), "-v", "error", "-of", "json", "-show_entries",
-                            "format=duration:stream=codec_type,width,height,r_frame_rate,duration", str(path)],
+                            "format=duration:stream=codec_type,width,height,r_frame_rate,duration"
+                            ":stream_side_data=rotation", str(path)],
                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
                            stdin=subprocess.DEVNULL, **subprocess_kwargs())
         data = json.loads(r.stdout or "{}")
@@ -138,7 +144,7 @@ def video_props(path: Path, ffprobe: str | Path) -> VideoProps:
         fps = eval_fraction(str(v.get("r_frame_rate") or "0/1"))
     except (ValueError, ZeroDivisionError):
         pass
-    return VideoProps(dur, int(v.get("width") or 0), int(v.get("height") or 0), fps,
+    return VideoProps(dur, *display_size(v), fps,
                       sum(1 for s in streams if s.get("codec_type") == "audio"))
 
 
@@ -158,16 +164,18 @@ def _video_codec_args(encoder: str, kbps: int) -> list[str]:
 
 
 def build_command(ffmpeg: str | Path, src: Path, out: Path, props: VideoProps, s: Settings,
-                  encoder: str, start: float | None = None, zoom: str = "") -> list[str]:
+                  encoder: str, start: float | None = None, zoom: str = "", seek: float | None = None) -> list[str]:
     """Ein Durchgang mit mittlerer Bitrate (ABR). Bewusst kein Zwei-Pass: ffmpeg 6/7 bricht
-    mit fps-Filter + Tonmischung im 2. Durchgang ab ("Incomplete MB-tree stats") und hängt dann."""
+    mit fps-Filter + Tonmischung im 2. Durchgang ab ("Incomplete MB-tree stats") und hängt dann.
+    ``seek``: Sprungziel vor ``start`` (:func:`.cutting.decode_seek`), der Rest wird verworfen."""
     base = [str(ffmpeg), "-hide_banner", "-nostdin", "-loglevel", "error", "-y"]
     if start is not None:
         # direkt aus der Aufnahme: genaues Vorspulen (wird ohnehin neu kodiert)
-        base += ["-ss", f"{start:.3f}", "-i", str(src), "-t", f"{props.duration:.3f}"]
+        base += ["-ss", f"{start if seek is None else seek:.3f}", "-i", str(src), "-t", f"{props.duration:.3f}"]
     else:
         base += ["-i", str(src)]
-    vf = [zoom] if zoom else []
+    lead_v, lead_a = lead_filters(start, seek)
+    vf = [f for f in (lead_v, zoom or even_crop(props.width, props.height)) if f]
     if s.fps:
         vf.append(f"fps={s.fps:g}")
     if s.height:
@@ -175,15 +183,31 @@ def build_command(ffmpeg: str | Path, src: Path, out: Path, props: VideoProps, s
     vargs = ["-map", "0:v:0"] + (["-vf", ",".join(vf)] if vf else []) + _video_codec_args(encoder, s.video_kbps)
     if props.audio_streams > 1:
         ins = "".join(f"[0:a:{i}]" for i in range(props.audio_streams))
-        aargs = ["-filter_complex", f"{ins}amix=inputs={props.audio_streams}:duration=longest:normalize=0[a]",
+        aargs = ["-filter_complex", f"{ins}amix=inputs={props.audio_streams}:duration=longest:normalize=0"
+                 + (f",{lead_a}" if lead_a else "") + "[a]",
                  "-map", "[a]"]
     elif props.audio_streams == 1:
-        aargs = ["-map", "0:a:0"]
+        aargs = ["-map", "0:a:0"] + (["-af", lead_a] if lead_a else [])
     else:
         aargs = []
     if aargs:
         aargs += ["-c:a", "aac", "-b:a", f"{s.audio_kbps}k", "-ac", "2"]
     return base + vargs + aargs + ["-movflags", "+faststart", str(out)]
+
+
+def lead_filters(start: float | None, seek: float | None) -> tuple[str, str]:
+    """(Bild-, Ton-Filter), die den Vorlauf zwischen Sprungziel und Start wegschneiden ("" = keiner)."""
+    if start is None or seek is None or start - seek < 0.001:
+        return "", ""
+    lead = f"{start - seek:.3f}"
+    return f"trim=start={lead},setpts=PTS-STARTPTS", f"atrim=start={lead},asetpts=PTS-STARTPTS"
+
+
+def clamp_duration(total: float, start: float | None, duration: float | None) -> float:
+    """Länge des Abschnitts. ``total`` 0 = unbekannt (abgebrochene MKV-Aufnahme): dann zählt ``duration``."""
+    if total <= 0:
+        return duration or 0.0
+    return max(0.0, min(duration or total, total - (start or 0.0)))
 
 
 def _same_length(src: Path, out: Path, start: float | None, duration: float | None,
@@ -201,7 +225,7 @@ def _same_length(src: Path, out: Path, start: float | None, duration: float | No
         total = video_props(src, fp).duration
     except CompressError:
         return True         # Aufnahme nicht (mehr) lesbar: behalten, was da ist
-    want = total if start is None else min(duration or total, total - start)
+    want = clamp_duration(total, start, duration)
     return want <= 0 or abs(have - want) < 0.75
 
 
@@ -225,50 +249,61 @@ def compress(src: str | Path, output: str | Path | None = None, target_mb: float
         if out.resolve() == src.resolve():
             raise CompressError("Ziel und Quelle sind dieselbe Datei.")
         ff = ffmpeg or require_tool("ffmpeg")
-        props = video_props(src, _ffprobe_for(ff))
+        fp = _ffprobe_for(ff)
+        props = video_props(src, fp)
         if start is not None:
-            props.duration = max(0.0, min(duration or props.duration, props.duration - start))
+            props.duration = clamp_duration(props.duration, start, duration)
             if props.duration <= 0:
                 raise CompressError("Der Abschnitt liegt hinter dem Ende des Videos.")
         s = choose_settings(props, target_mb)
         zoom = filter_chain(zooms or [], start or 0.0, props.duration, props.width, props.height)
         out.parent.mkdir(parents=True, exist_ok=True)
-        tmp = out.with_name(out.stem + ".teil.mp4")
+        tmp = _part_file(out)
+        seek = decode_seek(src, start, fp) if start is not None else None
         enc = pick_encoder(ff, encoder)
         limit = target_bytes(target_mb)
-        last_err = ""
+        last_err = gpu_err = ""
         for attempt in range(4):
             # Zeitlimit großzügig (langsame CPU), ffmpeg kann bei kaputten Dateien hängen
-            ok, err = _run_ffmpeg(build_command(ff, src, tmp, props, s, enc, start, zoom), tmp, cancel,
+            ok, err = _run_ffmpeg(build_command(ff, src, tmp, props, s, enc, start, zoom, seek), tmp, cancel,
                                   max(180.0, props.duration * 20))
             if not ok:
-                if err == "abgebrochen":
-                    return CompressResult(False, error="abgebrochen")
-                last_err = "ffmpeg hat sich aufgehängt" if err == TIMEOUT else err
-                if enc != "libx264":   # GPU versagt: mit CPU nochmal
-                    enc = "libx264"
+                if err in (CANCELLED, NO_PICTURE):
+                    return CompressResult(False, error=err)
+                last_err = HUNG if err == TIMEOUT else err
+                if enc != "libx264" and not retry_useless(err):   # GPU versagt: mit CPU nochmal
+                    enc, gpu_err = "libx264", err
                     continue
                 break
+            if gpu_err:
+                gpu_failed(ff, gpu_err)
+                gpu_err = ""
+            length = output_length(tmp, fp)
+            if length is not None and length < 0.05:
+                discard(tmp)
+                return CompressResult(False, error=NO_PICTURE)
             size = tmp.stat().st_size
             if size <= limit:
                 try:
                     replace_retry(tmp, out)
                 except OSError:
-                    tmp.unlink(missing_ok=True)
+                    discard(tmp)
                     raise
                 res = f"{s.height}p" if s.height else f"{props.height}p" if props.height else "Originalgröße"
                 fps = s.fps or props.fps
                 note = (f"{size / 1e6:.1f} MB, {res}" + (f", {fps:.0f} fps" if fps else "")
                         + f", {s.video_kbps / 1000:.1f} Mbit/s").replace(".", ",")
+                if length is not None and props.duration - length > SHORT_TOLERANCE:
+                    note += "; " + short_note(length, props.duration)
                 return CompressResult(True, out, size, note=note)
             # zu groß: Bitrate passend senken und wiederholen
             s.video_kbps = int(s.video_kbps * limit * SAFETY / size)
             last_err = f"Datei mit {size / 1e6:.1f} MB immer noch zu groß"
             if s.video_kbps < MIN_VIDEO_KBPS:
                 break
-        tmp.unlink(missing_ok=True)
+        discard(tmp)
         return CompressResult(False, error=f"Komprimieren fehlgeschlagen: {last_err}")
     except CompressError as e:
         return CompressResult(False, error=str(e))
     except OSError as e:
-        return CompressResult(False, error=f"Datei konnte nicht geschrieben werden: {e}")
+        return CompressResult(False, error=describe_os_error(e, e.filename2 or e.filename or out))

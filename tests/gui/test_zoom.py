@@ -114,7 +114,7 @@ def test_areas_dialog(win, qtbot, video_dir, monkeypatch):  # noqa: F811
     qtbot.mouseMove(dlg.view, pt(0.45, 0.65))
     qtbot.mouseRelease(dlg.view, Qt.LeftButton, pos=pt(0.45, 0.65))
     a = dlg.current()
-    assert [round(v, 1) for v in (a.x, a.y, a.w + 0.001, a.h + 0.001)] == [0.2, 0.4, 0.3, 0.3]
+    assert all(abs(v - w) < 0.01 for v, w in zip((a.x, a.y, a.w, a.h), (0.2, 0.4, 0.25, 0.25)))
     assert dlg.scale_lbl.text() in ("4,0-fach", "3,9-fach", "4,1-fach")
     monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("Punktestand", True))
     dlg.add_btn.click()
