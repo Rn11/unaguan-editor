@@ -89,7 +89,7 @@ class ZoomStep:
 def _num(v, lo: float, hi: float) -> float | None:
     if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v:
         return None
-    return min(max(float(v), lo), hi)
+    return float(min(max(v, lo), hi))      # erst begrenzen: riesige Zahlen passen in kein float
 
 
 def _area_from_json(d) -> Area | None:

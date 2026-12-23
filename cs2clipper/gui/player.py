@@ -71,10 +71,19 @@ class ClipTimeline(QWidget):
     def set_editable(self, on: bool) -> None:
         """Ränder ziehen erlauben (Edit-Modus) oder nur ansehen/springen."""
         self.editable = on
-        self._drag = None
+        self.cancel_drag()
         self.setCursor(Qt.ArrowCursor)
         self.setToolTip("Klick auf einen Clip springt zu dessen Anfang. "
                         + ("Ränder ziehen = Zeit ändern, " if on else "") + "Mausrad = Zoom")
+
+    def cancel_drag(self) -> None:
+        """Angefangenes Ziehen verwerfen, der Clip bekommt seine alten Zeiten zurück."""
+        if self._drag is not None:
+            i, _which, start, end = self._drag
+            self._drag = None
+            if i < len(self.markers):
+                self.markers[i].start, self.markers[i].end = start, end
+            self.update()
 
     def set_duration(self, seconds: float) -> None:
         self.duration = max(0.0, seconds)
@@ -522,9 +531,9 @@ class PlayerWidget(QWidget):
         self._pos = self._last_pos = 0.0
         self.timeline.pending_start = None
         self.timeline.reset_zoom()
+        self.end_lbl.setVisible(False)
+        self.timeline.set_duration(duration or 0.0)     # nie die Länge des vorigen Videos stehen lassen
         self.player.setSource(QUrl.fromLocalFile(str(path)))
-        if duration:
-            self.timeline.set_duration(duration)
         self._fill_clips()
         self.status.setText(f"{self.source.name}" + (f"  ↔  {group.name} ({len(group.clips)} Clips)" if group else ""))
 
@@ -554,13 +563,26 @@ class PlayerWidget(QWidget):
 
     def update_group(self, group, select_line: int | None = None) -> None:
         """Neu eingelesene Gruppe anzeigen, ohne das Video neu zu laden. Auswahl bleibt (oder ``select_line``)."""
-        row = self.clip_list.currentRow()
+        row = self._same_clip(self.selected_clip(), group, self.clip_list.currentRow())
         self.group = group
         self._fill_clips(keep_selection=True)
         if group is not None and select_line is not None:
             row = next((i for i, c in enumerate(group.clips) if c.line == select_line), row)
-        if group is not None and 0 <= row < len(group.clips):
-            self.select_row(row)
+        self.select_row(row)
+
+    def _same_clip(self, clip, group, row: int) -> int:
+        """Zeile des Clips ``clip`` in der neu eingelesenen Gruppe (-1 = nicht mehr da).
+
+        Kam außerhalb der App ein Clip davor dazu, rutschen alle weiter. Bliebe die Zeilennummer
+        ausgewählt, würden Tasten wie Umschalt+Pfeil danach einen anderen Clip ändern."""
+        if clip is None or group is None:
+            return -1
+        for key in (lambda c: (c.start, c.end, c.comment), lambda c: (c.start, c.end)):
+            hits = [i for i, c in enumerate(group.clips) if key(c) == key(clip)]
+            if hits:
+                return min(hits, key=lambda i: abs(i - row))
+        # selbst geändert (Zeiten): gleich viele Clips, also gleiche Stelle
+        return row if self.group is not None and len(group.clips) == len(self.group.clips) else -1
 
     def refresh_group(self, group) -> None:
         """Clips neu anzeigen (z. B. nach Neu-Einlesen), ohne das Video neu zu laden. Auswahl bleibt."""

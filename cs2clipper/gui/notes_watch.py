@@ -29,6 +29,9 @@ from PySide6.QtCore import QFileSystemWatcher, QObject, QTimer, Signal
 
 from . import backend
 
+# Ist eine Datei gerade gesperrt oder kurz weg, kommt vom System keine zweite Meldung: selbst nachsehen.
+RETRY_MS = (500, 1000, 2000, 4000, 8000, 16000)
+
 
 @dataclass(frozen=True)
 class FileState:
@@ -72,6 +75,11 @@ class NotesWatcher(QObject):
         self._timer.setSingleShot(True)
         self._timer.setInterval(debounce_ms)
         self._timer.timeout.connect(self.check_now)
+        self._retry_timer = QTimer(self)
+        self._retry_timer.setSingleShot(True)
+        self._retry_timer.timeout.connect(self._retry_now)
+        self._retries = 0
+        self._missing: set[str] = set()     # schon als nicht lesbar gemeldet
         self.known: dict[str, FileState | None] = {}
         self.enabled = True
         self.checks = 0         # wie oft geprüft wurde (für Tests/Messung)
@@ -116,7 +124,30 @@ class NotesWatcher(QObject):
     # ---- Prüfen
     def _poke(self, _path: str = "") -> None:
         if self.enabled and self.known:
+            self._retries = 0
             self._timer.start()     # Neustart = Debounce
+
+    def _retry_later(self) -> None:
+        if self.enabled and self._retries < len(RETRY_MS) and not self._retry_timer.isActive():
+            self._retry_timer.start(RETRY_MS[self._retries])
+            self._retries += 1
+
+    def _retry_now(self) -> None:
+        if self.enabled:
+            self.check_now()
+
+    def stop(self) -> None:
+        """Nichts mehr melden (App wird beendet)."""
+        self.enabled = False
+        self._timer.stop()
+        self._retry_timer.stop()
+
+    def failed(self, paths: list[str]) -> None:
+        """Geänderte Dateien ließen sich nicht einlesen (z. B. noch gesperrt): später noch einmal melden."""
+        for p in paths:
+            if p in self.known:
+                self.known[p] = None
+        self._retry_later()
 
     def check_now(self) -> list[str]:
         """Prüft alle Dateien sofort. Gibt die geänderten Pfade zurück (und meldet sie)."""
@@ -140,8 +171,12 @@ class NotesWatcher(QObject):
             self.known[p] = now
             changed.append(p)
         self._rewatch()                        # ersetzte Dateien wieder beobachten
+        new_missing = [p for p in missing if p not in self._missing]
+        self._missing = set(missing)
         if missing:
-            self.missing.emit(missing)
+            self._retry_later()
+        if new_missing:
+            self.missing.emit(new_missing)
         if changed:
             self.changed.emit(changed)
         return changed
@@ -162,6 +197,6 @@ class ParseWorker(QObject):
         for p in self.paths:
             try:
                 docs.append(backend.parse_file(p))
-            except (OSError, ValueError) as e:
+            except Exception as e:  # noqa: BLE001 - ohne „finished“ bliebe der Thread hängen
                 errors.append(f"{Path(p).name}: {e}")
         self.finished.emit(self.generation, docs, errors)

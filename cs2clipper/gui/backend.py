@@ -214,7 +214,7 @@ def discord_mb() -> float:
     """Zielgröße für Discord-Exporte (Einstellung, Standard 20 MB = Limit ohne Nitro)."""
     try:
         v = float(state.get_setting("discord_mb", compress.DISCORD_MB))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         v = compress.DISCORD_MB
     return v if 1 <= v <= 2000 else compress.DISCORD_MB
 

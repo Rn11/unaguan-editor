@@ -24,6 +24,25 @@ Abschnitt). Beim Erhöhen der Version wird die Überschrift durch die Versionsnu
 - **Position der Untertitel per Klick:** Zentriert, unten zentriert oder rechts (für Voicechat), im Reiter **Stil** für
   alle Zeilen oder im Reiter **Untertitel** nur für die markierten.
 
+**Behoben (Stabilität)**
+- **Nach einem Absturz oder Stromausfall ist die Sitzung wieder da:** Videos, Notizen, Zuordnung und Einstellungen
+  werden jetzt alle 30 Sekunden gesichert, nicht mehr nur beim Beenden.
+- **Beenden klappt immer:** Die App konnte beim Schließen abstürzen oder unsichtbar weiterlaufen, wenn gerade noch
+  etwas im Hintergrund lief, z. B. die Prüfung eines Videos auf einem getrennten Netzlaufwerk.
+- **Tasten im Player ändern immer den richtigen Clip:** Kam die Notizdatei von außen mit neuen Zeilen herein, war danach
+  ein anderer Clip ausgewählt. Beim Sichten konnten J und N den falschen Clip treffen, wenn man zwischendurch einen
+  neuen Clip eingetragen hatte.
+- **Speichern funktioniert auch neben Nextcloud und Co.:** Setzt ein anderes Programm nur das Datum der Notizdatei neu,
+  meldet die App nicht mehr „wurde geändert“.
+- **Gesperrte Notizdatei wird nachgeholt:** Hält ein Editor oder Virenscanner die Datei beim automatischen Einlesen noch
+  fest, versucht es die App kurz darauf erneut. Vorher ging die Änderung unter.
+- **Weniger Speicherverbrauch bei langem Bearbeiten:** Rückgängig merkt sich nur noch die geänderten Zeilen. Bei sehr
+  großen Notizdateien waren es vorher knapp 2 MB je Änderung.
+- **Beschädigte Einstellungsdateien verhindern den Start nicht mehr**, und eine kurz gesperrte Datei löscht keine
+  Einstellungen mehr.
+- **Unerwartete Fehler stehen jetzt im Protokoll:** Die App meldet sie unten in der Statuszeile und läuft weiter. Das
+  Protokoll öffnest du über **Hilfe → Protokoll-Ordner öffnen**.
+
 ## 0.12.0
 
 **Neu**
