@@ -167,9 +167,13 @@ def run_update(folder, tmp_path):
     def log():
         p = state / "update.log"
         return p.read_text(encoding="utf-8-sig", errors="replace") if p.exists() else ""
+
+    def finished():
+        for p in pids():
+            windows(p)          # schlägt bei einer Absturzmeldung sofort fehl
+        return "App neu gestartet" in log() or "fehlgeschlagen" in log()
     try:
-        wait_for(lambda: [windows(p) for p in pids()] and False or "App neu gestartet" in log()
-                 or "fehlgeschlagen" in log(), 120, "Update")
+        wait_for(finished, 120, "Update")
         wait_for(lambda: pids() and has_window(pids()[0]), 60, "neue App zeigt kein Fenster")
         # Erst die neue App löscht den Merker, und zwar nur beim normalen Start der Oberfläche
         wait_for(lambda: not settings(tmp_path).get("pending_update"), 30, "neue App hat das Update nicht erkannt")
