@@ -80,7 +80,13 @@ class CutWorker(QObject):
 
         def cut(job):
             with writing[target(job)]:
-                return None if self._cancel.is_set() or stopped.is_set() else self.runner(job, self._cancel)
+                if self._cancel.is_set() or stopped.is_set():
+                    return None
+                try:
+                    return self.runner(job, self._cancel)
+                except Exception:
+                    stopped.set()
+                    raise
 
         try:
             results = [pool.submit(cut, job) for job in self.jobs]
@@ -103,7 +109,6 @@ class CutWorker(QObject):
                 self.progress.emit(total, total, "VEGAS-Importliste wird vorbereitet …")
                 self.prepare(self._cancel)
         except Exception as e:  # noqa: BLE001 - nie hängen bleiben
-            stopped.set()
             counts["fehler"] += 1
             self.jobDone.emit("fehler", f"Unerwarteter Fehler, abgebrochen: {e}", None)
         finally:

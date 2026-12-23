@@ -84,7 +84,7 @@ def test_cancel_and_unexpected_error_stop_the_rest(qtbot, monkeypatch):
 
     done, counts = _run(_jobs([f"c{i}.mkv" for i in range(20)]), broken, monkeypatch)
     assert counts["fehler"] == 1 and "kaputt" in done[-1][1]
-    assert len(started) < 20
+    assert len(started) <= CUT_THREADS
 
 
 def test_only_one_encoder_at_a_time():
