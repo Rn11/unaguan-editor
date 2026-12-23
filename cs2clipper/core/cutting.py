@@ -37,6 +37,7 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -539,6 +540,24 @@ def _run_ffmpeg(cmd: list[str], tmp: Path, cancel: threading.Event | None,
     return False, msg[-2000:]
 
 
+#: Beim gleichzeitigen Schneiden immer nur ein Clip auf einmal neu kodieren: ein Encoder lastet
+#: Prozessor oder Grafikkarte schon allein aus.
+_encode_lock = threading.Lock()
+
+
+@contextmanager
+def _encode_turn(cancel: threading.Event | None):
+    """Wartet, bis kein anderer Clip mehr kodiert wird. Nach einem Abbruch geht es sofort weiter."""
+    while not (got := _encode_lock.acquire(timeout=0.25)):
+        if cancel is not None and cancel.is_set():
+            break
+    try:
+        yield
+    finally:
+        if got:
+            _encode_lock.release()
+
+
 def run_job(job: CutJob, ffmpeg: str | Path | None = None, opts: CutOptions | None = None,
             cancel: threading.Event | None = None) -> CutResult:
     """Schneidet einen Clip. Schreibt erst ``*.teil.ext`` und benennt bei Erfolg um.
@@ -598,9 +617,10 @@ def run_job(job: CutJob, ffmpeg: str | Path | None = None, opts: CutOptions | No
     limit = max(120.0, job.duration * 30) if accurate else None
 
     def attempt(enc, precise=True):
-        return _run_ffmpeg(job.command(ff, tmp, opts, accurate=accurate, encoder=enc, src=src,
-                                       copy_seek=None if accurate else seek, precise=precise),
-                           tmp, cancel, limit)
+        cmd = job.command(ff, tmp, opts, accurate=accurate, encoder=enc, src=src,
+                          copy_seek=None if accurate else seek, precise=precise)
+        with _encode_turn(cancel) if accurate else nullcontext():
+            return _run_ffmpeg(cmd, tmp, cancel, limit)
 
     ok, err = attempt(encoder)
     if not ok and accurate and encoder != "libx264" and err != "abgebrochen":
