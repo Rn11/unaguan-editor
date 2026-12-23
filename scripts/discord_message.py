@@ -15,6 +15,7 @@ import re
 import sys
 from pathlib import Path
 
+MORE = "\n… und mehr, siehe Release Notes."
 LIMIT = 1900  # Discord: 2000, Rest für die Erwähnung davor und als Puffer
 
 
@@ -83,16 +84,16 @@ def build(changelog: str, version: str, title: str, download: str, release: str)
     if len(text) > budget:
         bl = [first_sentence(b) if b.startswith(("- ", "* ")) else b for b in bl]
         text = render(bl)
-    cut = False
-    while len(text) > budget and bl:
+    cut = len(text) > budget
+    # Beim Kürzen kommt der Hinweis MORE dazu, der muss auch noch hineinpassen
+    while cut and bl and len(text) > budget - len(MORE):
         bl.pop()
-        cut = True
         text = render(bl)
     if cut:
         # verwaiste Überschrift am Ende entfernen
         while bl and (bl[-1] == "" or (bl[-1].startswith("**") and bl[-1].endswith("**"))):
             bl.pop()
-        text = render(bl) + "\n… und mehr, siehe Release Notes."
+        text = render(bl) + MORE
     return f"{head}\n\n{text}{foot}"
 
 
