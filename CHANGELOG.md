@@ -15,6 +15,13 @@ Abschnitt). Beim Erhöhen der Version wird die Überschrift durch die Versionsnu
 
 ## Unveröffentlicht
 
+**Geändert**
+- **KOBE sieht jetzt aus wie in den Folgen:** Erst „KO“, dann „BE“, jeweils fast bildfüllend in Gelb mit lila Umriss.
+  Dafür die Zeile mit „Kobe“ markieren und unten die Farbe **KOBE** wählen. Das Wort muss allein in der Zeile stehen.
+- **Untertitel in „CS2 Standard“ haben die Maße aus den fertigen Folgen:** Die Schrift ist etwas kleiner, der Umriss
+  dünner, die untere Position sitzt tiefer, und der Text steht sofort da, statt kurz aufzuspringen. Wer die Vorlage
+  unverändert nutzt, bekommt die neuen Werte automatisch. Ein eigener Stil bleibt, wie er ist.
+
 **Behoben**
 - **Nach einem Absturz oder Stromausfall ist die Sitzung wieder da:** Videos, Notizen, Zuordnung und Einstellungen
   werden jetzt alle 30 Sekunden gesichert, nicht mehr nur beim Beenden.
