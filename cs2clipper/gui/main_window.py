@@ -2,12 +2,12 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QEventLoop, Qt, QThread, QTimer, QUrl
+from PySide6.QtCore import QByteArray, QDeadlineTimer, QEventLoop, Qt, QThread, QTimer, QUrl
 from PySide6.QtGui import QAction, QBrush, QColor, QDesktopServices, QFont, QKeySequence, QShortcut
-from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QInputDialog,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QMainWindow, QMenu, QMessageBox,
@@ -30,6 +30,7 @@ BG_ERROR = QColor(255, 205, 205)
 BG_WARN = QColor(255, 240, 190)
 BG_HINT = QColor(225, 235, 255)
 BG_NEW = QColor(215, 245, 215)
+SESSION_AUTOSAVE_MS = 30_000
 _CLIPS_RE = re.compile(r"\(\d+ Clips\)")
 SEV_BG = {backend.FEHLER: BG_ERROR, backend.WARNUNG: BG_WARN, backend.HINWEIS: BG_HINT}
 # Alle Hintergründe oben sind hell. Im dunklen Windows-Design wäre die Schrift sonst weiß
@@ -89,6 +90,59 @@ def _table(headers: list[str]) -> QTableWidget:
     return t
 
 
+def _common_ends(old: list[str], new: list[str]) -> tuple[int, int]:
+    """Wie viele Zeilen am Anfang und am Ende gleich sind."""
+    p, n_old, n_new = 0, len(old), len(new)
+    while p < n_old and p < n_new and old[p] == new[p]:
+        p += 1
+    s = 0
+    while s < n_old - p and s < n_new - p and old[n_old - 1 - s] == new[n_new - 1 - s]:
+        s += 1
+    return p, s
+
+
+@dataclass
+class UndoStep:
+    """Ein Rückgängig-Schritt. Merkt sich nur die geänderten Zeilen: 200 volle Kopien einer großen
+    Notizdatei wären sonst mehrere hundert MB."""
+    source: str
+    at: int                 # Index der ersten geänderten Zeile
+    old: list[str]
+    new: list[str]
+    after: int              # Prüfwert aller Zeilen nach der Änderung
+    what: str
+
+    @classmethod
+    def between(cls, source: str, before: list[str], after: list[str], what: str) -> UndoStep:
+        p, s = _common_ends(before, after)
+        return cls(source, p, before[p:len(before) - s], after[p:len(after) - s], hash(tuple(after)), what)
+
+    def undo(self, lines: list[str]) -> list[str] | None:
+        """Zeilen vor der Änderung, None wenn ``lines`` nicht mehr der Stand danach ist."""
+        end = self.at + len(self.new)
+        if lines[self.at:end] != self.new or hash(tuple(lines)) != self.after:
+            return None
+        return lines[:self.at] + self.old + lines[end:]
+
+
+def line_mapper(old: list[str], new: list[str]):
+    """Funktion alte -> neue Zeilennummer (1-basiert) nach einer Änderung; None = nicht mehr zu finden."""
+    p, s = _common_ends(old, new)
+    n_old, n_new = len(old), len(new)
+
+    def to_new(line: int) -> int | None:
+        if line <= p:
+            return line
+        if line > n_old - s:
+            return line + n_new - n_old
+        if n_old == n_new:
+            return line                 # Zeilen nur geändert, nicht verschoben
+        text = old[line - 1]
+        hits = [i for i in range(p, n_new - s) if new[i] == text]
+        return hits[0] + 1 if len(hits) == 1 else None
+    return to_new
+
+
 class GroupBox(QComboBox):
     """Auswahlliste der Notiz-Gruppen eines Videos. Enthält zuerst nur die Vorschläge; alle übrigen
     Gruppen kommen dazu, sobald man die Liste benutzt. Bei 200 Videos und 500 Gruppen wären das sonst
@@ -143,10 +197,11 @@ class MainWindow(QMainWindow):
         self.notes_watcher.missing.connect(self._notes_missing_on_disk)
 
         self.backed_up: set[str] = set()                  # Dateien, die in dieser Sitzung schon gesichert wurden
-        self.undo_stack: list[tuple[str, list[str], list[str], str]] = []  # Quelle, Zeilen vorher, nachher, Text
+        self.undo_stack: list[UndoStep] = []
         self.review_skipped: set[tuple[str, int]] = set()
         self.review_current: tuple[str, int] | None = None
         self.review_done = 0
+        self._closing = False                              # Fenster wird/ist geschlossen
         self._ts_stale = False
         self._plan_stale = False                           # Clip-Liste in Tab 5 beim nächsten Zeigen neu
 
@@ -178,6 +233,12 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Achtung: ffmpeg/ffprobe nicht gefunden – Länge und Schneiden gehen nicht.")
         self._build_file_menu()
         self._build_update_ui()
+        # Sitzung auch zwischendurch sichern: nach Absturz oder Stromausfall ist sonst alles weg
+        self._saved_session: dict | None = None
+        self._session_timer = QTimer(self)
+        self._session_timer.setInterval(SESSION_AUTOSAVE_MS)
+        self._session_timer.timeout.connect(self.autosave_session)
+        self._session_timer.start()
 
     # =================================================================== 1 Eingabe
     def _build_input(self) -> QWidget:
@@ -273,6 +334,8 @@ class MainWindow(QMainWindow):
         self._start_worker(w)
 
     def _start_worker(self, worker) -> None:
+        if self._closing:       # auf neue Threads würde beim Beenden niemand mehr warten
+            return
         self._threads = [t for t in self._threads if isValid(t)]   # fertige Threads vergessen
         if isinstance(worker, CutWorker) and self._zoom_search is not None:
             self._zoom_search.cancel()      # Rechenzeit fürs Schneiden, danach geht die Suche weiter
@@ -332,7 +395,8 @@ class MainWindow(QMainWindow):
         if not docs:
             QMessageBox.information(self, "Keine Notizen", "Bitte eine Notizdatei hinzufügen oder Freitext eingeben.")
             return
-        self.docs = docs
+        old_docs, self.docs = self.docs, docs
+        self._remap_review(old_docs)
         self.dirty.clear()          # erst jetzt: klappt das Einlesen nicht, bleiben die Korrekturen offen
         self.save_btn.setEnabled(False)
         self._parse_gen += 1
@@ -485,7 +549,7 @@ class MainWindow(QMainWindow):
         if not isinstance(st, dict):
             return
         order, hidden = st.get("order"), st.get("hidden", [])
-        if isinstance(order, list) and sorted(order) == list(range(h.count())):
+        if isinstance(order, list) and all(type(x) is int for x in order) and sorted(order) == list(range(h.count())):
             for vis, logical in enumerate(order):
                 h.moveSection(h.visualIndex(logical), vis)
         if isinstance(hidden, list):
@@ -738,6 +802,13 @@ class MainWindow(QMainWindow):
                 self, "Zeile bearbeiten", f"{self._src_label(doc.source)}, Zeile {line}:", text=old)
             if not ok:
                 return False
+            # während der Dialog offen war, kann die Datei neu eingelesen worden sein
+            cur = self._doc_by_source(doc.source)
+            if cur is None or not (line <= len(cur.lines)) or cur.lines[line - 1] != old:
+                self.statusBar().showMessage("Nicht geändert: Die Notizen wurden inzwischen neu eingelesen. "
+                                             "Bitte die Zeile noch einmal bearbeiten.")
+                return False
+            doc = cur
         new_text = new_text.replace("\r", " ").replace("\n", " ")
         if new_text == old:
             return False
@@ -778,23 +849,9 @@ class MainWindow(QMainWindow):
         self.open_in_player(row)
         if clip is not None:
             self.player.select_row(group.clips.index(clip))
-            self._seek_when_loaded(max(0.0, float(min(clip.start, clip.end)) - 1.0))
+            # lädt das Video noch, holt der Player den Sprung nach (und vergisst ihn beim nächsten Video)
+            self.player.seek(max(0.0, float(min(clip.start, clip.end)) - 1.0))
         return True
-
-    def _seek_when_loaded(self, seconds: float) -> None:
-        """Springen, sobald das Video geladen ist (vorher ignoriert QMediaPlayer die Position)."""
-        mp = self.player.player
-        self.player.seek(seconds)
-        if mp.mediaStatus() in (QMediaPlayer.LoadedMedia, QMediaPlayer.BufferedMedia):
-            return
-
-        def once(st):
-            if st in (QMediaPlayer.LoadedMedia, QMediaPlayer.BufferedMedia):
-                mp.mediaStatusChanged.disconnect(once)
-                self.player.seek(seconds)
-            elif st in (QMediaPlayer.InvalidMedia, QMediaPlayer.NoMedia):
-                mp.mediaStatusChanged.disconnect(once)
-        mp.mediaStatusChanged.connect(once)
 
     def _doc_for(self, issue) -> backend.NotesDoc | None:
         for d in self.docs:
@@ -1122,9 +1179,10 @@ class MainWindow(QMainWindow):
             self.free_text.setPlainText("\n".join(lines))
             self.free_text.blockSignals(False)
         if record_undo:
-            self.undo_stack.append((doc.source, list(doc.lines), list(nd.lines), what))
+            self.undo_stack.append(UndoStep.between(doc.source, doc.lines, nd.lines, what))
             del self.undo_stack[:-200]
-        self.docs = [nd if d is doc else d for d in self.docs]
+        old_docs, self.docs = self.docs, [nd if d is doc else d for d in self.docs]
+        self._remap_review(old_docs)
         remap = {id(o): n for o, n in zip(old_groups, nd.groups)}
         if self.player.group is not None and id(self.player.group) in remap:
             self.player.update_group(remap[id(self.player.group)], select_line)
@@ -1171,6 +1229,13 @@ class MainWindow(QMainWindow):
         if not ok:
             self.statusBar().showMessage("Neuer Clip verworfen.")
             return
+        # während der Dialog offen war, kann die Datei neu eingelesen worden sein
+        now = self.player.group
+        doc = self._doc_of_group(now)
+        if doc is None or (now.source, now.name) != (group.source, group.name):
+            self.statusBar().showMessage("Neuer Clip nicht eingetragen: Der Notiz-Abschnitt wurde inzwischen geändert.")
+            return
+        group = now
         lines, at = backend.edit.insert_clip(doc, group, start, end, comment)
         self._edit_doc(doc, lines, f"Neuer Clip in {group.name}, Zeile {at}: {lines[at - 1].strip()}", at)
 
@@ -1178,14 +1243,15 @@ class MainWindow(QMainWindow):
         if not self.undo_stack:
             self.statusBar().showMessage("Nichts rückgängig zu machen.")
             return
-        source, before, after, what = self.undo_stack[-1]
-        doc = self._doc_by_source(source)
-        if doc is None or doc.lines != after:
+        step = self.undo_stack[-1]
+        doc = self._doc_by_source(step.source)
+        before = step.undo(doc.lines) if doc is not None else None
+        if before is None:
             self.undo_stack.clear()
             self.statusBar().showMessage("Rückgängig nicht möglich: Die Notizen wurden inzwischen anders geändert.")
             return
         self.undo_stack.pop()
-        if self._edit_doc(doc, before, f"Rückgängig: {what}", record_undo=False) and self.player.review_active:
+        if self._edit_doc(doc, before, f"Rückgängig: {step.what}", record_undo=False) and self.player.review_active:
             # die zurückgenommene Entscheidung wieder zeigen
             self.review_current = None
             self.review_done = max(0, self.review_done - 1)
@@ -1282,6 +1348,21 @@ class MainWindow(QMainWindow):
                     return
             self.review_done += 1
         self._review_next()
+
+    def _remap_review(self, old_docs: list) -> None:
+        """Nach dem Neu-Einlesen: gemerkte Zeilen beim Sichten nachziehen.
+
+        Kommt oberhalb eine Zeile dazu, träfe J/N sonst einen anderen Clip."""
+        if self.review_current is None and not self.review_skipped:
+            return
+        new = {d.source: d.lines for d in self.docs}
+        moved = {d.source: line_mapper(d.lines, new.get(d.source, [])) for d in old_docs}
+
+        def shift(ref):
+            line = moved[ref[0]](ref[1]) if ref is not None and ref[0] in moved else None
+            return (ref[0], line) if line is not None else None
+        self.review_current = shift(self.review_current)
+        self.review_skipped = {r for r in map(shift, self.review_skipped) if r is not None}
 
     def _review_next(self) -> None:
         q = self._review_queue()
@@ -1683,6 +1764,8 @@ class MainWindow(QMainWindow):
         return dataclasses.replace(job, output=cand)
 
     def start_cut(self) -> None:
+        if self.cut_worker is not None:
+            return
         self._update_plan()
         jobs = self.selected_jobs()
         if not jobs:
@@ -1753,6 +1836,8 @@ class MainWindow(QMainWindow):
 
     def _cut_finished(self, counts: dict) -> None:
         self.cut_worker = None
+        if self._closing:       # nichts Neues mehr anfangen (Discord-Export, Fragen)
+            return
         self.cancel_btn.setEnabled(False)
         existing = counts["vorhanden"] + getattr(self, "_existing", 0)
         summary = (f"Fertig: {counts['neu']} neu, {existing} schon vorhanden, {counts['fehler']} Fehler"
@@ -1905,6 +1990,8 @@ class MainWindow(QMainWindow):
 
     def _subs_finished(self, counts: dict) -> None:
         self.cut_worker = None
+        if self._closing:
+            return
         self.cancel_btn.setEnabled(False)
         for b in (self.subs_btn, self.discord_btn):
             b.setEnabled(True)
@@ -1996,6 +2083,8 @@ class MainWindow(QMainWindow):
 
     def _discord_finished(self, counts: dict) -> None:
         self.cut_worker = None
+        if self._closing:
+            return
         self.cancel_btn.setEnabled(False)
         self.discord_btn.setEnabled(True)
         ok = counts["neu"] + counts["vorhanden"]
@@ -2050,6 +2139,10 @@ class MainWindow(QMainWindow):
         self.hotkeys_action = act
         act = QAction("Bedienungsanleitung", self)
         act.triggered.connect(lambda: QDesktopServices.openUrl(QUrl(backend.WIKI_URL)))
+        menu.addAction(act)
+        act = QAction("Protokoll-Ordner öffnen", self)
+        act.setToolTip("Hier liegt cs2clipper.log mit Einzelheiten zu Fehlern")
+        act.triggered.connect(lambda: folders.open_folder(state.state_dir()))
         menu.addAction(act)
         act = QAction(f"Version {__version__}", self)
         act.setEnabled(False)
@@ -2213,15 +2306,23 @@ class MainWindow(QMainWindow):
     def _notes_reparsed(self, gen: int, docs: list, errors: list) -> None:
         if gen != self._parse_gen:
             return                              # inzwischen gab es eine neuere Änderung
-        self._reload_pending.clear()
         by_src = {d.source: d for d in docs}
+        failed = [p for p in self._reload_pending if p not in by_src]
+        self._reload_pending.clear()
+        if failed:
+            self.notes_watcher.failed(failed)   # z. B. noch gesperrt: gleich noch einmal versuchen
         known = {d.source for d in self.docs}
         if not any(s in known for s in by_src):
             if errors:
                 self.statusBar().showMessage("Neu einlesen nicht möglich: " + "; ".join(errors), 8000)
             return
+        old_docs = self.docs
         self.docs = [by_src.get(d.source, d) if d.source not in self.dirty else d for d in self.docs]
+        had_review = self.review_current is not None
+        self._remap_review(old_docs)
         self._refresh_after_reload()
+        if had_review and self.review_current is None and self.player.review_active:
+            self._review_next()                 # der gezeigte Clip steht nicht mehr so in den Notizen
         names = ", ".join(Path(s).name for s in by_src if s in known)
         msg = f"Notizen neu eingelesen: {names}"
         if errors:
@@ -2268,6 +2369,14 @@ class MainWindow(QMainWindow):
                      "only_loaded": self.only_loaded.isChecked(), "clip_columns": self.clip_columns_state()},
             manual=manual, geometry=geo, tab=self.tabs.currentIndex(), parsed=bool(self.docs))
 
+    def autosave_session(self) -> None:
+        """Alle 30 s: Sitzung sichern, wenn sich etwas geändert hat."""
+        if self._closing or not self.remember_action.isChecked():
+            return
+        s = self.capture_session()
+        if s.to_json() != self._saved_session and not s.empty and session.save(s):
+            self._saved_session = s.to_json()
+
     def save_session(self) -> bool:
         if not self.remember_action.isChecked():
             return session.clear()
@@ -2281,7 +2390,7 @@ class MainWindow(QMainWindow):
             self.show()
             return
         if s.geometry:
-            self.restoreGeometry(QByteArray.fromBase64(s.geometry.encode("ascii")))
+            self.restoreGeometry(QByteArray.fromBase64(s.geometry.encode("ascii", "ignore")))
         self.show()
         self.statusBar().showMessage("Letzte Sitzung wird geladen …")
         QApplication.processEvents(QEventLoop.ExcludeUserInputEvents)
@@ -2296,12 +2405,13 @@ class MainWindow(QMainWindow):
         if s is None:
             return []
         if s.geometry:
-            self.restoreGeometry(QByteArray.fromBase64(s.geometry.encode("ascii")))
+            self.restoreGeometry(QByteArray.fromBase64(s.geometry.encode("ascii", "ignore")))
         o = s.options
         for spin, key in ((self.opt_buffer, "buffer"), (self.opt_buffer_appr, "buffer_approx")):
-            if isinstance(o.get(key), (int, float)):
-                spin.setValue(float(o[key]))
-        i = self.opt_fallback.findData(o.get("fallback"))
+            v = o.get(key)
+            if isinstance(v, (int, float)) and spin.minimum() <= v <= spin.maximum():   # auch NaN fällt raus
+                spin.setValue(float(v))
+        i = self.opt_fallback.findData(str(o.get("fallback")))
         if i >= 0:
             self.opt_fallback.setCurrentIndex(i)
         for box, key in ((self.opt_exact, "exact"), (self.opt_maybe, "maybe"), (self.opt_fast, "fast"),
@@ -2343,6 +2453,12 @@ class MainWindow(QMainWindow):
                 self, "Ungespeicherte Korrekturen", "Korrekturen sind noch nicht gespeichert. Trotzdem alles leeren?"
         ) != QMessageBox.Yes:
             return
+        if self.player.review_active:
+            self._review_finish("")
+        self.review_skipped.clear()
+        self.undo_stack.clear()
+        self._cut_choice.clear()
+        self._reload_pending.clear()
         self.dirty.clear()
         self.save_btn.setEnabled(False)
         self.videos.clear()
@@ -2416,23 +2532,40 @@ class MainWindow(QMainWindow):
         ) != QMessageBox.Yes:
             ev.ignore()
             return
+        self._closing = True
+        self._session_timer.stop()
+        self.notes_watcher.stop()
         self.save_session()
         if self.cut_worker:
             self.cut_worker.cancel()
         editors = [e for e in getattr(self, "_tiktok_editors", []) if isValid(e)]
         for ed in editors:
             ed.close()              # bricht Export/Spracherkennung ab
-        threads = [t for t in self._threads + [t for ed in editors for t in ed.threads()] if isValid(t)]
+        threads = self._all_threads()
         self._zoom_timer.stop()
         for th in threads:
             cancel = getattr(getattr(th, "_worker", None), "cancel", None)
             if cancel is not None:
                 cancel()
+        limit = QDeadlineTimer(5000)        # zusammen, nicht je Thread: das Fenster soll zügig zugehen
         for th in threads:
             try:
                 th.quit()
-                th.wait(5000)
+                th.wait(limit)
             except RuntimeError:  # schon gelöscht
                 pass
         self.player.player.stop()
         super().closeEvent(ev)
+
+    def _all_threads(self) -> list[QThread]:
+        editors = [e for e in getattr(self, "_tiktok_editors", []) if isValid(e)]
+        return [t for t in self._threads + [t for ed in editors for t in ed.threads()] if isValid(t)]
+
+    def hanging_threads(self) -> list[QThread]:
+        """Hintergrund-Threads, die beim Beenden nicht rechtzeitig fertig wurden."""
+        return [t for t in self._all_threads() if t.isRunning()]
+
+    def report_unexpected(self, text: str) -> None:
+        """Unerwarteter Fehler in der Oberfläche: kurz zeigen, Einzelheiten stehen im Protokoll."""
+        self.statusBar().showMessage(f"Unerwarteter Fehler ({text[:120]}). Die App läuft weiter, "
+                                     "Einzelheiten: Hilfe → Protokoll-Ordner öffnen.", 15000)

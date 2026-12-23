@@ -62,7 +62,7 @@ class Session:
             options=data.get("options") if isinstance(data.get("options"), dict) else {},
             manual=manual,
             geometry=data.get("geometry") if isinstance(data.get("geometry"), str) else "",
-            tab=tab if isinstance(tab, int) else 0,
+            tab=max(0, min(tab, 100)) if isinstance(tab, int) else 0,
             parsed=bool(data.get("parsed")),
         )
 
