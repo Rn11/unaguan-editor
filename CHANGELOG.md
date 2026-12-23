@@ -13,9 +13,16 @@ lang, bleibt von jedem Punkt nur der erste Satz übrig.
 Noch nicht veröffentlichte Änderungen sammeln sich unter `## Unveröffentlicht` (CI ignoriert diesen
 Abschnitt). Beim Erhöhen der Version wird die Überschrift durch die Versionsnummer ersetzt.
 
-## Unveröffentlicht
+## 0.13.0
 
 **Neu**
+- **Zoom startet von selbst zum richtigen Zeitpunkt:** Steht `killfeed`, `chat` oder `voicechat` im Kommentar, sucht
+  die App im Clip die erste neue Zeile und zoomt kurz davor heran. Findet sie nichts, beginnt der Zoom wie bisher am
+  Clip-Start. Abschalten lässt es sich im Player unter **Bereiche …**.
+- **Zoom auf der Zeitleiste verschieben:** Im Player den lila Streifen ziehen, an den Enden änderst du die Länge.
+- **Zoom-Dauer direkt in die Notiz schreiben:** Zum Beispiel `killfeed 5s` oder `chat 2,5s`.
+- **Zoom vorher ansehen:** Im Player in der Zeile **Bild-Zoom** auf **Vorschau** klicken.
+- **Neuer Zoom-Bereich Voicechat:** `voicechat` im Kommentar zoomt auf die Anzeige, wer gerade spricht.
 - **Anmerkungen in den Timestamps farbig markiert:** „vllt kürzer“ oder „schnibbeln“ ist orange, „erst ab …“ und
   „nur bis …“ türkis, „part 1“ und „Teil 2“ rosa. Das gilt für die Tabellen, die Clipliste und die Zeitleiste im
   Player. Die Reihenfolge der Clips ändert sich nicht.
@@ -30,6 +37,11 @@ Abschnitt). Beim Erhöhen der Version wird die Überschrift durch die Versionsnu
   Für eine einzelne Zeile markieren und als Farbe **KOBE** wählen, für den ganzen Clip die Vorlage nehmen.
 - **Position der Untertitel per Klick:** Zentriert, unten zentriert oder rechts (für Voicechat), im Reiter **Stil** für
   alle Zeilen oder im Reiter **Untertitel** nur für die markierten.
+
+**Verbessert**
+- **Chat-Zoom sitzt jetzt richtig:** Der Bereich lag etwas zu hoch und ist an echten CS2-Aufnahmen neu vermessen.
+  Bereiche, die du selbst verschoben hast, bleiben wie sie sind. Schon geschnittene Clips mit altem Zoom sind im Tab
+  Schneiden als „Zoom geändert“ markiert.
 
 **Schneller**
 - **Viele Clips schneiden geht etwa doppelt so schnell,** wenn sie verlustfrei kopiert werden, weil jetzt zwei
