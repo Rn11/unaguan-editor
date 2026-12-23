@@ -1,4 +1,7 @@
-"""TikTok-/Shorts-Editor: Hochformat einstellen, Untertitel erzeugen/bearbeiten, Stil wählen, exportieren.
+"""Untertitel-Editor: Untertitel erzeugen/bearbeiten, Stil wählen, exportieren.
+
+Zwei Formate mit eigenen gemerkten Einstellungen: ``hoch`` (TikTok/Shorts, mit Bildausschnitt) und
+``quer`` (normales Video in voller Größe).
 
 Die Vorschau ist ein echtes Einzelbild aus ffmpeg mit demselben Filter wie der Export,
 sieht also genau so aus wie das fertige Video.
@@ -10,16 +13,16 @@ from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, QObject, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QPixmap
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QPixmap, QRawFont
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QColorDialog, QComboBox, QDialog, QFileDialog, QFormLayout, QGroupBox,
-    QApplication, QHBoxLayout, QHeaderView, QLabel, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
+    QAbstractItemView, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGroupBox,
+    QApplication, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
     QSlider, QSpinBox,
     QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 from shiboken6 import isValid
 
-from cs2clipper.core import state, subtitles, tiktok, whisper
+from cs2clipper.core import fonts, state, subtitles, tiktok, whisper
 from cs2clipper.core.compress import video_props
 from cs2clipper.core.cutting import _ffprobe_for
 from cs2clipper.core.tools import require_tool
@@ -27,7 +30,8 @@ from cs2clipper.core.tools import require_tool
 from . import backend, folders
 from .worker import start_in_thread
 
-SETTINGS_KEY = "tiktok"
+SETTINGS_KEYS = {tiktok.HOCH: "tiktok", tiktok.QUER: "untertitel_quer"}
+MODEL_KEY, LANG_KEY = "untertitel_modell", "untertitel_sprache"
 INFO_KEY = "tiktok_untertitel_info_gelesen"
 INFO_TEXT = (
     "<h3>Untertitel automatisch erzeugen: zwei Wege</h3>"
@@ -50,16 +54,42 @@ INFO_TEXT = (
 LANGS = [("de", "Deutsch"), ("en", "Englisch"), ("auto", "Automatisch erkennen")]
 
 
-def load_settings() -> tiktok.TikTokSettings:
-    return tiktok.TikTokSettings.from_json(state.get_setting(SETTINGS_KEY))
+def load_settings(fmt: str = tiktok.HOCH) -> tiktok.TikTokSettings:
+    return tiktok.TikTokSettings.from_json(state.get_setting(SETTINGS_KEYS[fmt]), fmt)
 
 
 def save_settings(s: tiktok.TikTokSettings) -> None:
-    state.set_setting(SETTINGS_KEY, s.to_json())
+    state.set_setting(SETTINGS_KEYS[s.fmt], s.to_json())
 
 
 def words_file(out: Path) -> Path:
     return out.with_suffix(".woerter.json")
+
+
+def load_job_words(job) -> tuple[list[subtitles.Word], tuple[float, float] | None]:
+    """Gespeicherte Wörter eines Clips. Hoch- und Querformat teilen sich den Text, einmal korrigieren reicht."""
+    files = [words_file(tiktok.output_for(job.output, f)) for f in SETTINGS_KEYS]
+    return subtitles.load_clip_words(files, job.start, job.duration)
+
+
+def speech_model() -> str:
+    key = state.get_setting(MODEL_KEY)
+    return key if key in ("genau", "schnell") else whisper.DEFAULT_MODEL
+
+
+def speech_language() -> str:
+    key = state.get_setting(LANG_KEY)
+    return key if key in dict(LANGS) else "de"
+
+
+def confirm_download(parent, key: str) -> bool:
+    """Fragt vor dem einmaligen Download der Spracherkennung. True = alles da oder erlaubt."""
+    mb = whisper.missing_download_mb(key)
+    return not mb or QMessageBox.question(
+        parent, "Spracherkennung einrichten",
+        f"Für die automatischen Untertitel lädt die App einmalig ca. {mb} MB herunter "
+        "(whisper.cpp von GitHub, Sprachmodell von Hugging Face). Danach läuft alles offline auf "
+        "deinem PC.\n\nJetzt herunterladen?") == QMessageBox.Yes
 
 
 class FuncWorker(QObject):
@@ -115,20 +145,71 @@ def _slider(lo: int, hi: int, val: int) -> QSlider:
     return s
 
 
+class InstalledFontDialog(QDialog):
+    """Installierte Schrift suchen und auswählen, mit Beispieltext."""
+
+    def __init__(self, found: dict[str, Path], parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Installierte Schrift wählen")
+        self.resize(460, 560)
+        self.found = found
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Schriftname suchen …")
+        self.search.textChanged.connect(self._filter)
+        self.list = QListWidget()
+        self.list.addItems(list(found))
+        self.list.currentTextChanged.connect(self._show_sample)
+        self.list.itemDoubleClicked.connect(lambda _i: self.accept())
+        self.sample = QLabel("Was für ein Clutch!")
+        self.sample.setAlignment(Qt.AlignCenter)
+        self.sample.setMinimumHeight(70)
+        self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.buttons.button(QDialogButtonBox.Ok).setText("Verwenden")
+        self.buttons.button(QDialogButtonBox.Cancel).setText("Abbrechen")
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        v = QVBoxLayout(self)
+        for w in (self.search, self.list, self.sample, self.buttons):
+            v.addWidget(w)
+        self.buttons.button(QDialogButtonBox.Ok).setEnabled(False)
+
+    def selected(self) -> str:
+        it = self.list.currentItem()
+        return it.text() if it is not None and not it.isHidden() else ""
+
+    def _filter(self, text: str) -> None:
+        for i in range(self.list.count()):
+            it = self.list.item(i)
+            it.setHidden(text.strip().lower() not in it.text().lower())
+        self.buttons.button(QDialogButtonBox.Ok).setEnabled(bool(self.selected()))
+
+    def _show_sample(self, name: str) -> None:
+        self.buttons.button(QDialogButtonBox.Ok).setEnabled(bool(self.selected()))
+        if name not in self.found:
+            return
+        raw = QRawFont(str(self.found[name]), 30)
+        if raw.isValid():
+            f = QFont(raw.familyName(), 24)
+            f.setStyleName(raw.styleName())
+            self.sample.setFont(f)
+
+
 class TikTokEditor(QDialog):
     """Editor für einen Clip (``job`` = CutJob mit Quelle, Start, Dauer, Ausgabename)."""
 
-    def __init__(self, job, parent=None, ffmpeg: str | Path | None = None):
+    def __init__(self, job, parent=None, ffmpeg: str | Path | None = None, fmt: str = tiktok.HOCH):
         super().__init__(parent)
         self.job = job
-        self.setWindowTitle(f"Für TikTok / Shorts – {job.output.stem}")
+        self.fmt = fmt
+        self.quer = fmt == tiktok.QUER
+        self.setWindowTitle(("Untertitel" if self.quer else "Für TikTok / Shorts") + f" – {job.output.stem}")
         self.setWindowFlag(Qt.WindowMaximizeButtonHint, True)
         self.resize(1200, 860)
         self.ffmpeg = ffmpeg or require_tool("ffmpeg")
         self.props = video_props(job.source, _ffprobe_for(self.ffmpeg))
-        self.out = tiktok.output_for(job.output)
-        self.settings = load_settings()
-        self.words: list[subtitles.Word] = subtitles.load_words(words_file(self.out))
+        self.out = tiktok.output_for(job.output, fmt)
+        self.settings = load_settings(fmt)
+        self.words: list[subtitles.Word] = load_job_words(job)[0]
         self._job_worker: FuncWorker | None = None
         self._preview_busy = False
         self._preview_again = False
@@ -136,7 +217,7 @@ class TikTokEditor(QDialog):
 
         self.preview = QLabel("Vorschau wird erstellt …")
         self.preview.setAlignment(Qt.AlignCenter)
-        self.preview.setMinimumSize(360, 640)
+        self.preview.setMinimumSize(*((560, 315) if self.quer else (360, 640)))
         self.preview.setStyleSheet("background:#111;color:#aaa;")
         self.time_slider = _slider(0, max(1, int(job.duration * 10)), min(int(job.duration * 10), 20))
         self.time_lbl = QLabel()
@@ -151,13 +232,16 @@ class TikTokEditor(QDialog):
         left.addLayout(tr)
 
         tabs = QTabWidget()
-        tabs.addTab(self._build_frame_tab(), "Bildausschnitt")
+        frame_tab = self._build_frame_tab()
+        tabs.addTab(frame_tab, "Bildausschnitt")
+        tabs.setTabVisible(0, not self.quer)
         tabs.addTab(self._build_subs_tab(), "Untertitel")
         tabs.addTab(self._build_style_tab(), "Stil")
         tabs.currentChanged.connect(lambda i: self._explain_once() if i == 1 else None)
         self.tabs = tabs
 
-        self.export_btn = QPushButton("Als Hochformat-Video exportieren")
+        self.export_btn = QPushButton("Video mit Untertiteln exportieren" if self.quer
+                                      else "Als Hochformat-Video exportieren")
         self.export_btn.setDefault(True)
         self.export_btn.clicked.connect(self.export)
         self.open_btn = QPushButton("Ordner öffnen")
@@ -185,7 +269,7 @@ class TikTokEditor(QDialog):
         right.addLayout(br)
 
         lay = QHBoxLayout(self)
-        lay.addLayout(left, 2)
+        lay.addLayout(left, 3 if self.quer else 2)
         lay.addLayout(right, 3)
 
         self._timer = QTimer(self, singleShot=True, interval=120)
@@ -262,6 +346,10 @@ class TikTokEditor(QDialog):
         self.lang = QComboBox()
         for key, text in LANGS:
             self.lang.addItem(text, key)
+        self.model.setCurrentIndex(max(0, self.model.findData(speech_model())))
+        self.lang.setCurrentIndex(max(0, self.lang.findData(speech_language())))
+        self.model.activated.connect(lambda _i: state.set_setting(MODEL_KEY, self.model.currentData()))
+        self.lang.activated.connect(lambda _i: state.set_setting(LANG_KEY, self.lang.currentData()))
         self.gen_btn = QPushButton("Untertitel erzeugen")
         self.gen_btn.clicked.connect(self.generate)
         self.import_btn = QPushButton("SRT/VTT importieren …")
@@ -336,26 +424,43 @@ class TikTokEditor(QDialog):
         w = QWidget()
         f = QFormLayout(w)
         self.preset = QComboBox()
-        self.preset.addItems(list(tiktok.PRESETS))
+        self.presets = tiktok.presets(self.fmt)
+        self.preset.addItems(list(self.presets))
         self.preset.addItem("Eigener Stil")
         self.preset.activated.connect(self._preset_chosen)
         f.addRow("Vorlage:", self.preset)
         self.font = QComboBox()
-        for key, text in tiktok.FONTS.items():
-            self.font.addItem(text, key)
+        self._fill_fonts()
         f.addRow("Schrift:", self.font)
-        self.size = QSpinBox(minimum=30, maximum=220, suffix=" px")
+        self.font_file_btn = QPushButton("Schriftdatei laden …")
+        self.font_file_btn.setToolTip("Eigene Schrift aus einer TTF- oder OTF-Datei verwenden")
+        self.font_file_btn.clicked.connect(self.load_font_file)
+        self.font_inst_btn = QPushButton("Installierte Schrift …")
+        self.font_inst_btn.setToolTip("Eine auf diesem PC installierte Schrift verwenden")
+        self.font_inst_btn.clicked.connect(self.choose_installed_font)
+        fr = QHBoxLayout()
+        fr.addWidget(self.font_file_btn)
+        fr.addWidget(self.font_inst_btn)
+        fr.addStretch(1)
+        f.addRow("", fr)
+        self.size = QSpinBox(minimum=20, maximum=220, suffix=" px")
         self.upper = QCheckBox("GROSSBUCHSTABEN")
         sr = QHBoxLayout()
         sr.addWidget(self.size)
         sr.addWidget(self.upper)
+        self.bold = QCheckBox("Fett")
+        self.italic = QCheckBox("Kursiv")
+        sr.addWidget(self.bold)
+        sr.addWidget(self.italic)
         sr.addStretch(1)
         f.addRow("Größe:", sr)
+        self.spacing = QSpinBox(minimum=-10, maximum=40, suffix=" px")
+        f.addRow("Buchstabenabstand:", self.spacing)
         self.mode = QComboBox()
         for key, text in tiktok.MODES.items():
             self.mode.addItem(text, key)
         f.addRow("Hervorhebung:", self.mode)
-        self.nwords = QSpinBox(minimum=1, maximum=8, suffix=" Wörter")
+        self.nwords = QSpinBox(minimum=1, maximum=14, suffix=" Wörter")
         f.addRow("Pro Einblendung höchstens:", self.nwords)
         self.c_text = ColorButton("#FFFFFF", "Textfarbe")
         self.c_hl = ColorButton("#FFE500", "Farbe aktuelles Wort")
@@ -398,17 +503,58 @@ class TikTokEditor(QDialog):
         tip = QLabel("Tipp: Unten und rechts liegen bei TikTok Name, Beschreibung und Knöpfe. "
                      "Untertitel am besten im unteren Drittel, aber über dem untersten Viertel.")
         tip.setWordWrap(True)
+        tip.setVisible(not self.quer)
         f.addRow(tip)
-        for wdg in (self.size, self.nwords, self.outline, self.shadow, self.box_op):
+        for wdg in (self.size, self.spacing, self.nwords, self.outline, self.shadow, self.box_op):
             wdg.valueChanged.connect(self._style_changed)
         for wdg in (self.font, self.mode):
             wdg.currentIndexChanged.connect(self._style_changed)
-        for wdg in (self.upper, self.box):
+        for wdg in (self.upper, self.bold, self.italic, self.box):
             wdg.toggled.connect(self._style_changed)
         for wdg in (self.c_text, self.c_hl, self.c_outline, self.c_shadow, self.c_box):
             wdg.changed.connect(self._style_changed)
         self.pos_y.valueChanged.connect(self._style_changed)
         return w
+
+    def _fill_fonts(self) -> None:
+        self.font.clear()
+        for key, text in tiktok.FONTS.items():
+            self.font.addItem(text, key)
+        for name in fonts.custom_fonts():
+            if name not in tiktok.FONTS:
+                self.font.addItem(f"{name} (eigene)", name)
+
+    def use_font(self, path: str | Path) -> bool:
+        """Schriftdatei übernehmen und gleich auswählen."""
+        try:
+            name = fonts.add_font(path)
+        except fonts.FontError as e:
+            QMessageBox.warning(self, "Schrift", str(e))
+            return False
+        old, self._loading = self._loading, True
+        try:
+            self._fill_fonts()
+            self.font.setCurrentIndex(max(0, self.font.findData(name)))
+        finally:
+            self._loading = old
+        self._style_changed()
+        self.status.setText(f"Schrift „{name}“ wird benutzt. Die Vorschau zeigt sie, wie sie im Video aussieht.")
+        return True
+
+    def load_font_file(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Schriftdatei wählen", "", "Schriften (*.ttf *.otf *.ttc)")
+        if path:
+            self.use_font(path)
+
+    def choose_installed_font(self) -> None:
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            found = fonts.installed_fonts()
+        finally:
+            QApplication.restoreOverrideCursor()
+        dlg = InstalledFontDialog(found, self)
+        if dlg.exec() == QDialog.Accepted and dlg.selected():
+            self.use_font(found[dlg.selected()])
 
     # ------------------------------------------------------------------ Werte <-> Widgets
     def _load_into_widgets(self) -> None:
@@ -431,7 +577,14 @@ class TikTokEditor(QDialog):
     def _style_into_widgets(self, st: tiktok.SubStyle) -> None:
         old, self._loading = self._loading, True
         try:
-            self.font.setCurrentIndex(max(0, self.font.findData(st.font)))
+            i = self.font.findData(st.font)
+            if i < 0:               # eigene Schrift, deren Datei fehlt: anzeigen statt still ersetzen
+                self.font.addItem(f"{st.font} (Datei fehlt)", st.font)
+                i = self.font.count() - 1
+            self.font.setCurrentIndex(i)
+            self.bold.setChecked(st.bold)
+            self.italic.setChecked(st.italic)
+            self.spacing.setValue(int(round(st.spacing)))
             self.size.setValue(st.size)
             self.upper.setChecked(st.uppercase)
             self.mode.setCurrentIndex(max(0, self.mode.findData(st.mode)))
@@ -458,22 +611,23 @@ class TikTokEditor(QDialog):
             outline=float(self.outline.value()), shadow=float(self.shadow.value()), shadow_color=self.c_shadow.color,
             box=self.box.isChecked(), box_color=self.c_box.color, box_opacity=self.box_op.value() / 100,
             mode=self.mode.currentData(), words=self.nwords.value(), pos_y=self.pos_y.value() / 100,
-            enabled=self.subs_on.isChecked())
-        return tiktok.TikTokSettings(fr, st, self.preset.currentText())
+            enabled=self.subs_on.isChecked(), bold=self.bold.isChecked(), italic=self.italic.isChecked(),
+            spacing=float(self.spacing.value()))
+        return tiktok.TikTokSettings(fr, st, self.preset.currentText(), self.fmt)
 
     def _preset_chosen(self, _i: int = 0) -> None:
         name = self.preset.currentText()
-        if name in tiktok.PRESETS:
-            self._style_into_widgets(replace(tiktok.PRESETS[name], enabled=self.subs_on.isChecked()))
+        if name in self.presets:
+            self._style_into_widgets(replace(self.presets[name], enabled=self.subs_on.isChecked()))
             self._changed()
 
     def _style_changed(self) -> None:
         if self._loading:
             return
         name = self.preset.currentText()
-        if name in tiktok.PRESETS:
+        if name in self.presets:
             cur = replace(self.current_settings().style, enabled=True)
-            if cur != replace(tiktok.PRESETS[name], enabled=True):
+            if cur != replace(self.presets[name], enabled=True):
                 self._loading = True
                 self.preset.setCurrentIndex(self.preset.count() - 1)
                 self._loading = False
@@ -512,10 +666,14 @@ class TikTokEditor(QDialog):
         words = list(self.words)
         sets = self.current_settings()
         src, start, props, ff = self.job.source, self.job.start, self.props, self.ffmpeg
+        zooms, dur = self.job.zooms, self.job.duration
         h = max(480, min(1280, self.preview.height()))
+        if self.quer:           # breites Bild: die Breite begrenzt
+            h = max(360, min(1080, int(self.preview.width() * props.height / max(1, props.width))))
 
         def work(_p, _c):
-            return tiktok.preview_frame(src, start + t, t, words, sets, props=props, ffmpeg=ff, height=h)
+            return tiktok.preview_frame(src, start + t, t, words, sets, props=props, ffmpeg=ff, height=h,
+                                        zooms=zooms, duration=dur)
 
         wk = FuncWorker(work)
         wk.done.connect(self._preview_done)
@@ -547,7 +705,7 @@ class TikTokEditor(QDialog):
     def _fill_cues(self) -> None:
         self._loading_cues = True
         try:
-            cues = tiktok.cues_for(self.words, self.current_settings().style)
+            cues = tiktok.cues_for(self.words, self.current_settings().style, self.fmt)
             self._cue_list = cues
             self.cues.setRowCount(len(cues))
             for r, c in enumerate(cues):
@@ -564,7 +722,7 @@ class TikTokEditor(QDialog):
     def _set_words(self, words: list[subtitles.Word]) -> None:
         self.words = sorted(words, key=lambda w: w.start)
         try:
-            subtitles.save_words(words_file(self.out), self.words)
+            subtitles.save_words(words_file(self.out), self.words, self.job.start, self.job.duration)
         except OSError as e:
             self.status.setText(f"Untertitel konnten nicht gespeichert werden: {e}")
         self._fill_cues()
@@ -734,12 +892,7 @@ class TikTokEditor(QDialog):
             return
         key = self.model.currentData() or whisper.DEFAULT_MODEL
         lang = self.lang.currentData() or "de"
-        mb = whisper.missing_download_mb(key)
-        if mb and QMessageBox.question(
-                self, "Spracherkennung einrichten",
-                f"Für die automatischen Untertitel lädt die App einmalig ca. {mb} MB herunter "
-                "(whisper.cpp von GitHub, Sprachmodell von Hugging Face). Danach läuft alles offline auf "
-                "deinem PC.\n\nJetzt herunterladen?") != QMessageBox.Yes:
+        if not confirm_download(self, key):
             return
         job, streams, ff = self.job, self.props.audio_streams, self.ffmpeg
 
@@ -764,6 +917,10 @@ class TikTokEditor(QDialog):
 
     def export(self) -> None:
         sets = self.current_settings()
+        if self.quer and not (self.words and sets.style.enabled):
+            QMessageBox.information(self, "Untertitel", "Es gibt noch keine Untertitel zum Einblenden. Im Reiter "
+                                    "„Untertitel“ erzeugen oder importieren und den Haken „Untertitel einblenden“ setzen.")
+            return
         save_settings(sets)
         job, words, out, ff = self.job, list(self.words), self.out, self.ffmpeg
         enc = getattr(self.parent(), "cut_options", lambda: backend.CutOptions())().encoder \
@@ -771,7 +928,7 @@ class TikTokEditor(QDialog):
 
         def work(_progress, cancel):
             return tiktok.export(job.source, out, words, sets, start=job.start, duration=job.duration,
-                                 ffmpeg=ff, encoder=enc, cancel=cancel)
+                                 ffmpeg=ff, encoder=enc, cancel=cancel, zooms=job.zooms)
 
         self._run(work, self._exported, f"Exportiere {out.name} …")
 
@@ -782,7 +939,8 @@ class TikTokEditor(QDialog):
         if res.ok:
             self.status.setText(f"Fertig: {res.output}  ({res.note})")
             self.open_btn.setEnabled(True)
-            folders.ask_open_folder(self, "TikTok-Export fertig", f"Das Hochformat-Video ist fertig:\n{Path(res.output).name}",
+            kind = "Video mit Untertiteln" if self.quer else "Hochformat-Video"
+            folders.ask_open_folder(self, "Export fertig", f"Das {kind} ist fertig:\n{Path(res.output).name}",
                                     Path(res.output).parent)
         else:
             self.status.setText(res.error if res.error != "abgebrochen" else "Export abgebrochen.")

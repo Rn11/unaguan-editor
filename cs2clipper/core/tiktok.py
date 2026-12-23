@@ -1,4 +1,8 @@
-"""Clips fürs Handy: Hochformat 9:16 (TikTok, YouTube Shorts, Reels) mit bunten Untertiteln.
+"""Clips mit eingebrannten Untertiteln: Hochformat 9:16 (TikTok, YouTube Shorts, Reels) oder Querformat.
+
+Formate
+    ``hoch``: 1080x1920 mit Bildausschnitt. ``quer``: Größe und Bildrate der Aufnahme, alle
+    Tonspuren bleiben getrennt (für die Weiterverarbeitung in VEGAS oder fertige YouTube-Videos).
 
 Bildausschnitt (:class:`Framing`)
     ``zoom`` stufenlos: 0 = ganzes Bild mit Balken oben/unten, 1 = Bild füllt die Höhe
@@ -10,9 +14,10 @@ Untertitel (:class:`SubStyle`)
     werden als ASS-Datei geschrieben und von ffmpeg (libass) eingebrannt. Wie bei den
     automatischen Untertiteln in TikTok/CapCut: 1–4 Wörter groß in der Bildmitte unten,
     dicke Schrift mit Kontur, das gerade gesprochene Wort farbig (und optional größer).
-    Schriften liegen in ``cs2clipper/assets/fonts`` (alle SIL Open Font License).
+    Schriften liegen in ``cs2clipper/assets/fonts`` (alle SIL Open Font License), eigene
+    Schriften des Nutzers verwaltet :mod:`.fonts`.
 
-Ausgabe: H.264/AAC-MP4, 1080x1920, höchstens 60 fps, Tonspuren zusammengemischt.
+Ausgabe: H.264/AAC-MP4, im Hochformat höchstens 60 fps und Tonspuren zusammengemischt.
 """
 from __future__ import annotations
 
@@ -20,17 +25,22 @@ import shutil
 import subprocess
 import tempfile
 import threading
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, replace
+from fractions import Fraction
 from pathlib import Path
 
+from . import fonts
 from .compress import VideoProps, video_props
 from .cutting import TIMEOUT, CutOptions, _ffprobe_for, _run_ffmpeg, encoder_args, pick_encoder
 from .fsutil import replace_retry
 from .subtitles import Cue, Word, group_words, to_srt
 from .tools import require_tool, subprocess_kwargs
+from .zoom import ZoomStep, filter_chain
 
 OUT_W, OUT_H = 1080, 1920
 SUBDIR = "tiktok"
+HOCH, QUER = "hoch", "quer"
+SUBDIRS = {HOCH: SUBDIR, QUER: "untertitel"}
 FONTS_DIR = Path(__file__).resolve().parent.parent / "assets" / "fonts"
 ZOOM_MAX = 2.5
 
@@ -120,9 +130,30 @@ def _hex(c: str, default: str = "000000") -> str:
     return c[:6].upper() if len(c) >= 6 else default
 
 
+def play_size(fmt: str, props: VideoProps) -> tuple[int, int]:
+    """Koordinatensystem der Untertitel. Im Querformat immer 1080 hoch, egal wie groß die Aufnahme ist:
+    So sieht derselbe Stil bei 720p, 1080p und 1440p gleich aus."""
+    if fmt != QUER:
+        return OUT_W, OUT_H
+    if props.width <= 0 or props.height <= 0:
+        raise TikTokError("Bildgröße des Videos unbekannt.")
+    return _even(1080 * props.width / props.height), 1080
+
+
 def video_filter(props: VideoProps, f: Framing, ass_name: str | None = None, fonts: str | None = None,
-                 fps: float | None = None) -> str:
-    """Filtergraph (für ``-filter_complex``) von ``[0:v]`` nach ``[v]``."""
+                 fps: float | None = None, fmt: str = HOCH, zoom: str = "") -> str:
+    """Filtergraph (für ``-filter_complex``) von ``[0:v]`` nach ``[v]``. ``zoom``: siehe
+    :func:`.zoom.filter_chain`, nur im Querformat (im Hochformat bestimmt ``f`` den Ausschnitt)."""
+    if fmt == QUER:
+        # H.264 mit 4:2:0 braucht gerade Kantenlängen.
+        chain = "[0:v]crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0"
+        if 0 < props.fps <= 300:    # festes Bildraster (MKV rundet auf ms), exakt auch bei 60000/1001
+            chain += f",fps={Fraction(props.fps).limit_denominator(1001)}"
+        if zoom:                    # vor den Untertiteln, damit der Text nicht mitgezoomt wird
+            chain += f",{zoom}"
+        if ass_name:
+            chain += f",ass={ass_name}" + (f":fontsdir={fonts}" if fonts else "")
+        return chain + ",format=yuv420p[v]"
     g = geometry(props.width, props.height, f)
     fg = (f"crop={g.src_w}:{g.src_h}:{g.src_x}:{g.src_y},scale={g.out_w}:{g.out_h}:flags=lanczos,"
           "setsar=1")
@@ -163,6 +194,9 @@ class SubStyle:
     words: int = 3                 # Wörter pro Einblendung
     pos_y: float = 0.68            # senkrechte Position (Mitte der Schrift), 0 = oben, 1 = unten
     enabled: bool = True
+    bold: bool = False             # künstlich fett/kursiv, falls die Schrift keinen eigenen Schnitt hat
+    italic: bool = False
+    spacing: float = 0.0           # Buchstabenabstand
 
     @classmethod
     def from_json(cls, d: dict | None) -> SubStyle:
@@ -195,8 +229,30 @@ PRESETS: dict[str, SubStyle] = {
 DEFAULT_PRESET = "Gelb-Pop"
 
 
-def _from_json(cls, d: dict | None):
-    obj = cls()
+def _landscape(s: SubStyle) -> SubStyle:
+    """Hochformat-Vorlage fürs Querformat: kleiner, mehr Wörter pro Zeile, unten statt in der Mitte."""
+    return replace(s, size=round(s.size * 0.75), outline=float(round(s.outline * 0.75)),
+                   shadow=float(round(s.shadow * 0.75)), words=s.words if s.words == 1 else s.words * 2, pos_y=0.86)
+
+
+DEFAULT_PRESET_QUER = "Klassisch"
+PRESETS_QUER: dict[str, SubStyle] = {
+    DEFAULT_PRESET_QUER: SubStyle(font="Poppins", size=70, uppercase=False, outline=5, shadow=2, mode="aus",
+                                  words=8, pos_y=0.88),
+    **{name: _landscape(s) for name, s in PRESETS.items() if name != "Schlicht"},
+}
+
+
+def presets(fmt: str) -> dict[str, SubStyle]:
+    return PRESETS_QUER if fmt == QUER else PRESETS
+
+
+def default_preset(fmt: str) -> str:
+    return DEFAULT_PRESET_QUER if fmt == QUER else DEFAULT_PRESET
+
+
+def _from_json(cls, d: dict | None, base=None):
+    obj = replace(base) if base is not None else cls()
     if not isinstance(d, dict):
         return obj
     for fl in fields(cls):
@@ -243,34 +299,38 @@ def _fmt_time(t: float) -> str:
     return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
 
 
-def cues_for(words: list[Word], style: SubStyle) -> list[Cue]:
+def cues_for(words: list[Word], style: SubStyle, fmt: str = HOCH) -> list[Cue]:
     n = 1 if style.mode == "einzeln" else style.words
-    return group_words(words, max_words=n, max_chars=max(8, int(2200 / max(style.size, 30))))
+    room = 4200 if fmt == QUER else 2200       # so viel passt bei 16:9 bzw. 9:16 nebeneinander
+    return group_words(words, max_words=n, max_chars=max(8, int(room / max(style.size, 30))))
 
 
-def build_ass(words: list[Word], style: SubStyle, duration: float | None = None) -> str:
-    """ASS-Untertitel (1080x1920) mit Wort-Hervorhebung."""
+def build_ass(words: list[Word], style: SubStyle, duration: float | None = None,
+              play: tuple[int, int] = (OUT_W, OUT_H)) -> str:
+    """ASS-Untertitel mit Wort-Hervorhebung. ``play`` = Koordinatensystem (:func:`play_size`)."""
     s = style
+    pw, ph = play
+    fmt = QUER if pw > ph else HOCH
     border = 3 if s.box else 1
     back = _ass_color(s.box_color, s.box_opacity) if s.box else _ass_color(s.shadow_color)
     outline_col = _ass_color(s.box_color, s.box_opacity) if s.box else _ass_color(s.outline_color)
     outline = max(8.0, s.size * 0.18) if s.box else s.outline
     head = (
-        "[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 0\n"
+        f"[Script Info]\nScriptType: v4.00+\nPlayResX: {pw}\nPlayResY: {ph}\nWrapStyle: 0\n"
         "ScaledBorderAndShadow: yes\nYCbCr Matrix: TV.709\n\n"
         "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, "
         "BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, "
         "Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
         f"Style: TT,{s.font},{s.size},{_ass_color(s.color)},{_ass_color(s.highlight)},{outline_col},{back},"
-        f"0,0,0,0,100,100,0,0,{border},{outline:g},{0 if s.box else s.shadow:g},5,90,90,0,1\n\n"
+        f"{-int(s.bold)},{-int(s.italic)},0,0,100,100,{s.spacing:g},0,{border},{outline:g},{0 if s.box else s.shadow:g},5,90,90,0,1\n\n"
         "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
     )
     if not s.enabled or not words:
         return head
-    pos = f"\\pos({OUT_W // 2},{int(OUT_H * min(max(s.pos_y, 0.05), 0.95))})"
+    pos = f"\\pos({pw // 2},{int(ph * min(max(s.pos_y, 0.05), 0.95))})"
     hl = _tag_color(s.highlight)
     base = _tag_color(s.color)
-    cues = cues_for(words, s)
+    cues = cues_for(words, s, fmt)
     lines = []
     for ci, cue in enumerate(cues):
         nxt = cues[ci + 1].start if ci + 1 < len(cues) else None
@@ -318,15 +378,23 @@ class TikTokSettings:
     framing: Framing = field(default_factory=Framing)
     style: SubStyle = field(default_factory=SubStyle)
     preset: str = DEFAULT_PRESET
+    fmt: str = HOCH
+
+    @classmethod
+    def default(cls, fmt: str = HOCH) -> TikTokSettings:
+        name = default_preset(fmt)
+        return cls(Framing(), replace(presets(fmt)[name]), name, fmt)
 
     def to_json(self) -> dict:
         return {"framing": asdict(self.framing), "style": asdict(self.style), "preset": self.preset}
 
     @classmethod
-    def from_json(cls, d: dict | None) -> TikTokSettings:
+    def from_json(cls, d: dict | None, fmt: str = HOCH) -> TikTokSettings:
+        """``fmt`` steht nicht in den Daten: Jedes Format hat seine eigenen gemerkten Einstellungen."""
         d = d if isinstance(d, dict) else {}
-        return cls(Framing.from_json(d.get("framing")), SubStyle.from_json(d.get("style")),
-                   str(d.get("preset") or DEFAULT_PRESET))
+        base = cls.default(fmt)
+        return cls(Framing.from_json(d.get("framing")), _from_json(SubStyle, d.get("style"), base.style),
+                   str(d.get("preset") or base.preset), fmt)
 
 
 @dataclass
@@ -337,35 +405,41 @@ class TikTokResult:
     note: str = ""
 
 
-def output_for(clip_output: Path) -> Path:
-    """``clips/<Video>/tiktok/<Clipname>.mp4``."""
+def output_for(clip_output: Path, fmt: str = HOCH) -> Path:
+    """``clips/<Video>/tiktok/<Clipname>.mp4``, im Querformat ``…/untertitel/…``."""
     folder = clip_output.parent
     if folder.name == CutOptions().optional_subdir:
         folder = folder.parent
-    return folder / SUBDIR / (clip_output.stem + ".mp4")
+    return folder / SUBDIRS[fmt] / (clip_output.stem + ".mp4")
 
 
 class _Workdir:
     """Temporärer Ordner mit ASS-Datei und Schriften, ffmpeg läuft darin (keine Pfade mit
     Laufwerksbuchstaben/Doppelpunkten im Filter, die unter Windows escaped werden müssten)."""
 
-    def __init__(self, words: list[Word], style: SubStyle, duration: float | None):
+    def __init__(self, words: list[Word], style: SubStyle, duration: float | None,
+                 play: tuple[int, int] = (OUT_W, OUT_H)):
         self.dir = Path(tempfile.mkdtemp(prefix="cs2tiktok_"))
         self.ass = None
         if style.enabled and words:
-            (self.dir / "untertitel.ass").write_text(build_ass(words, style, duration), encoding="utf-8")
+            (self.dir / "untertitel.ass").write_text(build_ass(words, style, duration, play), encoding="utf-8")
             fdir = self.dir / "fonts"
             fdir.mkdir()
             for f in FONTS_DIR.glob("*.ttf"):
                 shutil.copy2(f, fdir / f.name)
+            own = fonts.custom_fonts().get(style.font) if style.font not in FONTS else None
+            if own:
+                shutil.copy2(own, fdir / ("eigene" + own.suffix.lower()))
             self.ass = "untertitel.ass"
 
     def close(self) -> None:
         shutil.rmtree(self.dir, ignore_errors=True)
 
 
-def _audio_args(props: VideoProps) -> tuple[list[str], list[str]]:
+def _audio_args(props: VideoProps, fmt: str = HOCH) -> tuple[list[str], list[str]]:
     """(Teil für filter_complex, Ausgabe-Argumente)."""
+    if fmt == QUER:         # wie beim Schneiden: Spiel und Mikro bleiben getrennte Spuren
+        return [], ["-map", "0:a?", "-c:a", "aac", "-b:a", "320k"] if props.audio_streams else []
     if props.audio_streams > 1:
         ins = "".join(f"[0:a:{i}]" for i in range(props.audio_streams))
         return ([f"{ins}amix=inputs={props.audio_streams}:duration=longest:normalize=0[a]"],
@@ -377,15 +451,16 @@ def _audio_args(props: VideoProps) -> tuple[list[str], list[str]]:
 
 def build_command(ffmpeg: str | Path, src: Path, out: Path, props: VideoProps, settings: TikTokSettings,
                   encoder: str, start: float | None, duration: float, has_subs: bool,
-                  opts: CutOptions | None = None) -> list[str]:
+                  opts: CutOptions | None = None, zoom: str = "") -> list[str]:
     cmd = [str(ffmpeg), "-hide_banner", "-nostdin", "-loglevel", "error", "-y"]
     if start is not None:
         cmd += ["-ss", f"{start:.3f}"]
     cmd += ["-i", str(src), "-t", f"{duration:.3f}"]
-    fps = 60.0 if props.fps > 60.5 else None
+    quer = settings.fmt == QUER
+    fps = 60.0 if props.fps > 60.5 and not quer else None
     vf = video_filter(props, settings.framing, "untertitel.ass" if has_subs else None,
-                      "fonts" if has_subs else None, fps)
-    afc, aargs = _audio_args(props)
+                      "fonts" if has_subs else None, fps, settings.fmt, zoom)
+    afc, aargs = _audio_args(props, settings.fmt)
     o = opts or CutOptions(fast=False)
     venc = encoder_args(encoder, o)
     return cmd + ["-filter_complex", ";".join([vf] + afc), "-map", "[v]", *venc, *aargs,
@@ -394,8 +469,9 @@ def build_command(ffmpeg: str | Path, src: Path, out: Path, props: VideoProps, s
 
 def export(src: str | Path, output: str | Path, words: list[Word], settings: TikTokSettings, *,
            start: float | None = None, duration: float | None = None, ffmpeg: str | Path | None = None,
-           encoder: str = "auto", cancel: threading.Event | None = None, write_srt: bool = True) -> TikTokResult:
-    """Hochformat-Video mit eingebrannten Untertiteln schreiben. Wirft nie."""
+           encoder: str = "auto", cancel: threading.Event | None = None, write_srt: bool = True,
+           zooms: list[ZoomStep] | None = None) -> TikTokResult:
+    """Video mit eingebrannten Untertiteln schreiben. Wirft nie. ``zooms`` (Zeiten in ``src``) nur im Querformat."""
     src, out = Path(src), Path(output)
     wd = None
     try:
@@ -409,13 +485,15 @@ def export(src: str | Path, output: str | Path, words: list[Word], settings: Tik
             props.duration = min(duration, props.duration)
         if props.duration <= 0:
             raise TikTokError("Der Abschnitt liegt hinter dem Ende des Videos.")
-        wd = _Workdir(words, settings.style, props.duration)
+        wd = _Workdir(words, settings.style, props.duration, play_size(settings.fmt, props))
         out.parent.mkdir(parents=True, exist_ok=True)
         tmp = out.with_name(out.stem + ".teil.mp4")
         enc = pick_encoder(ff, encoder)
+        zoom = filter_chain(zooms or [], start or 0.0, props.duration, props.width, props.height)
         last = ""
         for _ in range(2):
-            cmd = build_command(ff, src, tmp.resolve(), props, settings, enc, start, props.duration, bool(wd.ass))
+            cmd = build_command(ff, src, tmp.resolve(), props, settings, enc, start, props.duration, bool(wd.ass),
+                                zoom=zoom)
             ok, err = _run_ffmpeg_cwd(cmd, tmp, cancel, max(240.0, props.duration * 25), wd.dir)
             if ok:
                 try:
@@ -424,16 +502,18 @@ def export(src: str | Path, output: str | Path, words: list[Word], settings: Tik
                     tmp.unlink(missing_ok=True)
                     raise
                 if write_srt and words:
-                    out.with_suffix(".srt").write_text(to_srt(cues_for(words, settings.style)), encoding="utf-8")
+                    out.with_suffix(".srt").write_text(to_srt(cues_for(words, settings.style, settings.fmt)), encoding="utf-8")
                 size = out.stat().st_size
-                return TikTokResult(True, out, note=f"{size / 1e6:.1f} MB, 1080x1920".replace(".", ","))
+                dims = (f"{props.width // 2 * 2}x{props.height // 2 * 2}" if settings.fmt == QUER
+                        else f"{OUT_W}x{OUT_H}")
+                return TikTokResult(True, out, note=f"{size / 1e6:.1f} MB, {dims}".replace(".", ","))
             if err == "abgebrochen":
                 return TikTokResult(False, error="abgebrochen")
             last = "ffmpeg hat sich aufgehängt" if err == TIMEOUT else err
             if enc == "libx264":
                 break
             enc = "libx264"   # GPU-Encoder versagt: mit CPU nochmal
-        return TikTokResult(False, error=f"TikTok-Export fehlgeschlagen: {last}")
+        return TikTokResult(False, error=f"Export fehlgeschlagen: {last}")
     except TikTokError as e:
         return TikTokResult(False, error=str(e))
     except OSError as e:
@@ -474,7 +554,7 @@ def _run_ffmpeg_cwd(cmd: list[str], tmp: Path, cancel, timeout: float, cwd: Path
 
 def preview_frame(src: str | Path, t_src: float, t_sub: float, words: list[Word], settings: TikTokSettings, *,
                   props: VideoProps | None = None, ffmpeg: str | Path | None = None,
-                  height: int = 960) -> bytes:
+                  height: int = 960, zooms: list[ZoomStep] | None = None, duration: float = 1e6) -> bytes:
     """Ein Vorschaubild (PNG) genau so, wie es im Export aussieht.
 
     ``t_src`` = Sekunde in der Quelle, ``t_sub`` = dieselbe Stelle relativ zum Clip-Anfang
@@ -482,9 +562,11 @@ def preview_frame(src: str | Path, t_src: float, t_sub: float, words: list[Word]
     ff = ffmpeg or require_tool("ffmpeg")
     src = Path(src)
     props = props or video_props(src, _ffprobe_for(ff))
-    wd = _Workdir(words, settings.style, None)
+    wd = _Workdir(words, settings.style, None, play_size(settings.fmt, props))
     try:
-        vf = video_filter(props, settings.framing, wd.ass, "fonts" if wd.ass else None)
+        vf = video_filter(props, settings.framing, wd.ass, "fonts" if wd.ass else None,
+                          fmt=settings.fmt,
+                          zoom=filter_chain(zooms or [], t_src - t_sub, duration, props.width, props.height))
         vf = vf.replace(",format=yuv420p[v]", f",scale=-2:{height}:flags=bicubic[v]")
         # Bildzeit auf die Untertitel-Zeit setzen, damit libass die richtige Zeile zeigt
         vf = vf.replace("[0:v]", f"[0:v]setpts=PTS-STARTPTS+{max(0.0, t_sub):.3f}/TB,", 1)

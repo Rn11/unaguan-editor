@@ -188,6 +188,28 @@ Dabei bleibt deine Zeile so, wie du sie geschrieben hast: `~`, Klammern, Tabs un
 
 Die App schreibt eine neue Zeile in den Abschnitt des Videos, zeitlich passend einsortiert. **Esc** bricht ab, bevor du O drückst. Das geht nur, wenn dem Video in Tab 3 eine Notiz-Gruppe zugeordnet ist.
 
+### Bild-Zoom auf Chat, Killfeed und Minimap
+
+Steht im Kommentar eines Clips das Wort `chat`, `killfeed` oder `minimap`, fährt das Bild beim Schneiden weich an diesen Bereich heran und wieder zurück. Beispiel: `12:30  12:45  chat eskaliert`. Groß- und Kleinschreibung ist egal, „voice chat“ löst keinen Zoom aus.
+
+![Player mit Bild-Zoom](images/15_player_zoom.png)
+
+Ohne weitere Einstellung beginnt der Zoom am Start des Clips und dauert 3 Sekunden. Genauer geht es in der Zeile **Bild-Zoom** unter der Zeitleiste (rechts erst den Clip auswählen). Lila Streifen in der Zeitleiste zeigen, wann gezoomt wird.
+
+- **Zoom beginnt hier**: setzt den Beginn auf die aktuelle Stelle im Video. Oder die Sekunden ab Clip-Start eintippen.
+- **Dauer**: wie lange der Zoom dauert, Heran- und Wegfahren eingerechnet.
+- **Auswahlliste**: anderer Bereich oder **Kein Zoom**. So bekommt auch ein Clip ohne Stichwort einen Zoom.
+- **+ Zoom**: noch ein Zoom im selben Clip, an der aktuellen Stelle.
+- **Automatisch**: eigene Einstellung verwerfen, es gilt wieder der Kommentar.
+
+Der Player selbst zeigt das Bild immer ohne Zoom. Die Einstellungen merkt sich die App, deine Notizdatei wird dafür nicht geändert (**Bearbeiten** muss nicht an sein).
+
+**Bereiche einstellen:** Die Vorgaben sind Schätzwerte für das normale CS2-HUD in 16:9. Liegt bei dir etwas woanders, spring im Video an eine Stelle, an der man es gut sieht, und klicke auf **Bereiche …**.
+
+![Zoom-Bereiche](images/16_zoom_bereiche.png)
+
+Links den Bereich wählen und das gelbe Rechteck an die richtige Stelle ziehen (Ecken = Größe, außerhalb ziehen = neu zeichnen). Der helle Ausschnitt ist das, was im Video zu sehen sein wird. Hier änderst du auch die Wörter, die den Zoom auslösen, und die Standarddauer. **Neuer Bereich …** legt eigene an, z. B. für den Punktestand.
+
 ### „Vielleicht“-Clips sichten
 
 ![Sichten](images/07_sichten.png)
@@ -249,13 +271,15 @@ Die Übersicht gibt es auch in der App: Menü **Hilfe → Tastenkürzel …** od
 - Tipp für OBS: Unter *Einstellungen → Ausgabe → Aufnahme* das **Keyframe-Intervall auf 1 oder 2 s** stellen (statt 0 = automatisch, das sind oft 4 bis 8 Sekunden). Dann kann fast jeder Clip kopiert werden und das Schneiden geht viel schneller. Das wirkt nur auf neue Aufnahmen; bei alten Aufnahmen lassen sich keine Keyframes verlustfrei nachträglich einfügen.
 - **„Vielleicht“-Clips [ ] mitschneiden**: Standardmäßig an. Sie liegen im selben Ordner wie die anderen Clips, mit `vielleicht` hinter der Startzeit im Namen, z. B. `cs2_045_00-12-30_vielleicht_ace.mkv`. So bleibt die zeitliche Reihenfolge erhalten.
   - **„Vielleicht“-Clips stattdessen in eigenen Unterordner**: Wer sie lieber getrennt haben will (wie vor Version 0.6.0), setzt diesen Haken. Schon geschnittene Clips erkennt die App in beiden Ablagen und schneidet sie nicht doppelt.
+- **Bild-Zoom einrechnen**: Standardmäßig an. Zoomt auf Chat, Killfeed oder Minimap, siehe [Bild-Zoom](#bild-zoom-auf-chat-killfeed-und-minimap). Clips mit Zoom werden immer neu kodiert und beginnen genau am Start, das dauert länger als Kopieren. Die Aufnahme bleibt unverändert. Der Zoom gilt auch für Discord-Clips und Untertitel im Querformat, nicht für TikTok-Videos.
 - **Zielordner**: Leer lassen, dann liegen die Clips im Ordner `clips` neben dem jeweiligen Video. Mit **Wählen …** kannst du einen anderen Ordner nehmen.
 
 **Welche Clips geschnitten werden:** Die Liste unter den Einstellungen zeigt alle Clips der zugeordneten Videos. Angehakt = wird geschnitten. Standardmäßig sind alle noch nicht geschnittenen Clips angehakt.
 
 - **Einzelne Clips schneiden:** Haken setzen oder wegnehmen, mit **Alle**, **Keine** und **Nur neue** geht es schneller. Oder im Tab **Timestamps** Clips markieren, Rechtsklick → **Nur diesen Clip schneiden …**. Die App wechselt hierher und hakt nur diese an.
-- **Fertige Clips ausblenden** (Standard: an): Schon geschnittene Clips stehen nicht in der Liste, so bleibt sie übersichtlich. Haken weg, dann siehst du alle. Die Spalte **Erledigt** zeigt, was es zu einem Clip schon gibt: `geschnitten`, `Zeiten geändert`, `Discord`, `TikTok`.
+- **Fertige Clips ausblenden** (Standard: an): Schon geschnittene Clips stehen nicht in der Liste, so bleibt sie übersichtlich. Haken weg, dann siehst du alle. Die Spalte **Erledigt** zeigt, was es zu einem Clip schon gibt: `geschnitten`, `Zeiten geändert`, `Discord`, `TikTok`, `Untertitel`.
 - **Zeiten geändert:** Hast du bei einem schon geschnittenen Clip danach das Ende geändert, passt die Datei nicht mehr zur Notiz. Solche Clips sind gelb und bleiben immer in der Liste. Zeig mit der Maus darauf, um die alten und neuen Zeiten zu sehen. **Geänderte** hakt nur diese Clips an, dann **Schneiden starten**. Änderst du den Start, gilt der Clip als neu und wird ohnehin geschnitten (die alte Datei bleibt liegen).
+- **Zoom geändert:** Genauso gelb markiert sind Clips, bei denen du nach dem Schneiden den Bild-Zoom geändert hast.
 - **Noch einmal schneiden:** Hake einen schon geschnittenen Clip an (vorher „Fertige Clips ausblenden“ ausschalten). Beim Start fragt die App: **Überschreiben** ersetzt die alte Datei, **Als neue Fassung** lässt sie stehen und speichert die neue mit `_fassung2` (3, 4 …) im Namen. So kannst du z. B. beide Einstellungen von „Wenn kein Keyframe am Start liegt“ vergleichen.
 
 Die Zeile über dem Knopf sagt dir, wie viele Clips geschnitten werden und wie viele ausgelassen wurden.
@@ -314,6 +338,27 @@ Gameplay ist im Querformat (16:9), aufs Handy gehört Hochformat (9:16). Der Tik
 - Tipp: Bei TikTok liegen unten Name und Beschreibung und rechts die Knöpfe. Untertitel daher ins untere Drittel, aber nicht ganz nach unten.
 
 **Exportieren:** **Als Hochformat-Video exportieren**. Ergebnis: `clips/<Video>/tiktok/<Clipname>.mp4` (1080x1920, H.264, Tonspuren zusammengemischt) und daneben `<Clipname>.srt`. Die Einstellungen merkt sich die App für den nächsten Clip.
+
+### Untertitel im normalen Querformat
+
+Damit bekommt ein Clip fertige Untertitel, ohne dass du sie im Schnittprogramm von Hand setzt. Größe, Bildrate und Tonspuren der Aufnahme bleiben erhalten.
+
+- **Ein Clip:** Im Tab **Timestamps** den Clip markieren und **Untertitel …** klicken (oder Rechtsklick). Im **Player** gibt es denselben Knopf für den rechts ausgewählten Clip. Im Reiter **Untertitel** auf **Untertitel erzeugen** klicken, Text kurz durchlesen, Fehler per Doppelklick korrigieren und **Video mit Untertiteln exportieren**. Online-KI und SRT-Import gehen genauso wie beim TikTok-Editor (siehe oben).
+- **Mehrere Clips auf einmal:** Im Tab **Timestamps** mehrere Clips markieren (Strg oder Shift) und **Untertitel …** klicken. Die App erkennt bei allen nacheinander die Sprache und schreibt die Videos im zuletzt eingestellten Stil. Clips ohne Sprache lässt sie aus. Danach kurz ansehen: Falsche Wörter korrigierst du am einzelnen Clip und exportierst ihn neu. Korrigierter Text bleibt auch bei einem weiteren Durchlauf erhalten.
+
+![Untertitel im Querformat: Text](images/13_untertitel_text.png)
+
+**Reiter Stil:** Vorlage **Klassisch** (Standard, weiße Zeile mit schwarzer Kontur) oder eine der bunten Vorlagen. Schrift, Größe, Fett, Kursiv, Buchstabenabstand, Farben, Kontur, Schatten, Kasten und Position sind einzeln einstellbar. Die Größe gilt bei 1080 Zeilen Bildhöhe und wird für andere Auflösungen umgerechnet. Hoch- und Querformat merken sich ihren Stil getrennt, der Text gilt für beide.
+
+**Eigene Schrift** (auch im TikTok-Editor):
+- **Schriftdatei laden …** nimmt eine TTF- oder OTF-Datei.
+- **Installierte Schrift …** zeigt alle Schriften auf deinem PC mit Beispieltext und Suche.
+
+Die App merkt sich eine Kopie der Schrift, sie steht danach mit dem Zusatz „(eigene)“ in der Liste.
+
+![Untertitel im Querformat: Stil](images/14_untertitel_stil.png)
+
+**Ablage:** `clips/<Video>/untertitel/<Clipname>.mp4` und daneben `<Clipname>.srt`.
 
 ### Clips in VEGAS Pro importieren
 

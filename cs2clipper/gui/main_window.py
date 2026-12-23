@@ -155,6 +155,7 @@ class MainWindow(QMainWindow):
         self.player.tiktokRequested.connect(self.tiktok_player)
         self.player.set_zoom_book(self.zoom_book)
         self.player.zoomsChanged.connect(self._zooms_changed)
+        self.player.subtitlesRequested.connect(self.subtitles_player)
         self.tabs.currentChanged.connect(self._tab_changed)
         self.setAcceptDrops(True)
         self.statusBar().showMessage("Videos und Notizen hinzufügen (oder ins Fenster ziehen), dann „Einlesen“.")
@@ -372,6 +373,10 @@ class MainWindow(QMainWindow):
         self.discord_btn.setToolTip("Ausgewählte Clips zusätzlich komprimiert exportieren (Ordner „discord“, "
                                     "Größe unter „Schneiden“ einstellbar). Auch per Rechtsklick.")
         self.discord_btn.clicked.connect(self.export_selected_discord)
+        self.subs_btn = QPushButton("Untertitel …")
+        self.subs_btn.setToolTip("Clips im normalen Querformat mit Untertiteln versehen. Ein Clip: Editor öffnen. "
+                                 "Mehrere markiert: alle automatisch untertiteln. Auch per Rechtsklick.")
+        self.subs_btn.clicked.connect(self.subtitles_selected)
         self.tiktok_btn = QPushButton("Für TikTok …")
         self.tiktok_btn.setToolTip("Ausgewählten Clip im Hochformat (9:16) mit bunten Untertiteln für TikTok, "
                                    "YouTube Shorts oder Reels aufbereiten. Auch per Rechtsklick.")
@@ -388,6 +393,7 @@ class MainWindow(QMainWindow):
         row = QHBoxLayout()
         row.addWidget(self.summary, 1)
         row.addWidget(self.discord_btn)
+        row.addWidget(self.subs_btn)
         row.addWidget(self.tiktok_btn)
         row.addWidget(self.only_loaded)
         row.addWidget(self.only_new)
@@ -1498,6 +1504,8 @@ class MainWindow(QMainWindow):
             marks.append("Discord")
         if exists(tiktok_core.output_for(job.output)):
             marks.append("TikTok")
+        if exists(tiktok_core.output_for(job.output, tiktok_core.QUER)):
+            marks.append("Untertitel")
         return marks
 
     def selected_jobs(self) -> list:
@@ -1716,6 +1724,8 @@ class MainWindow(QMainWindow):
         act.triggered.connect(self.export_selected_discord)
         menu.addAction("Nur diese Clips schneiden …" if n > 1 else "Nur diesen Clip schneiden …"
                        ).triggered.connect(self.cut_selected_from_table)
+        menu.addAction(f"Untertitel für {n} Clips erzeugen …" if n > 1 else "Untertitel …"
+                       ).triggered.connect(self.subtitles_selected)
         menu.addAction("Für TikTok / Shorts bearbeiten …").triggered.connect(self.tiktok_selected)
         menu.addAction("Im Player zeigen").triggered.connect(self.show_selected_in_player)
         menu.addAction("Zeile bearbeiten …").triggered.connect(self.edit_selected_line)
@@ -1762,8 +1772,94 @@ class MainWindow(QMainWindow):
             return
         self.open_tiktok((self.player.group, clip))
 
-    def open_tiktok(self, pick) -> object | None:
-        """TikTok-Editor für einen Clip öffnen (direkt aus der Aufnahme, Ordner „tiktok“)."""
+    def subtitles_selected(self) -> None:
+        picks = self._selected_clips()
+        if not picks:
+            self.statusBar().showMessage("Bitte erst einen oder mehrere Clips in der Tabelle auswählen.")
+        elif len(picks) == 1:
+            self.open_tiktok(picks[0], tiktok_core.QUER)
+        else:
+            self.subtitle_clips(picks)
+
+    def subtitles_player(self) -> None:
+        clip = self.player.selected_clip()
+        if clip is None or self.player.group is None:
+            self.statusBar().showMessage("Bitte erst rechts einen Clip auswählen.")
+            return
+        self.open_tiktok((self.player.group, clip), tiktok_core.QUER)
+
+    def subtitle_clips(self, picks: list) -> bool:
+        """Mehrere Clips nacheinander automatisch untertiteln (Querformat, zuletzt eingestellter Stil)."""
+        from . import subtitle_batch, tiktok_editor
+        if self.cut_worker is not None:
+            self.statusBar().showMessage("Es läuft schon ein Schnitt/Export – bitte warten.")
+            return False
+        jobs, skipped = backend.discord_jobs(self.assignments, picks, self.cut_options())
+        busy = {e.out for e in getattr(self, "_tiktok_editors", []) if isValid(e) and e.isVisible()}
+        for j in [j for j in jobs if tiktok_core.output_for(j.output, tiktok_core.QUER) in busy]:
+            jobs.remove(j)
+            skipped.append(f"{j.group.display_name} Clip {j.clip.nr}: noch im Untertitel-Editor geöffnet")
+        if not jobs:
+            self.statusBar().showMessage("Nichts zu untertiteln: " + ("; ".join(skipped) or "kein Clip"))
+            return False
+        settings = tiktok_editor.load_settings(tiktok_core.QUER)
+        settings.style.enabled = True
+        done = sum(tiktok_core.output_for(j.output, tiktok_core.QUER).exists() for j in jobs)
+        text = (f"{len(jobs)} Clips automatisch untertiteln?\n\nStil: {settings.preset} ({settings.style.font}). "
+                "Ändern kannst du ihn, indem du einen einzelnen Clip mit „Untertitel …“ öffnest. "
+                "Schon korrigierte Texte bleiben erhalten.")
+        if done:
+            text += f"\n\n{done} vorhandene Untertitel-Videos werden dabei ersetzt."
+        if QMessageBox.question(self, "Untertitel", text) != QMessageBox.Yes:
+            return False
+        model, lang = tiktok_editor.speech_model(), tiktok_editor.speech_language()
+        need = any(subtitle_batch.needs_speech(j) for j in jobs)
+        if need and not tiktok_editor.confirm_download(self, model):
+            return False
+        self.log.clear()
+        for sk in skipped:
+            self.log.appendPlainText("ausgelassen: " + sk)
+        self.log.appendPlainText(f"Untertitel für {len(jobs)} Clips …")
+        self.progress.setRange(0, len(jobs))
+        self.progress.setValue(0)
+        self._subs_folder = tiktok_core.output_for(jobs[0].output, tiktok_core.QUER).parent
+        opts = self.cut_options()
+        self.cut_worker = w = CutWorker(jobs, opts, label="Untertitel: ", runner=lambda job, cancel:
+                                        subtitle_batch.run(job, settings, model, lang, opts.encoder, cancel))
+        w.progress.connect(self._cut_progress)
+        w.jobDone.connect(self._subs_job_done)
+        w.finished.connect(self._subs_finished)
+        for b in (self.cut_btn, self.subs_btn, self.discord_btn):
+            b.setEnabled(False)
+        self.cancel_btn.setEnabled(True)
+        self._start_worker(w)
+        return True
+
+    def _subs_job_done(self, status: str, msg: str, job) -> None:
+        where = f"{job.group.name} Clip {job.clip.nr}: " if job is not None else ""
+        if status != "abgebrochen":
+            self.log.appendPlainText(("FEHLER " if status == "fehler" else "") + f"Untertitel {where}{msg}")
+
+    def _subs_finished(self, counts: dict) -> None:
+        self.cut_worker = None
+        self.cancel_btn.setEnabled(False)
+        for b in (self.subs_btn, self.discord_btn):
+            b.setEnabled(True)
+        silent = counts.get("ohne Sprache", 0)
+        summary = (f"Untertitel fertig: {counts['neu']} Clip(s) im Ordner „untertitel“"
+                   + (f", {silent} ohne Sprache ausgelassen" if silent else "") + f", {counts['fehler']} Fehler"
+                   + (f", {counts['abgebrochen']} abgebrochen" if counts["abgebrochen"] else "") + ".")
+        if counts["fehler"]:
+            summary += " Details im Tab „Schneiden“."
+        self.log.appendPlainText(summary)
+        self.statusBar().showMessage(summary)
+        self._update_plan()
+        if counts["neu"]:
+            folders.ask_open_folder(self, "Untertitel fertig", summary + "\n\nBitte kurz ansehen. Falsch erkannte "
+                                    "Wörter korrigierst du mit „Untertitel …“ am einzelnen Clip.", self._subs_folder)
+
+    def open_tiktok(self, pick, fmt: str = tiktok_core.HOCH) -> object | None:
+        """Untertitel-Editor für einen Clip öffnen, im Hoch- oder Querformat (direkt aus der Aufnahme)."""
         from .tiktok_editor import TikTokEditor
         jobs, skipped = backend.discord_jobs(self.assignments, [pick], self.cut_options())
         if not jobs:
@@ -1773,15 +1869,15 @@ class MainWindow(QMainWindow):
             if not old.isVisible() and not old.busy:
                 self._tiktok_editors.remove(old)
                 old.deleteLater()
-            elif old.out == tiktok_core.output_for(jobs[0].output):
+            elif old.out == tiktok_core.output_for(jobs[0].output, fmt):
                 old.show()          # schon offen: nach vorn holen statt zweimal dieselbe Datei schreiben
                 old.raise_()
                 old.activateWindow()
                 return old
         try:
-            ed = TikTokEditor(jobs[0], self)
+            ed = TikTokEditor(jobs[0], self, fmt=fmt)
         except Exception as e:  # noqa: BLE001 - z. B. ffmpeg fehlt, Video kaputt
-            QMessageBox.warning(self, "TikTok", f"Der Clip kann nicht geöffnet werden: {e}")
+            QMessageBox.warning(self, "Untertitel", f"Der Clip kann nicht geöffnet werden: {e}")
             return None
         self._tiktok_editors = getattr(self, "_tiktok_editors", []) + [ed]
         ed.show()

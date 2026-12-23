@@ -146,3 +146,24 @@ def test_filter_ignores_zooms_outside_clip():
     s = zoom.ZoomStep("x", 100, 3, 0, 0, 0.3)
     assert zoom.filter_chain([s], 0, 50, 1920, 1080) == "" and zoom.filter_chain([s], 99, 5, 0, 0) == ""
     assert zoom.filter_chain([s], 99, 5, 1920, 1080)
+
+
+@needs_ffmpeg
+def test_landscape_subtitles_with_zoom(corners, tmp_path):
+    from cs2clipper.core import tiktok
+    from cs2clipper.core.subtitles import Word
+    g = group("cs2_001:\n0:05 0:12 killfeed\n")
+    job = plan_group(g, corners, CutOptions(output_root=tmp_path, zooms=book())).jobs[0]
+    sets = tiktok.TikTokSettings.from_json(None, tiktok.QUER)
+    words = [Word(0.2, 7.0, "Ace")]
+    out = tmp_path / "u.mp4"
+    r = tiktok.export(job.source, out, words, sets, start=job.start, duration=job.duration, encoder="libx264",
+                      zooms=job.zooms)
+    assert r.ok, r.error
+    fr = pixels(out)
+    assert [center(fr[int(t * 30)]) for t in (0.5, 2.5, 6)] == ["grau", "grün", "grau"]
+    for t, want in ((0.5, "grau"), (2.5, "grün")):      # Vorschau zeigt dasselbe
+        png = tmp_path / "v.png"
+        png.write_bytes(tiktok.preview_frame(job.source, job.start + t, t, words, sets, height=H, zooms=job.zooms,
+                                             duration=job.duration))
+        assert center(pixels(png)[0]) == want
