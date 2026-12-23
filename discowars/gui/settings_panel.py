@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDoubleSpinBo
 
 from .. import presets as PR
 from .. import styles as ST
-from ..model import NUMBER_LIMITS, Person, Project
+from ..model import NUMBER_LIMITS, Person, Project, clean_text
 from ..sample import sample_project
 from . import util as U
 from ..render import list_styles, style_options_schema
@@ -639,6 +639,7 @@ class SettingsPanel(QScrollArea):
 
     # ------------------------------------------------------------ ändern
     def _set(self, label, attr, value):
+        value = clean_text(value) if isinstance(value, str) else value
         if self._loading or getattr(self.project, attr) == value:
             return
         self._modify(label, lambda: setattr(self.project, attr, value))
@@ -701,6 +702,7 @@ class SettingsPanel(QScrollArea):
     def _set_opt(self, key, value):
         if self._loading:
             return
+        value = clean_text(value) if isinstance(value, str) else value
         if self.project.style_options.get(key) == value:
             return
         self._modify("Stil-Option ändern", lambda: self.project.style_options.__setitem__(key, value))
@@ -738,7 +740,7 @@ class SettingsPanel(QScrollArea):
         self._set_opt(key, v)
 
     def _rename_person(self, idx, name):
-        name = name.strip()
+        name = clean_text(name).strip()
         if self._loading or not name or idx >= len(self.project.persons) or self.project.persons[idx].name == name:
             return
         self._modify("Person umbenennen", lambda: setattr(self.project.persons[idx], "name", name))
