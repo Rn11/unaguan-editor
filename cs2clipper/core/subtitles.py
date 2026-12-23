@@ -13,6 +13,8 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .fsutil import replace_retry
+
 
 @dataclass
 class Word:
@@ -207,7 +209,7 @@ def save_words(path: Path, words: list[Word], start: float | None = None, durati
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps({"version": 1, "start": start, "duration": duration,
                                "words": [w.to_json() for w in words]}, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(path)
+    replace_retry(tmp, path)
 
 
 def load_words(path: Path) -> list[Word]:
