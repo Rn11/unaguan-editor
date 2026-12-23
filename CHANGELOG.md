@@ -13,6 +13,17 @@ lang, bleibt von jedem Punkt nur der erste Satz übrig.
 Noch nicht veröffentlichte Änderungen sammeln sich unter `## Unveröffentlicht` (CI ignoriert diesen
 Abschnitt). Beim Erhöhen der Version wird die Überschrift durch die Versionsnummer ersetzt.
 
+## Unveröffentlicht
+
+**Neu**
+- **Untertitel für normale Clips im Querformat:** Clip im Tab Timestamps oder im Player auswählen, **Untertitel …**
+  klicken, Text automatisch erkennen lassen und exportieren. Größe, Bildrate und Tonspuren der Aufnahme bleiben
+  erhalten. Das Video liegt im Ordner `untertitel`, daneben eine SRT-Datei.
+- **Mehrere Clips auf einmal untertiteln:** Im Tab Timestamps mehrere Clips markieren und **Untertitel …** klicken.
+  Alle bekommen den zuletzt eingestellten Stil, Clips ohne Sprache werden ausgelassen, korrigierter Text bleibt erhalten.
+- **Eigene Schrift für Untertitel:** Im Reiter Stil mit **Schriftdatei laden …** (TTF/OTF) oder **Installierte
+  Schrift …** auswählen, auch für TikTok-Videos. Dazu gibt es Fett, Kursiv und Buchstabenabstand.
+
 ## 0.10.0
 
 **Neu**

@@ -199,12 +199,14 @@ def to_srt(cues: list[Cue]) -> str:
     return "\n".join(out)
 
 
-def save_words(path: Path, words: list[Word]) -> None:
-    """Wörter (mit Zeiten) als JSON speichern, damit Bearbeitungen erhalten bleiben."""
+def save_words(path: Path, words: list[Word], start: float | None = None, duration: float | None = None) -> None:
+    """Wörter (mit Zeiten) als JSON speichern, damit Bearbeitungen erhalten bleiben.
+
+    ``start``/``duration`` = Abschnitt der Aufnahme, zu dem sie gehören (:func:`load_clip_words`)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps({"version": 1, "words": [w.to_json() for w in words]}, ensure_ascii=False),
-                   encoding="utf-8")
+    tmp.write_text(json.dumps({"version": 1, "start": start, "duration": duration,
+                               "words": [w.to_json() for w in words]}, ensure_ascii=False), encoding="utf-8")
     tmp.replace(path)
 
 
@@ -214,6 +216,39 @@ def load_words(path: Path) -> list[Word]:
         return [Word(float(a), float(b), str(t)) for a, b, t in data.get("words") or []]
     except (OSError, ValueError, TypeError):
         return []
+
+
+def load_clip_words(paths: list[Path], start: float, duration: float) -> tuple[list[Word], tuple[float, float] | None]:
+    """Gespeicherte Wörter für einen Clip: ``(Wörter, bearbeiteter Bereich)``, Zeiten relativ zu ``start``.
+
+    Von mehreren Dateien (Hoch- und Querformat) gilt die zuletzt geänderte. Wurde der Clip seitdem
+    verlängert oder verschoben, wandern die Wörter mit, und der Bereich sagt, welcher Teil schon
+    untertitelt ist. ``None`` = nichts gespeichert."""
+    stamped = []
+    for p in paths:
+        try:
+            stamped.append((p.stat().st_mtime_ns, p))
+        except OSError:
+            continue
+    for _t, p in sorted(stamped, reverse=True):
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            words = [Word(float(a), float(b), str(t)) for a, b, t in data["words"]]
+            old_start, old_dur = data.get("start"), data.get("duration")
+            if old_start is None or old_dur is None:        # Datei aus einer älteren Version
+                return shift(words, 0.0, duration), (0.0, duration)
+            off = float(old_start) - start
+            return shift(words, off, duration), (max(0.0, off), min(duration, off + float(old_dur)))
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            continue
+    return [], None
+
+
+def merge_new(old: list[Word], covered: tuple[float, float], new: list[Word]) -> list[Word]:
+    """Neu Erkanntes nur dort übernehmen, wo noch nichts stand. Korrekturen im Bereich bleiben."""
+    a, b = covered
+    extra = [w for w in new if not a <= (w.start + w.end) / 2 <= b]
+    return sorted(old + extra, key=lambda w: w.start)
 
 
 def words_from_cues(cues: list[Cue]) -> list[Word]:
