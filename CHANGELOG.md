@@ -13,12 +13,12 @@ lang, bleibt von jedem Punkt nur der erste Satz übrig.
 Noch nicht veröffentlichte Änderungen sammeln sich unter `## Unveröffentlicht` (CI ignoriert diesen
 Abschnitt). Beim Erhöhen der Version wird die Überschrift durch die Versionsnummer ersetzt.
 
-## Unveröffentlicht
+## 0.10.0
 
 **Neu**
 - **Clips mit geänderten Zeiten sind im Tab Schneiden gelb markiert:** Änderst du bei einem schon
-  geschnittenen Clip das Ende, steht dort „Zeiten geändert“. Mit dem Knopf **Geänderte** hakst du genau
-  diese Clips an und schneidest sie neu. Die alten Zeiten zeigt die Spalte **Erledigt** beim Draufzeigen.
+  geschnittenen Clip das Ende, steht dort „Zeiten geändert“, und der Knopf **Geänderte** hakt genau diese
+  Clips zum Neuschneiden an. Die alten Zeiten zeigt die Spalte **Erledigt** beim Draufzeigen.
   Die App merkt sich die Zeiten ab dieser Version, frühere Änderungen erkennt sie nicht.
 
 **Schneller**

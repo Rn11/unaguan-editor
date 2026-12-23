@@ -3,7 +3,7 @@
 Jeder Abschnitt `## <Version>` wird Release-Notiz und (gekürzt) Discord-Nachricht. Erster Satz
 jedes Punkts: was neu ist und kurz, wie es geht.
 
-## Unveröffentlicht
+## 0.5.0
 
 Viele Fehler behoben, dazu schnellerer Export und flüssigere Vorschau.
 
