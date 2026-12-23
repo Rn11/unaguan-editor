@@ -33,6 +33,7 @@ def _set_text(panel, text):
 
 
 def test_text_editor_shows_project_and_follows_changes(win):
+    win.tabs.setCurrentWidget(win.text_panel)       # verdeckt wird der Text erst beim Öffnen erneuert
     win.project.events[:] = import_csv(CSV)
     win.project_changed()
     text = win.text_panel.edit.toPlainText()
@@ -42,6 +43,7 @@ def test_text_editor_shows_project_and_follows_changes(win):
 
 
 def test_text_editor_live_apply_with_undo(qtbot, win):
+    win.tabs.setCurrentWidget(win.text_panel)       # verdeckt wird der Text erst beim Öffnen erneuert
     panel = win.text_panel
     _set_text(panel, "titel: PROBE\nprodukte: 2\n\n0:05 test 1\n0:20 punkte 1 Sven 7\n0:25 punkte 1 Lars 6,5\n")
     qtbot.waitUntil(lambda: len(win.project.events) == 3, timeout=3000)
@@ -90,6 +92,7 @@ def test_text_editor_manual_mode_and_insert_time(qtbot, win):
 
 
 def test_text_editor_double_click_seeks(win):
+    win.tabs.setCurrentWidget(win.text_panel)       # verdeckt wird der Text erst beim Öffnen erneuert
     win.project.events[:] = [Event(65.0, "test", product=1)]
     win.project_changed()
     panel = win.text_panel
@@ -193,6 +196,7 @@ def test_paste_ai_reply_applies_meta_and_events(qtbot, win, monkeypatch):
     assert seen == {"rows": 2, "meta": ["product_count", "title"], "unchecked": [1]}
     assert win.project.title == "FINALE" and win.project.product_count == 3
     assert [e.kind for e in win.project.events] == ["test"]
+    win.tabs.setCurrentWidget(win.text_panel)       # verdeckt wird der Text erst beim Öffnen erneuert
     assert "titel: FINALE" in win.text_panel.edit.toPlainText()
     win.undo()
     assert win.project.title != "FINALE" and win.project.events == []

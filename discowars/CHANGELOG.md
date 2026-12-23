@@ -5,8 +5,11 @@ jedes Punkts: was neu ist und kurz, wie es geht.
 
 ## Unveröffentlicht
 
-Stabiler bei langen Sitzungen, beim Export und beim Speichern.
+Stabiler bei langen Sitzungen, beim Export und beim Speichern, dazu deutlich schneller.
 
+- **Export deutlich schneller:** Overlay-Paket und Kontrollvideo entstehen je nach Stil etwa 1,4- bis 3-mal so schnell, am meisten beim Kassenbon und bei der Kreidetafel. Bilder und Dateien sind dabei genau dieselben wie vorher.
+- **Flüssigere Vorschau:** Die Kreidetafel ist beim Abspielen und Bearbeiten etwa 4-mal so schnell gezeichnet, die übrigen Stile meist 2- bis 3-mal. Das hilft besonders bei vielen Produkten.
+- **Große Projekte reagieren schneller:** Punkte eintragen, Einstellungen ändern und Rückgängig warten nicht mehr auf den Text-Editor, solange er nicht zu sehen ist.
 - **Overlay-Paket sauber ersetzt:** Beim erneuten Export in denselben Ordner bleiben keine alten Bilder mehr zwischen den neuen liegen. VEGAS konnte solche Reste bisher als Teil einer Animation einlesen. Bei Abbruch oder Fehler bleibt das vorherige Paket vollständig erhalten.
 - **Text-Editor verliert nichts mehr still:** Steht dort noch Text, der wegen eines Fehlers oder ohne *Live* nicht im Projekt ist, fragt der Editor vor *Neu*, *Öffnen* und dem Beenden nach. Beim Speichern weist er darauf hin.
 - **Projekte lassen sich immer wieder öffnen:** Sehr hohe Produktnummern, etwa aus einer CSV-Datei, ergaben bisher ein Projekt, das sich speichern, aber nicht mehr öffnen ließ.

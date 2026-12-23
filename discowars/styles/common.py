@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import functools
+import math
 import sys
 from pathlib import Path
 
-from PIL import Image, ImageFont
+from PIL import Image, ImageChops, ImageFont
 
 from ..model import Project, format_points  # noqa: F401  (Re-Export für Stile)
 from ..timeline import Timeline, back, ease, ease_io  # noqa: F401
@@ -27,13 +28,41 @@ def fonts_dir() -> Path:
         return here
 
 
+class _Font(ImageFont.FreeTypeFont):
+    """Schrift, die gezeichnete Texte und Textbreiten behält.
+
+    Von Bild zu Bild ändern sich nur wenige Texte, Zeichnen und vor allem Ausmessen (:func:`fit_text`) machten
+    aber bei vielen Produkten den Großteil der Zeit aus. Das Ergebnis ist dasselbe Objekt wie ohne Zwischenspeicher.
+    """
+
+    def getlength(self, text, *args, **kwargs):
+        return _length(self, text, args, tuple(sorted(kwargs.items())))
+
+    def getmask2(self, text, mode="", direction=None, features=None, language=None, stroke_width=0, anchor=None,
+                 ink=0, *args, **kwargs):
+        if mode != "RGBA":
+            ink = 0         # Farbe steckt nur bei bunten Schriften (Emoji) in der Maske
+        return _mask(self, text, (mode, direction, features, language, stroke_width, anchor, ink, *args),
+                     tuple(sorted(kwargs.items())))
+
+
+@functools.lru_cache(maxsize=8192)
+def _length(f: _Font, text, args: tuple, kwargs: tuple) -> float:
+    return ImageFont.FreeTypeFont.getlength(f, text, *args, **dict(kwargs))
+
+
+@functools.lru_cache(maxsize=2048)      # einige kB je Text -> höchstens wenige MB
+def _mask(f: _Font, text, args: tuple, kwargs: tuple):
+    return ImageFont.FreeTypeFont.getmask2(f, text, *args, **dict(kwargs))
+
+
 @functools.lru_cache(maxsize=512)
 def ft(name: str, size: int, var: str | None = None) -> ImageFont.FreeTypeFont:
     """Mitgelieferte Schrift ``name`` in Größe ``size`` (optional Variante, z. B. "SemiBold")."""
     size = max(1, int(size))
     p = fonts_dir() / name
     try:
-        f = ImageFont.truetype(str(p), size)
+        f = _Font(str(p), size)
     except OSError:
         try:
             return ImageFont.load_default(size)
@@ -102,6 +131,53 @@ def composite(img, layer, xy):
         layer = layer.crop((max(0, -x), max(0, -y), layer.width, layer.height))
         x, y = max(0, x), max(0, y)
     img.alpha_composite(layer, (x, y))
+
+
+#: Zuletzt gedrehtes Bild je Schlüssel: {key: (Vorlage, gedreht, Winkel)}; Einträge werden nur ersetzt, nie verändert
+_rotated: dict = {}
+
+
+def rotate_like_last(key, layer: Image.Image, angle: float) -> Image.Image:
+    """``layer.rotate(angle, BICUBIC, expand=True)``, dreht aber nur neu, was sich seit dem letzten Aufruf
+    mit ``key`` geändert hat (in Animationen meist nur wenige Zeilen der Tabelle).
+
+    ``layer`` und das Ergebnis dürfen danach nicht mehr verändert werden.
+    """
+    if angle % 90 == 0:             # dreht Pillow ohne Filter, ohnehin schnell
+        return layer.rotate(angle, resample=Image.BICUBIC, expand=True)
+    last = _rotated.get(key)
+    out = None
+    if last is not None and last[0].size == layer.size and last[2] == angle:
+        box = ImageChops.difference(layer, last[0]).getbbox(alpha_only=False)
+        if box is None:
+            return last[1]
+        out = _rotate_part(layer, last[1], box, angle)
+    if out is None:
+        out = layer.rotate(angle, resample=Image.BICUBIC, expand=True)
+    _rotated[key] = (layer, out, angle)
+    return out
+
+
+def _rotate_part(layer, before, box, angle):
+    """``before`` (altes Ergebnis) mit neu gedrehtem Bereich ``box``; ``None``, wenn es sich nicht lohnt."""
+    w, h = layer.size
+    nw, nh = before.size
+    a = -math.radians(angle % 360.0)            # Abbildung Ziel -> Quelle wie in Image.rotate
+    c, s = round(math.cos(a), 15), round(math.sin(a), 15)
+    e, f = c * (-nw / 2) + s * (-nh / 2) + w / 2, -s * (-nw / 2) + c * (-nh / 2) + h / 2
+    pts = [(c * (x - e) - s * (y - f), s * (x - e) + c * (y - f)) for x in box[::2] for y in box[1::2]]
+    m = 4       # Reichweite des bikubischen Filters + Rundung
+    x0, x1 = max(0, math.floor(min(p[0] for p in pts)) - m), min(nw, math.ceil(max(p[0] for p in pts)) + m)
+    y0, y1 = max(0, math.floor(min(p[1] for p in pts)) - m), min(nh, math.ceil(max(p[1] for p in pts)) + m)
+    if x1 <= x0 or y1 <= y0:
+        return before
+    if (x1 - x0) * (y1 - y0) > 0.8 * nw * nh:
+        return None
+    part = layer.transform((x1 - x0, y1 - y0), Image.Transform.AFFINE,
+                           (c, s, e + c * x0 + s * y0, -s, c, f - s * x0 + c * y0), Image.BICUBIC)
+    out = before.copy()
+    out.paste(part, (x0, y0))
+    return out
 
 
 # ---------------------------------------------------------------- Kontext

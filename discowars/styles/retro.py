@@ -9,7 +9,7 @@ import random
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from .common import (Ctx, back, composite, draw_fit, ease, fade, fit_text, font, format_points, ft, mix,
-                     person_colors)
+                     person_colors, rotate_like_last)
 
 
 def _pts(v, dash="-"):
@@ -35,6 +35,28 @@ def _papier(h: int, col=PAPIER) -> Image.Image:
         g = rnd.randrange(225, 248)
         pd.point((x, y), fill=(c(g + dr), c(g + dg), c(g - 4 + db), 255))
     return papier
+
+
+BON_WINKEL = -2.2
+_bon_schatten_cache: dict[int, Image.Image] = {}
+
+
+def _bon_schatten(h: int, mask: Image.Image) -> Image.Image:
+    """Fläche für den gedrehten Bon mit seinem Schatten (hängt nur von der Länge ab: der Bon ist deckend)."""
+    out = _bon_schatten_cache.get(h)
+    if out is None:
+        a = Image.new("RGBA", mask.size, (0, 0, 0, 0))
+        a.putalpha(mask)
+        a = a.rotate(BON_WINKEL, resample=Image.BICUBIC, expand=True)
+        sh = Image.new("RGBA", a.size, (0, 0, 0, 0))
+        sh.putalpha(a.getchannel("A").point(lambda v: v * 0.45))
+        sh = sh.filter(ImageFilter.GaussianBlur(10))
+        out = Image.new("RGBA", (a.width + 30, a.height + 30), (0, 0, 0, 0))
+        out.alpha_composite(sh, (16, 18))
+        if len(_bon_schatten_cache) >= 4:
+            _bon_schatten_cache.clear()
+        _bon_schatten_cache[h] = out
+    return out.copy()
 
 
 def kassenbon(img, ctx: Ctx, t, alpha):
@@ -99,13 +121,8 @@ def kassenbon(img, ctx: Ctx, t, alpha):
         d.rectangle([bx, y + 56, bx + w - 1, y + 100], fill=ink)
         bx += w + r2.choice([2, 3, 4])
     L.putalpha(ImageChops.multiply(L.getchannel("A"), mask))
-    L = L.rotate(-2.2, resample=Image.BICUBIC, expand=True)
-    sh = Image.new("RGBA", L.size, (0, 0, 0, 0))
-    sh.putalpha(L.getchannel("A").point(lambda v: v * 0.45))
-    sh = sh.filter(ImageFilter.GaussianBlur(10))
-    out = Image.new("RGBA", (L.width + 30, L.height + 30), (0, 0, 0, 0))
-    out.alpha_composite(sh, (16, 18))
-    out.alpha_composite(L, (0, 0))
+    out = _bon_schatten(H, mask)
+    out.alpha_composite(rotate_like_last("kassenbon", L, BON_WINKEL), (0, 0))
     k = ease(alpha)
     y0 = int(-out.height + k * (out.height + 30)) if alpha < 1 else 30
     y0 = max(-out.height, y0)
@@ -200,6 +217,24 @@ def _dot_pattern(w: int, h: int) -> Image.Image:
     return pattern
 
 
+LED_RAND = 26
+
+
+@functools.lru_cache(maxsize=4)
+def _led_leer(w: int, h: int, gehaeuse, anzeige, led1) -> Image.Image:
+    """Gehäuse mit ausgeschalteten LEDs."""
+    Wb, Hb = w + 2 * LED_RAND, h + 2 * LED_RAND
+    L = Image.new("RGBA", (Wb, Hb), (0, 0, 0, 0))
+    d = ImageDraw.Draw(L)
+    d.rounded_rectangle([0, 0, Wb, Hb], 14, fill=gehaeuse + (255,))
+    d.rounded_rectangle([8, 8, Wb - 8, Hb - 8], 8, fill=anzeige + (255,))
+    aus = (40, 26, 8) if led1 == (255, 170, 30) else tuple(int(v * 0.16) for v in led1)   # dunkle LEDs
+    off_dots = Image.new("RGBA", (w, h), aus + (0,))
+    off_dots.putalpha(_dot_pattern(w, h).point(lambda v: v * 0.55))
+    L.alpha_composite(off_dots, (LED_RAND, LED_RAND))
+    return L
+
+
 def led_step(t: float) -> int:
     """Der Lauftext rückt 18-mal pro Sekunde um eine Spalte weiter."""
     return int(t * 18)
@@ -247,17 +282,9 @@ def led(img, ctx: Ctx, t, alpha):
     pattern = _dot_pattern(big.width, big.height)
     lit = ImageChops.multiply(big, pattern)
     litr = ImageChops.multiply(bigr, pattern)
-    PAD = 26
-    Wb, Hb = big.width + 2 * PAD, big.height + 2 * PAD
-    L = Image.new("RGBA", (Wb, Hb), (0, 0, 0, 0))
-    d = ImageDraw.Draw(L)
     led1, led2 = ctx.color("led_farbe", (255, 170, 30)), ctx.color("led_farbe2", (255, 50, 40))
-    d.rounded_rectangle([0, 0, Wb, Hb], 14, fill=ctx.color("gehaeuse", (48, 48, 52)) + (255,))
-    d.rounded_rectangle([8, 8, Wb - 8, Hb - 8], 8, fill=ctx.color("anzeige", (10, 9, 8)) + (255,))
-    aus = (40, 26, 8) if led1 == (255, 170, 30) else tuple(int(v * 0.16) for v in led1)   # dunkle LEDs
-    off_dots = Image.new("RGBA", big.size, aus + (0,))
-    off_dots.putalpha(pattern.point(lambda v: v * 0.55))
-    L.alpha_composite(off_dots, (PAD, PAD))
+    L = _led_leer(*big.size, ctx.color("gehaeuse", (48, 48, 52)), ctx.color("anzeige", (10, 9, 8)), led1).copy()
+    PAD, Wb = LED_RAND, L.width
     for layer, col in ((lit, led1), (litr, led2)):
         glow = Image.new("RGBA", big.size, col + (0,))
         glow.putalpha(layer.filter(ImageFilter.GaussianBlur(4)).point(lambda v: min(255, v * 1.6)))
@@ -326,6 +353,19 @@ def _tafel_rahmen(Wt: int, H: int, col=RAHMEN):
     return F, sh
 
 
+@functools.lru_cache(maxsize=8)
+def _tafel_leer(Wt: int, H: int, col, rahmen):
+    """Unbeschriebene Tafel mit Rahmen und Schatten, dazu die Kreide-Körnung in Tafelgröße."""
+    tafel, korn = _tafel(max(560, Wt), max(760, H), col)
+    Fr, sh = _tafel_rahmen(Wt, H, rahmen)
+    F = Fr.copy()
+    F.alpha_composite(tafel.crop((0, 0, Wt, H)), (18, 18))
+    O = Image.new("RGBA", (F.width + 30, F.height + 30), (0, 0, 0, 0))
+    O.alpha_composite(sh, (12, 16))
+    O.alpha_composite(F)
+    return O, korn.crop((0, 0, Wt, H))
+
+
 def kreidetafel(img, ctx: Ctx, t, alpha):
     Z = ctx.tl.zeilen(t)
     if not Z:
@@ -345,8 +385,7 @@ def kreidetafel(img, ctx: Ctx, t, alpha):
     RH = 66
     H = 150 + len(Z) * RH + 40
     Wt = 560 + ext
-    tafel, korn = _tafel(max(560, Wt), max(760, H), ctx.color("tafel", TAFEL))
-    B = tafel.crop((0, 0, Wt, H))
+    leer, korn = _tafel_leer(Wt, H, ctx.color("tafel", TAFEL), ctx.color("rahmen", RAHMEN))
     C = Image.new("RGBA", (Wt, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(C)
     def kreide_fit(d, xy, txt, size, max_w, fill=weiss, anchor="lm", **kw):
@@ -389,16 +428,13 @@ def kreidetafel(img, ctx: Ctx, t, alpha):
         if kk < 1:   # Wischen beim Einblenden: Zeile von links aufdecken
             cut = int(Wt * kk)
             d.rectangle([cut, y - RH / 2, Wt, y + RH / 2], fill=(0, 0, 0, 0))
-    C.putalpha(ImageChops.multiply(C.getchannel("A"), korn.crop((0, 0, Wt, H))))
-    B.alpha_composite(C)
-    Fr, sh = _tafel_rahmen(Wt, H, ctx.color("rahmen", RAHMEN))
-    F = Fr.copy()
-    F.alpha_composite(B, (18, 18))
-    O = Image.new("RGBA", (F.width + 30, F.height + 30), (0, 0, 0, 0))
-    O.alpha_composite(sh, (12, 16))
-    O.alpha_composite(F)
+    C.putalpha(ImageChops.multiply(C.getchannel("A"), korn))
+    O = leer.copy()
+    O.alpha_composite(C, (18, 18))
     k = back(alpha) if alpha < 1 else 1
-    O2 = O.rotate((1 - k) * -6 + float(ctx.opt("neigung", 1.2)), resample=Image.BICUBIC, expand=True)
+    O2 = rotate_like_last("kreidetafel", O, (1 - k) * -6 + float(ctx.opt("neigung", 1.2)))
+    if alpha < 0.5:
+        O2 = O2.copy()          # fade ändert das Bild
     ctx.place(img, fade(O2, min(1, alpha * 2)), (ctx.W - O2.width - 40, 100), "tr", (0, int((1 - k) * 60)))
 
 

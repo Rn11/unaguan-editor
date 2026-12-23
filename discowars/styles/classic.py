@@ -134,7 +134,10 @@ def show(img, ctx: Ctx, t, alpha):
     if not Z:
         return
     dim = Image.new("RGBA", img.size, (0, 0, 0, int(110 * alpha)))
-    img.alpha_composite(dim)
+    if img.getbbox() is None:       # Tabelle allein (Export): nichts zu verrechnen
+        img.paste(dim)
+    else:
+        img.alpha_composite(dim)
     P = ctx.persons
     n = len(P)
     ext = (n - 2) * 100

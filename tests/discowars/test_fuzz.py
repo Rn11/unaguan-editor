@@ -9,13 +9,14 @@ Tiefe über ``FUZZ_EXAMPLES`` (Standard 300, z. B. ``FUZZ_EXAMPLES=5000`` für e
 from __future__ import annotations
 
 import json
+import math
 import os
 from xml.sax.saxutils import quoteattr
 
 import pytest
 
 hypothesis = pytest.importorskip("hypothesis")
-from hypothesis import HealthCheck, given, settings  # noqa: E402
+from hypothesis import HealthCheck, example, given, settings  # noqa: E402
 from hypothesis import strategies as st  # noqa: E402
 
 from discowars import model as M  # noqa: E402
@@ -221,6 +222,7 @@ def test_transcript_file(tmp_path_factory, raw, name):
 # ---------------------------------------------------------------- Vorlagen
 @FUZZ
 @given(st.one_of(any_json, st.dictionaries(st.sampled_from(list(presets.PRESET_FIELDS) + ["name"]), any_json)))
+@example({"style_options": {"skala": math.inf}})
 def test_preset_values(d):
     d2 = {"format": presets.PRESET_FORMAT, "version": 1, **d} if isinstance(d, dict) else d
     try:
