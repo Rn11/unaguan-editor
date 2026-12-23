@@ -15,6 +15,15 @@ Abschnitt). Beim Erhöhen der Version wird die Überschrift durch die Versionsnu
 
 ## Unveröffentlicht
 
+**Neu**
+- **Neue Untertitel-Vorlage „CS2 Standard“ im Querformat:** Verdana, weiß mit schwarzem Umriss, kurze Texte in der
+  Bildmitte doppelt so groß, lange Texte mit Zeilenumbruch. Sie ist jetzt die Voreinstellung. Wer schon einen Stil
+  eingestellt hat, wählt sie im Reiter **Stil** unter **Vorlage**.
+- **KOBE füllt jetzt groß die Bildmitte:** Verdana in Gelb mit violettem Umriss, die Größe passt sich dem Text an.
+  Für eine einzelne Zeile markieren und als Farbe **KOBE** wählen, für den ganzen Clip die Vorlage nehmen.
+- **Position der Untertitel per Klick:** Zentriert, unten zentriert oder rechts (für Voicechat), im Reiter **Stil** für
+  alle Zeilen oder im Reiter **Untertitel** nur für die markierten.
+
 **Behoben**
 - **Keine leeren Clips mehr:** Fehlt ein Abschnitt in der Aufnahme (OBS abgestürzt, Datei nur halb kopiert), meldet die
   App das jetzt als Fehler. Bisher entstand eine leere Datei, die als fertig galt. Ist nur ein Teil da, steht im
@@ -32,6 +41,15 @@ Abschnitt). Beim Erhöhen der Version wird die Überschrift durch die Versionsnu
 - **Gesperrte Dateien:** Eine in VEGAS geöffnete Importliste verhindert nicht mehr die übrigen Listen, und eine
   gesperrte SRT-Datei lässt den fertigen Export nicht mehr als fehlgeschlagen erscheinen.
 - **Verständliche Fehlermeldungen beim TikTok- und Untertitel-Export** statt englischer ffmpeg-Ausgaben.
+
+## 0.12.0
+
+**Neu**
+- **Einzelne Untertitel-Zeilen färben:** Im Reiter Untertitel Zeilen markieren und unten bei **Farbe der markierten
+  Zeilen** auswählen. Zur Wahl stehen Weiß, Gelb/Lila (Kobe), Rot (Fail, Tod), Gold (Ace, Clutch), Hellblau
+  (Mitspieler) und Grün (Geld, Eco). Schrift und Größe bleiben dabei gleich.
+- **Neue Vorlage „Kobe (Gelb/Lila)“ für ganze Clips:** Im Untertitel- und im TikTok-Editor im Reiter **Stil** unter
+  **Vorlage** auswählen.
 
 ## 0.11.0
 

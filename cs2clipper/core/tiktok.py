@@ -57,7 +57,10 @@ FONTS = {
     "Archivo Black": "Archivo Black (breit)",
     "Titan One": "Titan One (verspielt)",
     "Bangers": "Bangers (Comic)",
+    "Verdana": "Verdana (von Windows)",
 }
+#: nicht mitgelieferte Schriften (Lizenz), die auf jedem Windows-PC liegen: Name -> Datei
+SYSTEM_FONTS = {"Verdana": "verdana.ttf"}
 
 
 class TikTokError(RuntimeError):
@@ -200,6 +203,10 @@ class SubStyle:
     bold: bool = False             # künstlich fett/kursiv, falls die Schrift keinen eigenen Schnitt hat
     italic: bool = False
     spacing: float = 0.0           # Buchstabenabstand
+    side: str = "mitte"            # mitte | rechts (rechtsbündig in der rechten Bildhälfte)
+    size_short: int = 0            # Größe für kurze Texte in der Bildmitte, 0 = wie ``size``
+    max_lines: int = 1             # so viele Zeilen darf eine Einblendung haben
+    fit: bool = False              # so groß, dass der Text die Breite füllt
 
     @classmethod
     def from_json(cls, d: dict | None) -> SubStyle:
@@ -213,6 +220,41 @@ MODES = {
     "einzeln": "Nur das aktuelle Wort",
     "aus": "Ganze Zeile, ohne Hervorhebung",
 }
+
+@dataclass(frozen=True)
+class Look:
+    """Farben für einzelne Zeilen. Die Schrift kommt weiter aus dem Stil, Größe und Position meistens auch."""
+    label: str
+    color: str
+    highlight: str              # aktuelles Wort
+    outline: str = ""           # Kontur bzw. Kasten, leer = wie im Stil
+    fit: bool = False           # groß in der Bildmitte, siehe SubStyle.fit
+
+
+#: Schlüssel stehen in den gespeicherten Untertiteln: nicht umbenennen
+LOOKS = {
+    "weiss": Look("Weiß", "#FFFFFF", "#FFE500"),
+    "kobe": Look("KOBE (gelb/lila, groß)", "#FFFF00", "#FFFFFF", "#4A125C", fit=True),
+    "fail": Look("Rot (Fail, Tod)", "#FF4B3E", "#FFFFFF"),
+    "ace": Look("Gold (Ace, Clutch)", "#FFC93C", "#FFFFFF", "#5C3A00"),
+    "mate": Look("Hellblau (Mitspieler)", "#7FD4FF", "#FFFFFF"),
+    "eco": Look("Grün (Geld, Eco)", "#6BE675", "#FFFFFF"),
+}
+
+
+#: Positionen für einzelne Zeilen und als Vorgabe im Stil: Name, Seite, Höhe im Quer- und im Hochformat
+POSITIONS = {
+    "zentriert": ("Zentriert", "mitte", 0.5, 0.5),
+    "unten": ("Unten zentriert", "mitte", 0.86, 0.68),
+    "rechts": ("Rechts (Voicechat)", "rechts", 0.5, 0.5),
+}
+
+
+def position(key: str, fmt: str) -> tuple[str, float]:
+    """(Seite, Höhe 0..1) einer Vorgabe."""
+    _label, side, y_quer, y_hoch = POSITIONS[key]
+    return side, y_quer if fmt == QUER else y_hoch
+
 
 #: Vorlagen nach dem Vorbild aktueller TikTok/CapCut-Autountertitel
 PRESETS: dict[str, SubStyle] = {
@@ -228,6 +270,9 @@ PRESETS: dict[str, SubStyle] = {
                          uppercase=True, words=1, mode="einzeln", pos_y=0.6),
     "Karaoke": SubStyle(font="Poppins ExtraBold", size=100, highlight="#FFB300", mode="karaoke", words=4),
     "Schlicht": SubStyle(font="Poppins", size=86, uppercase=False, outline=5, shadow=2, mode="aus", words=5),
+    "Kobe (Gelb/Lila)": SubStyle(font="Verdana", color=LOOKS["kobe"].color, highlight=LOOKS["kobe"].highlight,
+                                 outline_color=LOOKS["kobe"].outline, outline=8, shadow=0, mode="aus",
+                                 pos_y=0.5, fit=True),
 }
 DEFAULT_PRESET = "Gelb-Pop"
 
@@ -235,12 +280,18 @@ DEFAULT_PRESET = "Gelb-Pop"
 def _landscape(s: SubStyle) -> SubStyle:
     """Hochformat-Vorlage fürs Querformat: kleiner, mehr Wörter pro Zeile, unten statt in der Mitte."""
     return replace(s, size=round(s.size * 0.75), outline=float(round(s.outline * 0.75)),
-                   shadow=float(round(s.shadow * 0.75)), words=s.words if s.words == 1 else s.words * 2, pos_y=0.86)
+                   shadow=float(round(s.shadow * 0.75)), words=s.words if s.words == 1 else s.words * 2,
+                   pos_y=s.pos_y if s.fit else 0.86)
 
 
-DEFAULT_PRESET_QUER = "Klassisch"
+DEFAULT_PRESET_QUER = "CS2 Standard"
 PRESETS_QUER: dict[str, SubStyle] = {
-    DEFAULT_PRESET_QUER: SubStyle(font="Poppins", size=70, uppercase=False, outline=5, shadow=2, mode="aus",
+    # Nach Nutzerwerten aus VEGAS „Titel & Text“: Verdana, weiß, Größe 12 (lang) bzw. 24 (kurz, zentriert),
+    # schwarzer Umriss. VEGAS-Größe 12 entspricht bei 1080p rund 72 px Schriftgrad (im VEGAS-Forum
+    # gemessen: 12 ≈ 75 px). libass rechnet mit der Zeilenhöhe, bei Verdana das 1,215-Fache.
+    DEFAULT_PRESET_QUER: SubStyle(font="Verdana", size=88, size_short=176, uppercase=False, outline=6, shadow=0,
+                                  mode="aus", words=12, max_lines=2, pos_y=0.86),
+    "Klassisch": SubStyle(font="Poppins", size=70, uppercase=False, outline=5, shadow=2, mode="aus",
                                   words=8, pos_y=0.88),
     **{name: _landscape(s) for name, s in PRESETS.items() if name != "Schlicht"},
 }
@@ -305,7 +356,19 @@ def _fmt_time(t: float) -> str:
 def cues_for(words: list[Word], style: SubStyle, fmt: str = HOCH) -> list[Cue]:
     n = 1 if style.mode == "einzeln" else style.words
     room = 4200 if fmt == QUER else 2200       # so viel passt bei 16:9 bzw. 9:16 nebeneinander
-    return group_words(words, max_words=n, max_chars=max(8, int(room / max(style.size, 30))))
+    return group_words(words, max_words=n, max_chars=max(8, int(room * max(1, style.max_lines) / max(style.size, 30))))
+
+
+def _is_short(text: str, size: int, width: int) -> bool:
+    """Passt der Text in dieser Größe sicher in eine Zeile? (0,6 = mittlere Zeichenbreite breiter Schriften)"""
+    return len(text) * size * 0.6 <= width
+
+
+def _fit_size(text: str, pw: int, ph: int, smallest: int) -> int:
+    """Größe, bei der ``text`` (Großbuchstaben) fast die ganze Breite füllt, höchstens das halbe Bild hoch."""
+    # Zeichenbreiten von Verdana im Verhältnis zur Größe (grob, breiter als die meisten Schriften)
+    width = sum(0.84 if c in "WMÆŒ@%" else 0.36 if c in "IJ.,:;!'| " else 0.64 for c in text.upper())
+    return int(max(smallest, min(ph * 0.5, pw * 0.86 / max(0.64, width))))
 
 
 def build_ass(words: list[Word], style: SubStyle, duration: float | None = None,
@@ -330,23 +393,43 @@ def build_ass(words: list[Word], style: SubStyle, duration: float | None = None,
     )
     if not s.enabled or not words:
         return head
-    pos = f"\\pos({pw // 2},{int(ph * min(max(s.pos_y, 0.05), 0.95))})"
-    hl = _tag_color(s.highlight)
-    base = _tag_color(s.color)
     cues = cues_for(words, s, fmt)
     lines = []
     for ci, cue in enumerate(cues):
+        look = LOOKS.get(cue.look)
+        fit = look.fit if look else s.fit
+        side, y = s.side, s.pos_y
+        if cue.pos in POSITIONS:
+            side, y = position(cue.pos, fmt)
+        elif look and look.fit:
+            side, y = position("zentriert", fmt)
+        y = min(max(y, 0.05), 0.95)
+        right = side == "rechts"
+        # rechts: eigene Ränder, damit lange Texte schon ab der Bildmitte umbrechen
+        margins = f"{pw // 2},{int(pw * 0.03)}" if right else "0,0"
+        place = f"\\an6\\pos({int(pw * 0.97)},{int(ph * y)})" if right else f"\\an5\\pos({pw // 2},{int(ph * y)})"
+        if fit and not right:
+            fs = _fit_size(cue.text, pw, ph, s.size)
+        elif s.size_short and not right and 0.35 <= y <= 0.65 and _is_short(cue.text, s.size_short, pw - 180):
+            fs = s.size_short
+        else:
+            fs = s.size
+        if fs != s.size:        # Kontur wächst wie in VEGAS mit der Schrift
+            place += f"\\fs{fs}" + ("" if s.box else f"\\bord{s.outline * fs / s.size:.1f}")
+        hl = _tag_color(look.highlight if look else s.highlight)
+        base = _tag_color(look.color if look else s.color)
+        pos = place + (f"\\c{base}" if look else "") + (f"\\3c{_tag_color(look.outline)}" if look and look.outline else "")
         nxt = cues[ci + 1].start if ci + 1 < len(cues) else None
         cue_end = cue.end
         if nxt is not None and nxt - cue_end < 0.35:
             cue_end = nxt          # kein Flackern zwischen dicht folgenden Einblendungen
         elif nxt is None and duration:
             cue_end = min(max(cue_end, cue_end + 0.3), duration)
-        texts = [(w.text.upper() if s.uppercase else w.text) for w in cue.words]
+        texts = [(w.text.upper() if s.uppercase or fit else w.text) for w in cue.words]
         texts = [_esc(t) for t in texts]
         if s.mode == "aus":
-            lines.append((cue.start, cue_end, f"{{\\an5{pos}\\fscx88\\fscy88\\t(0,90,\\fscx100\\fscy100)}}"
-                                              + " ".join(texts)))
+            lines.append((cue.start, cue_end, f"{{{pos}\\fscx88\\fscy88\\t(0,90,\\fscx100\\fscy100)}}"
+                                              + " ".join(texts), margins))
             continue
         for i, w in enumerate(cue.words):
             t0 = cue.start if i == 0 else w.start
@@ -369,8 +452,8 @@ def build_ass(words: list[Word], style: SubStyle, duration: float | None = None,
                     parts.append(f"{{\\c{hl}}}{t}{{\\c{base}}}")
                 else:
                     parts.append(t)
-            lines.append((t0, t1, f"{{\\an5{pos}{intro}}}" + " ".join(parts)))
-    ev = [f"Dialogue: 0,{_fmt_time(a)},{_fmt_time(b)},TT,,0,0,0,,{txt}" for a, b, txt in lines]
+            lines.append((t0, t1, f"{{{pos}{intro}}}" + " ".join(parts), margins))
+    ev = [f"Dialogue: 0,{_fmt_time(a)},{_fmt_time(b)},TT,,{mg},0,,{txt}" for a, b, txt, mg in lines]
     return head + "\n".join(ev) + "\n"
 
 
@@ -431,6 +514,9 @@ class _Workdir:
             for f in FONTS_DIR.glob("*.ttf"):
                 shutil.copy2(f, fdir / f.name)
             own = fonts.custom_fonts().get(style.font) if style.font not in FONTS else None
+            if style.font in SYSTEM_FONTS:      # mitgeben statt darauf bauen, dass ffmpeg sie im System findet
+                own = next((d / SYSTEM_FONTS[style.font] for d in fonts.system_dirs()
+                            if (d / SYSTEM_FONTS[style.font]).is_file()), None)
             if own:
                 shutil.copy2(own, fdir / ("eigene" + own.suffix.lower()))
             self.ass = "untertitel.ass"
