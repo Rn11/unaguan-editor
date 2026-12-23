@@ -13,6 +13,59 @@ lang, bleibt von jedem Punkt nur der erste Satz übrig.
 Noch nicht veröffentlichte Änderungen sammeln sich unter `## Unveröffentlicht` (CI ignoriert diesen
 Abschnitt). Beim Erhöhen der Version wird die Überschrift durch die Versionsnummer ersetzt.
 
+## Unveröffentlicht
+
+**Neu**
+- **Anmerkungen in den Timestamps farbig markiert:** „vllt kürzer“ oder „schnibbeln“ ist orange, „erst ab …“ und
+  „nur bis …“ türkis, „part 1“ und „Teil 2“ rosa. Das gilt für die Tabellen, die Clipliste und die Zeitleiste im
+  Player. Die Reihenfolge der Clips ändert sich nicht.
+- **„vllt erst ab 17:32“ direkt im Player prüfen und schneiden:** Die Stelle ist auf der Zeitleiste markiert, unter dem
+  Video stehen **▶ Ab 17:32 ansehen** und **Clip ab 17:32 beginnen**. Der zweite Knopf ändert den Start in der
+  Notizdatei, geht nur mit **Bearbeiten** (Strg+E) und lässt sich mit Strg+Z zurücknehmen. Bei „nur bis …“ geht
+  dasselbe mit dem Ende.
+- **Neue Untertitel-Vorlage „CS2 Standard“ im Querformat:** Verdana, weiß mit schwarzem Umriss, kurze Texte in der
+  Bildmitte doppelt so groß, lange Texte mit Zeilenumbruch. Sie ist jetzt die Voreinstellung. Wer schon einen Stil
+  eingestellt hat, wählt sie im Reiter **Stil** unter **Vorlage**.
+- **KOBE füllt jetzt groß die Bildmitte:** Verdana in Gelb mit violettem Umriss, die Größe passt sich dem Text an.
+  Für eine einzelne Zeile markieren und als Farbe **KOBE** wählen, für den ganzen Clip die Vorlage nehmen.
+- **Position der Untertitel per Klick:** Zentriert, unten zentriert oder rechts (für Voicechat), im Reiter **Stil** für
+  alle Zeilen oder im Reiter **Untertitel** nur für die markierten.
+
+**Schneller**
+- **Viele Clips schneiden geht etwa doppelt so schnell,** wenn sie verlustfrei kopiert werden, weil jetzt zwei
+  gleichzeitig laufen. Neu kodierte Clips kommen weiter nacheinander dran, sie lasten den PC schon allein aus.
+- **Das Fenster ist beim Start sofort da,** die letzte Sitzung lädt danach. Vorher blieb der Bildschirm bei langen
+  Notizdateien mehrere Sekunden leer.
+- **Clip-Zeiten im Player ändern reagiert flotter** bei langen Notizdateien, weil unveränderte Zeilen nicht noch
+  einmal ausgewertet werden. Auch Tabellen und die Liste im Tab Schneiden sind schneller fertig.
+
+**Behoben**
+- **Keine leeren Clips mehr:** Fehlt ein Abschnitt in der Aufnahme (OBS abgestürzt, Datei nur halb kopiert), meldet die
+  App das jetzt als Fehler. Bisher entstand eine leere Datei, die als fertig galt. Ist nur ein Teil da, steht im
+  Protokoll, wie viele Sekunden der Clip hat.
+- **Abgebrochene OBS-Aufnahmen (MKV) lassen sich für Discord, TikTok und mit Untertiteln exportieren.** Bisher hieß es
+  dort immer, der Abschnitt liege hinter dem Ende des Videos.
+- **Aufnahmen im Format `.ts` verlieren keine Bilder mehr:** Am Anfang der Clips fehlte sonst alles bis zum nächsten
+  Keyframe oder das Bild stand.
+- **Videos mit ungerader Bildgröße** lassen sich framegenau schneiden und für Discord exportieren, hochkant gedrehte
+  Handy-Videos behalten im Export ihr Seitenverhältnis.
+- **Grafikkarte bleibt nach einem einzelnen Fehler aktiv:** Sie wird erst nach dem zweiten Ausfall bis zum Neustart
+  übergangen. Ein voller Datenträger zählt nicht mehr als Ausfall, und der Export bricht dann sofort ab.
+- **Lässt sich ein Clip nicht verlustfrei kopieren,** wird er im Standardmodus automatisch neu kodiert.
+- **Hängt ffmpeg beim Kopieren** (z. B. Netzlaufwerk weg), wird es nach einem Zeitlimit beendet, statt ewig zu warten.
+- **Gesperrte Dateien:** Eine in VEGAS geöffnete Importliste verhindert nicht mehr die übrigen Listen, und eine
+  gesperrte SRT-Datei lässt den fertigen Export nicht mehr als fehlgeschlagen erscheinen.
+- **Verständliche Fehlermeldungen beim TikTok- und Untertitel-Export** statt englischer ffmpeg-Ausgaben.
+
+## 0.12.0
+
+**Neu**
+- **Einzelne Untertitel-Zeilen färben:** Im Reiter Untertitel Zeilen markieren und unten bei **Farbe der markierten
+  Zeilen** auswählen. Zur Wahl stehen Weiß, Gelb/Lila (Kobe), Rot (Fail, Tod), Gold (Ace, Clutch), Hellblau
+  (Mitspieler) und Grün (Geld, Eco). Schrift und Größe bleiben dabei gleich.
+- **Neue Vorlage „Kobe (Gelb/Lila)“ für ganze Clips:** Im Untertitel- und im TikTok-Editor im Reiter **Stil** unter
+  **Vorlage** auswählen.
+
 ## 0.11.0
 
 **Neu**

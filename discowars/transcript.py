@@ -207,7 +207,8 @@ _TXT_LINE = re.compile(
 def _from_txt(text: str) -> list[Segment]:
     segs: list[Segment] = []
     for line in text.splitlines():
-        if not line.strip():
+        line = line.strip()          # auch gegen sehr lange Lücken, an denen der Ausdruck sonst ewig rechnet
+        if not line:
             continue
         m = _TXT_LINE.match(line)
         if m:

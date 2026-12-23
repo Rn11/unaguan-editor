@@ -55,6 +55,20 @@ class TaskThread(QThread):
                 self.succeeded.emit(res)
 
 
+_unfinished: list[TaskThread] = []
+
+
+def keep_running(thread: TaskThread) -> None:
+    """Aufgabe reagiert beim Beenden nicht auf den Abbruch (Whisper lädt noch): nicht mit dem Fenster löschen,
+    das wäre ein harter Absturz. ``app.main`` beendet dann den Prozess, ohne auf sie zu warten."""
+    thread.setParent(None)
+    _unfinished.append(thread)
+
+
+def any_unfinished() -> bool:
+    return any(t.isRunning() for t in _unfinished)
+
+
 class TaskRunner(QObject):
     """Startet eine Aufgabe mit QProgressDialog. Ergebnis über Callbacks im UI-Thread."""
 
@@ -72,6 +86,7 @@ class TaskRunner(QObject):
         self.error = None
         self.was_cancelled = False
         self.done = False
+        self._updating = False
         if show_dialog:
             dlg = QProgressDialog(title, "Abbrechen", 0, 0, parent)
             dlg.setWindowTitle(title)
@@ -117,14 +132,21 @@ class TaskRunner(QObject):
             self.dialog.setLabelText("Wird abgebrochen …")
 
     def _progress(self, done, total, text):
-        if self.dialog is None:
+        # setValue() eines modalen Dialogs arbeitet selbst Ereignisse ab: dabei kann die nächste Meldung oder
+        # schon das Ende der Aufgabe (Dialog weg) dazwischenkommen
+        dlg = self.dialog
+        if dlg is None or self._updating or self.thread.is_cancelled():
             return
-        if total > 0:
-            # QProgressDialog arbeitet mit int; große Werte skalieren
-            self.dialog.setMaximum(1000)
-            self.dialog.setValue(int(1000 * min(1.0, done / total)))
-        if text:
-            self.dialog.setLabelText(text)
+        self._updating = True
+        try:
+            if text:
+                dlg.setLabelText(text)
+            if total > 0:
+                # QProgressDialog arbeitet mit int; große Werte skalieren
+                dlg.setMaximum(1000)
+                dlg.setValue(int(1000 * min(1.0, done / total)))
+        finally:
+            self._updating = False
 
     def _finish(self):
         self.done = True
@@ -133,4 +155,5 @@ class TaskRunner(QObject):
             self.dialog.hide()
             self.dialog.deleteLater()
             self.dialog = None
+        self.thread._fn = None      # hält sonst je Export eine Kopie des Projekts bis zum Beenden fest
         self.finished.emit()

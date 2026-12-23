@@ -83,3 +83,29 @@ def test_batch_keeps_corrections_and_skips_silence(win, qtbot, video_dir, notes_
     qtbot.waitUntil(lambda: win.cut_worker is None, timeout=60000)
     assert len(calls) == 2                          # nichts neu erkannt
     assert "Korrigiert" in outs[0].with_suffix(".srt").read_text(encoding="utf-8")
+
+
+def test_color_selected_lines(win, qtbot, video_dir, notes_file, tmp_path):  # noqa: F811
+    ed = win.open_tiktok(_prepare(win, qtbot, video_dir, notes_file, tmp_path)[0], tiktok.QUER)
+    ed._set_words(subtitles.spread_words("Der steht da. Kobe! Weiter gehts.", 0, 1.8))
+    assert ed.cues.rowCount() == 3
+    ed.look.setCurrentIndex(ed.look.findData("kobe"))
+    ed._look_chosen()                               # nichts markiert: nichts ändern
+    assert all(not w.look for w in ed.words)
+    ed.cues.selectRow(1)
+    ed.look.setCurrentIndex(ed.look.findData("kobe"))
+    ed._look_chosen()
+    assert [w.text for w in ed.words if w.look == "kobe"] == ["Kobe!"]
+    ed.cues.item(1, 1).setText("KOBE jetzt!")       # Farbe bleibt beim Korrigieren
+    assert [w.text for w in tiktok_editor.load_job_words(ed.job)[0] if w.look == "kobe"] == ["KOBE", "jetzt!"]
+    ed.cues.selectRow(1)
+    assert ed.look.currentData() == "kobe"
+    ed.line_pos.setCurrentIndex(ed.line_pos.findData("rechts"))
+    ed._line_pos_chosen()                           # Farbe und Position nacheinander, Markierung bleibt
+    assert [(w.look, w.pos) for w in ed.words if w.pos] == [("kobe", "rechts")] * 2
+    assert "[Rechts]" in ed.cues.item(1, 0).text() and ed.cues.selectedIndexes()
+    ed._pos_preset("rechts")
+    st = ed.current_settings().style
+    assert (st.side, st.pos_y, st.font) == ("rechts", 0.5, "Verdana") and ed.preset.currentText() == "Eigener Stil"
+    qtbot.waitUntil(lambda: not ed.busy, timeout=20000)
+    ed.close()

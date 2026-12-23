@@ -34,11 +34,11 @@ def test_play_size_follows_aspect():
 def test_presets_and_settings_per_format():
     d = T.TikTokSettings.from_json(None, T.QUER)
     assert d.preset == T.DEFAULT_PRESET_QUER and d.style == T.PRESETS_QUER[d.preset] and d.fmt == T.QUER
-    assert all(s.size < T.PRESETS[n].size for n, s in T.PRESETS_QUER.items() if n in T.PRESETS)
+    assert all(s.size < T.PRESETS[n].size for n, s in T.PRESETS_QUER.items() if n in T.PRESETS and not s.fit)
     d.style.font, d.style.bold = "Meine", True
     assert T.TikTokSettings.from_json(json.loads(json.dumps(d.to_json())), T.QUER) == d
     ass = T.build_ass([S.Word(0, 1, "a")], d.style, play=(1920, 1080))
-    assert "PlayResX: 1920" in ass and "Style: TT,Meine,70," in ass and ",-1,0,0,0,100,100,0,0,1," in ass
+    assert "PlayResX: 1920" in ass and "Style: TT,Meine,88," in ass and ",-1,0,0,0,100,100,0,0,1," in ass
 
 
 @needs_ff
@@ -88,3 +88,74 @@ def test_words_follow_changed_clip(tmp_path):
     assert [w.text for w in merged] == ["neu", "eins", "zwei", "ende"]
     a.write_text("[kaputt", encoding="utf-8")
     assert [w.text for w in S.load_clip_words([a, b], 0, 5)[0]] == ["alt"]
+
+
+def test_line_colors_survive_and_reach_the_video(tmp_path):
+    words = S.spread_words("eins zwei drei vier", 0, 4)
+    for w in words[2:]:
+        w.look = "kobe"
+    cues = S.group_words(words, max_words=8, max_chars=99)
+    assert [(c.text, c.look) for c in cues] == [("eins zwei", ""), ("drei vier", "kobe")]
+    assert S.retext_cue(cues[1], "drei").look == S.retext_cue(cues[1], "drei fünf").look == "kobe"
+    S.save_words(tmp_path / "w.json", words, 0.0, 4.0)
+    assert S.load_clip_words([tmp_path / "w.json"], 1.0, 3.0)[0][-1].look == "kobe"
+    for mode in T.MODES:
+        ev = [ln for ln in T.build_ass(words, T.SubStyle(mode=mode, words=8), play=(1920, 1080)).splitlines()
+              if ln.startswith("Dialogue:")]
+        kobe = [ln for ln in ev if "\\3c&H5C124A&" in ln]      # Lila als BGR
+        assert kobe and len(kobe) < len(ev) and all("\\c&H00FFFF&" in ln for ln in kobe)
+    words[0].look = "gibtsnicht"
+    assert "eins" in T.build_ass(words, T.SubStyle(uppercase=False, mode="aus"))
+
+
+def test_looks_are_valid_and_kobe_preset_exists():
+    for lk in T.LOOKS.values():
+        for c in (lk.color, lk.highlight, lk.outline or "#000000"):
+            assert len(c) == 7 and "#" + T._hex(c) == c
+    assert all("Kobe (Gelb/Lila)" in T.presets(f) for f in (T.HOCH, T.QUER))
+
+
+def _events(words, style, play=(1920, 1080)):
+    return [ln for ln in T.build_ass(words, style, play=play).splitlines() if ln.startswith("Dialogue:")]
+
+
+def test_positions_and_sizes():
+    st = T.PRESETS_QUER["CS2 Standard"]
+    assert (st.font, st.color, st.outline_color, st.size_short) == ("Verdana", "#FFFFFF", "#000000", 2 * st.size)
+    words = S.spread_words("unten. kurz. rechts. KOBE!", 0, 4)
+    words[1].pos, words[2].pos, words[3].look = "zentriert", "rechts", "kobe"
+    low, mid, right, kobe = _events(words, st)
+    assert "\\an5\\pos(960,928)" in low and "\\fs" not in low.replace("\\fsc", "")
+    assert "\\an5\\pos(960,540)\\fs176\\bord12.0" in mid
+    assert "\\an6\\pos(1862,540)" in right and ",960,57,0,," in right
+    assert "\\pos(960,540)\\fs" in kobe and "\\bord" in kobe
+    size = int(kobe.split("\\fs")[1].split("\\")[0])
+    assert 3 * st.size < size <= 540
+    assert float(kobe.split("\\bord")[1].split("\\")[0]) == pytest.approx(st.outline * size / st.size, abs=0.1)
+    long = S.spread_words("das ist ein ziemlich langer Text in der Mitte", 0, 3)
+    for w in long:
+        w.pos = "zentriert"
+    assert all("\\fs176" not in e for e in _events(long, st))         # lange Texte bleiben klein
+    assert "\\pos(540,1305)" in _events([S.Word(0, 1, "a", pos="unten")], T.SubStyle(), (1080, 1920))[0]
+
+
+def test_position_is_saved_and_kept(tmp_path):
+    w = S.Word(0, 1, "a", pos="rechts")
+    S.save_words(tmp_path / "p.json", [w], 0.0, 1.0)
+    assert S.load_words(tmp_path / "p.json") == [w]
+    assert S.retext_cue(S.Cue([w]), "b c").pos == "rechts"
+    assert S.restyle_cue(S.Cue([w]), look="kobe").words[0] == S.Word(0, 1, "a", "kobe", "rechts")
+
+
+@needs_ff
+def test_right_and_big_text_stay_inside_the_picture(clip):
+    """Rand des Bildes bleibt frei: nichts wird abgeschnitten."""
+    s = T.TikTokSettings.default(T.QUER)
+    for words in ([S.Word(0, 3, "KOBE!", "kobe")], [S.Word(0, 3, "WWWWWWWW", "kobe")],
+                  [S.Word(0, 3, t, pos="rechts") for t in "Der Typ im Voicechat redet und redet".split()]):
+        shots = [T.preview_frame(clip, 1.0, 1.0, w, s, ffmpeg=FF, height=360) for w in (words, [])]
+        raw = [subprocess.run([FF, "-v", "error", "-i", "pipe:0", "-vf", "crop=6:ih:0:0,format=gray", "-f",
+                               "rawvideo", "pipe:1"], input=p, capture_output=True, check=True).stdout for p in shots]
+        right = [subprocess.run([FF, "-v", "error", "-i", "pipe:0", "-vf", "crop=6:ih:iw-6:0,format=gray", "-f",
+                                 "rawvideo", "pipe:1"], input=p, capture_output=True, check=True).stdout for p in shots]
+        assert shots[0] != shots[1] and raw[0] == raw[1] and right[0] == right[1], words[0].text

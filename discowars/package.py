@@ -8,9 +8,11 @@ auf 256 Farben (mit Alpha) reduziert. Dazu ``platzierung.csv``,
 """
 from __future__ import annotations
 
+import errno
 import io
 import math
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -22,7 +24,7 @@ from pathlib import Path
 from PIL import Image
 
 from . import render as R
-from .model import Project
+from .model import Project, replace_file
 
 MIN_STILL = 20          # so viele gleiche Bilder in Folge -> Standbild statt Sequenz
 LAYER_ORDER = ["produktleiste", "jetzt_im_test", "tabelle"]
@@ -34,7 +36,7 @@ Cancel = Callable[[], bool]
 
 
 class Cancelled(Exception):
-    """Export wurde über ``cancel()`` abgebrochen (Teildateien bleiben liegen)."""
+    """Export wurde über ``cancel()`` abgebrochen (ein vorhandenes Paket/Video bleibt unverändert)."""
 
 
 def tc(t: float) -> str:
@@ -168,9 +170,89 @@ def export_package(project: Project, out_dir, progress: Progress | None = None, 
     ``start``/``end`` (Sekunden, optional) begrenzen den Zeitbereich (z. B. für Tests);
     Startzeiten in platzierung.csv bleiben ab Videobeginn gezählt.
     Abbruch über ``cancel()`` -> :class:`Cancelled`.
+
+    Das Paket entsteht in einem Zwischenordner und ersetzt ein vorhandenes erst, wenn es fertig ist. So bleibt
+    bei Abbruch oder Fehler das alte Paket heil, und es mischen sich keine alten Bilder unter die neuen
+    (VEGAS läse sonst die überzähligen Bilder einer früheren, längeren Sequenz mit).
     """
     out = Path(out_dir)
+    new_dir = not out.exists()
     out.mkdir(parents=True, exist_ok=True)
+    for name in LAYER_ORDER:
+        if (out / name).exists() and not (out / name).is_dir():
+            raise FileExistsError(errno.EEXIST, "Datei statt Ordner", str(out / name))
+    work = out / WORK_DIR
+    if work.exists():
+        shutil.rmtree(work)              # Rest eines abgestürzten Exports
+    work.mkdir()
+    done = False
+    try:
+        _write_package(project, work, progress, cancel, start, end)
+        if cancel and cancel():
+            raise Cancelled()
+        _publish(work, out)
+        done = True
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+        if new_dir and not done:
+            try:
+                out.rmdir()              # nur, wenn leer
+            except OSError:
+                pass
+    return out
+
+
+#: Zwischenordner im Zielordner (gleiches Laufwerk, damit das Umbenennen sofort geht)
+WORK_DIR = "~dwteil"
+OLD_DIR = "~dwalt"
+PACKAGE_FILES = ("platzierung.csv", "Overlays_einfuegen.cs", "ANLEITUNG.txt")
+
+
+def _is_ours(path: Path, layer: str) -> bool:
+    """Stammt der Eintrag eines Ebenen-Ordners aus einem Export (und nicht vom Benutzer)?"""
+    stem = rf"\d+m\d\d_\d\ds_{layer}"
+    if path.is_dir():
+        return bool(re.fullmatch(stem, path.name)) and all(
+            re.fullmatch(stem + r"_\d{5}\.png", f.name) for f in path.iterdir())
+    return bool(re.fullmatch(stem + r"\.png", path.name))
+
+
+def _publish(work: Path, out: Path) -> None:
+    """Fertiges Paket an seinen Platz schieben. Klappt das nicht (Datei in VEGAS geöffnet), bleibt das alte."""
+    names = [*LAYER_ORDER, *PACKAGE_FILES]
+    old = out / OLD_DIR
+    n = 2
+    while old.exists():                  # nie überschreiben: könnte ein altes Paket enthalten
+        old = out / f"{OLD_DIR}{n}"
+        n += 1
+    old.mkdir()
+    moves: list[tuple[Path, Path]] = []
+    try:
+        for a, b in [(out / x, old / x) for x in names] + [(work / x, out / x) for x in names]:
+            if a.exists():
+                replace_file(a, b)
+                moves.append((a, b))
+    except OSError:
+        for a, b in reversed(moves):
+            replace_file(b, a)
+        old.rmdir()
+        raise
+    # eigene Dateien des Benutzers in den Ebenen-Ordnern behalten; alles andere ist das alte Paket
+    try:
+        for ly in LAYER_ORDER:
+            for f in (list((old / ly).iterdir()) if (old / ly).is_dir() else []):
+                if not _is_ours(f, ly):
+                    (out / ly).mkdir(exist_ok=True)
+                    if (out / ly / f.name).exists():
+                        return           # Namensgleichheit: lieber den alten Ordner stehen lassen
+                    replace_file(f, out / ly / f.name)
+    except OSError:
+        return
+    shutil.rmtree(old, ignore_errors=True)
+
+
+def _write_package(project: Project, out: Path, progress: Progress | None, cancel: Cancel | None,
+                   start: float | None, end: float | None) -> None:
     st = R.state(project)
     fps = float(project.fps)
     size = (project.width, project.height)
@@ -281,7 +363,6 @@ def export_package(project: Project, out_dir, progress: Progress | None = None, 
     report("fertig")
     if progress:
         progress(total, total, "fertig")
-    return out
 
 
 def anleitung(project: Project) -> str:
@@ -420,10 +501,20 @@ def export_preview_video(project: Project, out_path, video=None, start: float = 
     layers = [ly for ly in R.LAYERS if ly in R.enabled_layers(project)]
     size = (W, H)
     proc = None
+    finished = threading.Event()
+
+    def watch():
+        # Hängt ffmpeg (z. B. Netzlaufwerk weg), wartet das Schreiben unten endlos: dann hier beenden
+        while not finished.wait(0.25):
+            if cancel():
+                proc.kill()
+                return
     try:
         with tempfile.TemporaryFile() as err:
             proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=err,
                                     **subprocess_kwargs())
+            if cancel:
+                threading.Thread(target=watch, daemon=True).start()
             prev_key, prev_bytes = None, None
             try:
                 for i in range(n):
@@ -444,10 +535,12 @@ def export_preview_video(project: Project, out_path, video=None, start: float = 
             except OSError:
                 pass        # ffmpeg liest nicht weiter: fertig oder Fehler, entscheidet der Rückgabewert
             rc = proc.wait()
+            if cancel and cancel():
+                raise Cancelled()
             if rc != 0:
                 err.seek(0)
                 raise RuntimeError(explain_ffmpeg_error(err.read().decode("utf-8", "replace").strip()))
-        os.replace(tmp, out_path)
+        replace_file(tmp, out_path)
     except BaseException:
         if proc is not None and proc.poll() is None:
             proc.kill()
@@ -458,6 +551,7 @@ def export_preview_video(project: Project, out_path, video=None, start: float = 
             pass
         raise
     finally:
+        finished.set()
         if proc is not None and proc.stdin is not None:
             try:
                 proc.stdin.close()

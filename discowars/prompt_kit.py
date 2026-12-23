@@ -23,13 +23,12 @@ Prompt (uniform, kein Zufall).
 from __future__ import annotations
 
 import json
-import os
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .model import Event, Person, Project, format_points
+from .model import Event, Person, Project, clean_text, format_points, write_json
 from .vorgabe import TRANSCRIPT_MARKER, fmt_time, to_json, to_text, to_xml
 
 PROMPT_FORMAT = "discowars-prompt"
@@ -439,7 +438,7 @@ def render(template: PromptTemplate, project: Project, segments: Iterable | None
 
 # ---------------------------------------------------------------- Dateien
 def _safe_filename(name: str) -> str:
-    s = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", name).strip(" .")
+    s = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", clean_text(name)).strip(" .")
     return s[:80] or "vorlage"
 
 
@@ -447,9 +446,7 @@ def save_template(template: PromptTemplate, directory) -> Path:
     d = Path(directory)
     d.mkdir(parents=True, exist_ok=True)
     path = d / (_safe_filename(template.name) + PROMPT_SUFFIX)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(template.to_dict(), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    os.replace(tmp, path)
+    write_json(path, template.to_dict(), indent=1)
     return path
 
 

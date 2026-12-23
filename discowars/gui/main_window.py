@@ -32,7 +32,7 @@ from .util import KIND_NAMES, fmt_time
 from . import update_check
 from .ai_panel import AiPanel
 from .widgets import PreviewWidget, TimelineWidget, Transport
-from .workers import TaskRunner
+from .workers import TaskRunner, keep_running
 
 APP_NAME = "DiscoWars Overlay-Editor"
 WIKI_URL = "https://github.com/Rn11/unaguan-editor/blob/main/docs/discowars/ANLEITUNG.md"
@@ -433,10 +433,11 @@ class MainWindow(QMainWindow):
         if not self._undo:
             self.notify("Nichts rückgängig zu machen.")
             return
-        label, d = self._undo.pop()
+        label, d = self._undo[-1]
         cur = self._snapshot()
+        self._after_history_step(cur, d)     # erst danach verbuchen: ein Fehler kostet keinen Schritt
+        self._undo.pop()
         self._redo.append((label, cur))
-        self._after_history_step(cur, d)
         self.text_panel.history_step()
         self.notify(f"Rückgängig: {label}")
 
@@ -445,10 +446,11 @@ class MainWindow(QMainWindow):
         if not self._redo:
             self.notify("Nichts zu wiederholen.")
             return
-        label, d = self._redo.pop()
+        label, d = self._redo[-1]
         cur = self._snapshot()
-        self._undo.append((label, cur))
         self._after_history_step(cur, d)
+        self._redo.pop()
+        self._undo.append((label, cur))
         self.text_panel.history_step()
         self.notify(f"Wiederholt: {label}")
 
@@ -734,7 +736,7 @@ class MainWindow(QMainWindow):
     def capture_test(self):
         t = round(self.position(), 3)
         before = [e.product for e in self.project.events if e.kind == "test" and e.t <= t and e.product]
-        n = (before[-1] + 1) if before else 1
+        n = min(before[-1] + 1, M.MAX_PRODUCT) if before else 1
         msg = f"Jetzt im Test: {self.project.product_label(n)} bei {fmt_time(t)}"
         if n > self.project.product_count:
             msg += f"  (mehr als {self.project.product_count} Produkte!)"
@@ -806,7 +808,7 @@ class MainWindow(QMainWindow):
         t = round(self.position(), 3)
         was_playing = self.transport.is_playing()
         before = [e.product for e in self.project.events if e.kind == "aufloesung" and e.t <= t and e.product]
-        n = (max(before) + 1) if before else 1
+        n = min(max(before) + 1, M.MAX_PRODUCT) if before else 1
         if was_playing:
             self.transport.pause()
         res = self.ask_reveal(n)
@@ -960,12 +962,29 @@ class MainWindow(QMainWindow):
 
     def maybe_save(self) -> bool:
         self.flush_edits()
-        if not self.dirty:
-            return True
-        r = self._ask_save()
-        if r == QMessageBox.StandardButton.Save:
-            return self.save()
-        return r == QMessageBox.StandardButton.Discard
+        if self.dirty:
+            r = self._ask_save()
+            if r == QMessageBox.StandardButton.Save:
+                if not self.save():
+                    return False
+            elif r != QMessageBox.StandardButton.Discard:
+                return False
+        if self.text_panel.has_pending_edits():
+            # Text mit Fehlern (oder ohne „Live“) steht nur im Text-Editor, nicht im Projekt
+            if not self._ask_drop_text():
+                self.tabs.setCurrentWidget(self.text_panel)
+                return False
+            self.text_panel.reload(force=True)
+        return True
+
+    def _ask_drop_text(self) -> bool:
+        errors = self.text_panel.errors.count()
+        why = f"er enthält {'einen' if errors == 1 else errors} Fehler" if errors else "„Übernehmen“ fehlt noch"
+        return QMessageBox.question(
+            self, "Text nicht übernommen", f"Im Text-Editor steht Text, der noch nicht im Projekt ist ({why}). "
+            "Er geht jetzt verloren. Trotzdem fortfahren?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes
 
     def new_project(self):
         if not self.maybe_save():
@@ -1078,7 +1097,11 @@ class MainWindow(QMainWindow):
         self.set_dirty(False)
         self.backups.saved()
         self._add_recent(self.path)
-        self.notify(f"Gespeichert: {Path(path).name}")
+        if self.text_panel.has_pending_edits():
+            self.notify(f"Gespeichert: {Path(path).name} – aber ohne den Text im Text-Editor, der noch nicht "
+                        "übernommen ist", error=True, ms=5000)
+        else:
+            self.notify(f"Gespeichert: {Path(path).name}")
         return True
 
     def export_csv_dialog(self):
@@ -1182,7 +1205,7 @@ class MainWindow(QMainWindow):
             try:
                 count = len(backup.load().events)
             except Exception:  # noqa: BLE001 – unlesbar: nicht bei jedem Start wieder melden
-                self.backups.settle(backup, restored=False)
+                self.backups.settle(backup, restored=False, broken=True)
                 continue
             if self._ask_recovery(backup, count):
                 self._restore_backup(backup)
@@ -1213,11 +1236,10 @@ class MainWindow(QMainWindow):
             ev.acceptProposedAction()
 
     def dropEvent(self, ev):
-        for url in ev.mimeData().urls():
-            p = url.toLocalFile()
-            if p:
-                self.open_any(p)
+        paths = [p for p in (url.toLocalFile() for url in ev.mimeData().urls()) if p]
         ev.acceptProposedAction()
+        # erst nach dem Ablegen öffnen: eine Rückfrage würde sonst den Windows-Explorer mit anhalten
+        QTimer.singleShot(0, self, lambda: [self.open_any(p) for p in paths])
 
     def open_any(self, p: str):
         low = p.lower()
@@ -1651,12 +1673,14 @@ class MainWindow(QMainWindow):
             if r != QMessageBox.StandardButton.Yes:
                 ev.ignore()
                 return
-            for rn in list(self._runners):
-                rn.thread.cancel()
-                rn.thread.wait(10000)
         if not self.maybe_save():
             ev.ignore()
             return
+        for rn in list(self._runners):
+            rn.thread.cancel()
+        for rn in list(self._runners):
+            if not rn.thread.wait(10000):
+                keep_running(rn.thread)
         if self.dirty:
             self.backups.discarded()
         else:

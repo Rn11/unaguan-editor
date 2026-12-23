@@ -7,7 +7,6 @@ Notiz-Gruppe → Video zu; die GUI zeigt die Zuordnung pro Video. Diese Datei
 from __future__ import annotations
 
 import os
-import re
 import shutil
 import threading
 from dataclasses import dataclass, field, replace
@@ -16,6 +15,7 @@ from pathlib import Path
 from cs2clipper.core.cut_times import CutTimes  # noqa: F401
 from cs2clipper.core.known import KnownClips  # noqa: F401
 from cs2clipper.core import compress, cutting, edit, matching, state, tools, vegas, zoom  # noqa: F401
+from cs2clipper.core.errors import CANCELLED, explain_ffmpeg_error, known_error
 from cs2clipper.core.cutting import (  # noqa: F401
     SKIP_EXISTS, CutJob, CutOptions, CutPlan, DirCache, existing_output,
 )
@@ -152,12 +152,13 @@ class Plan:
     existing: int
     skipped: list[str]
     existing_files: list[tuple[Path, Clip]] = field(default_factory=list)   # schon geschnittene Clips
+    all_jobs: list[CutJob] = field(default_factory=list)    # ``jobs`` und die Aufträge der schon geschnittenen Clips
 
 
 def plan_cuts(assignments: list[Assignment], opts: CutOptions, exists=None) -> Plan:
     """Alle zu schneidenden Clips. Alles Ausgelassene steht mit Grund in ``skipped``."""
     exists = exists or DirCache().exists
-    jobs, skipped, existing, files = [], [], 0, []
+    jobs, all_jobs, skipped, existing, files = [], [], [], 0, []
     for a in assignments:
         if a.chosen is None:
             skipped.append(f"{a.video.name}: keine Notiz-Gruppe zugeordnet")
@@ -169,6 +170,7 @@ def plan_cuts(assignments: list[Assignment], opts: CutOptions, exists=None) -> P
             _durations[a.video] = a.info.duration
         p = cutting.plan_group(a.chosen, a.video_file, opts, exists=exists)
         jobs += p.jobs
+        all_jobs += p.all_jobs
         existing += len(p.existing)
         files += [(s.output, s.clip) for s in p.existing]
         reasons = [s for s in p.skipped if s.reason != SKIP_EXISTS]
@@ -180,7 +182,7 @@ def plan_cuts(assignments: list[Assignment], opts: CutOptions, exists=None) -> P
                 continue
             where = f"{s.group.name} Clip {s.clip.nr} (Zeile {s.clip.line})" if s.clip else s.group.name
             skipped.append(f"{where}: {s.message}")
-    return Plan(jobs, existing, skipped, files)
+    return Plan(jobs, existing, skipped, files, all_jobs)
 
 
 def run_job(job: CutJob, opts: CutOptions, cancel: threading.Event | None = None) -> tuple[str, str]:
@@ -202,9 +204,9 @@ def run_job(job: CutJob, opts: CutOptions, cancel: threading.Event | None = None
         return "fehler", f"Unerwarteter Fehler: {e}"
     if r.ok:
         return "neu", str(job.output) + (f"  ({r.note})" if r.note else "")
-    if r.error == "abgebrochen":
+    if r.error == CANCELLED:
         return "abgebrochen", r.error
-    return "fehler", explain_ffmpeg_error(r.error, job)
+    return "fehler", explain_ffmpeg_error(r.error)
 
 
 # --------------------------------------------------------------------------- Discord
@@ -264,42 +266,11 @@ def compress_job(job: CutJob, target_mb: float, cancel: threading.Event | None =
         return "vorhanden", str(r.output)
     if r.ok:
         return "neu", f"{r.output}  ({r.note})"
-    if r.error == "abgebrochen":
+    if r.error == CANCELLED:
         return "abgebrochen", r.error
-    if any(re.search(pat, r.error, re.I) for pat, _ in _FFMPEG_ERRORS):
-        return "fehler", explain_ffmpeg_error(r.error, job)
+    if known_error(r.error):
+        return "fehler", explain_ffmpeg_error(r.error)
     return "fehler", r.error
-
-
-#: (Muster in der ffmpeg-Ausgabe, deutsche Erklärung mit Lösungsvorschlag)
-_FFMPEG_ERRORS = [
-    (r"No space left on device|ENOSPC",
-     "Kein Speicherplatz mehr frei im Zielordner. Bitte Platz schaffen oder einen anderen Zielordner wählen."),
-    (r"Permission denied|Access is denied|EACCES",
-     "Keine Schreibrechte oder Datei gesperrt. Ist der Clip in einem anderen Programm geöffnet? "
-     "Sonst einen anderen Zielordner wählen."),
-    (r"moov atom not found|Invalid data found when processing input|could not find codec parameters|"
-     r"End of file|Truncating packet|partial file",
-     "Das Video ist beschädigt oder unvollständig (z. B. Aufnahme abgebrochen). "
-     "Tipp: in OBS über Datei → Aufnahmen remuxen reparieren."),
-    (r"Stream map '0:v:0' matches no streams|matches no streams",
-     "Das Video enthält keine Videospur (nur Ton?)."),
-    (r"No such file or directory",
-     "Datei oder Ordner nicht gefunden – wurde das Video verschoben oder das Laufwerk getrennt?"),
-    (r"Could not write header|Invalid argument.*\.(mp4|mkv)|codec not currently supported in container",
-     "Dieses Videoformat passt nicht in die Zieldatei. Tipp: „Immer framegenau schneiden“ aktivieren "
-     "(kodiert als MP4 neu)."),
-]
-
-
-def explain_ffmpeg_error(raw: str, job: CutJob | None = None) -> str:
-    """Englische ffmpeg-Meldung -> deutsche Erklärung (Original gekürzt in Klammern)."""
-    raw = raw or ""
-    short = raw.strip().splitlines()[-1][:200] if raw.strip() else ""
-    for pat, text in _FFMPEG_ERRORS:
-        if re.search(pat, raw, re.I):
-            return f"{text} (ffmpeg: {short})" if short else text
-    return f"ffmpeg-Fehler: {short or 'unbekannt'}"
 
 
 def fmt_eta(sec: float) -> str:
