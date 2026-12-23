@@ -83,3 +83,22 @@ def test_batch_keeps_corrections_and_skips_silence(win, qtbot, video_dir, notes_
     qtbot.waitUntil(lambda: win.cut_worker is None, timeout=60000)
     assert len(calls) == 2                          # nichts neu erkannt
     assert "Korrigiert" in outs[0].with_suffix(".srt").read_text(encoding="utf-8")
+
+
+def test_color_selected_lines(win, qtbot, video_dir, notes_file, tmp_path):  # noqa: F811
+    ed = win.open_tiktok(_prepare(win, qtbot, video_dir, notes_file, tmp_path)[0], tiktok.QUER)
+    ed._set_words(subtitles.spread_words("Der steht da. Kobe! Weiter gehts.", 0, 1.8))
+    assert ed.cues.rowCount() == 3
+    ed.look.setCurrentIndex(ed.look.findData("kobe"))
+    ed._look_chosen()                               # nichts markiert: nichts ändern
+    assert all(not w.look for w in ed.words)
+    ed.cues.selectRow(1)
+    ed.look.setCurrentIndex(ed.look.findData("kobe"))
+    ed._look_chosen()
+    assert [w.text for w in ed.words if w.look == "kobe"] == ["Kobe!"]
+    ed.cues.item(1, 1).setText("KOBE jetzt!")       # Farbe bleibt beim Korrigieren
+    assert [w.text for w in tiktok_editor.load_job_words(ed.job)[0] if w.look == "kobe"] == ["KOBE", "jetzt!"]
+    ed.cues.selectRow(1)
+    assert ed.look.currentData() == "kobe"
+    qtbot.waitUntil(lambda: not ed.busy, timeout=20000)
+    ed.close()

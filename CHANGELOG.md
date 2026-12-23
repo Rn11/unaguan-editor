@@ -13,6 +13,15 @@ lang, bleibt von jedem Punkt nur der erste Satz übrig.
 Noch nicht veröffentlichte Änderungen sammeln sich unter `## Unveröffentlicht` (CI ignoriert diesen
 Abschnitt). Beim Erhöhen der Version wird die Überschrift durch die Versionsnummer ersetzt.
 
+## 0.12.0
+
+**Neu**
+- **Einzelne Untertitel-Zeilen färben:** Im Reiter Untertitel Zeilen markieren und unten bei **Farbe der markierten
+  Zeilen** auswählen. Zur Wahl stehen Weiß, Gelb/Lila (Kobe), Rot (Fail, Tod), Gold (Ace, Clutch), Hellblau
+  (Mitspieler) und Grün (Geld, Eco). Schrift und Größe bleiben dabei gleich.
+- **Neue Vorlage „Kobe (Gelb/Lila)“ für ganze Clips:** Im Untertitel- und im TikTok-Editor im Reiter **Stil** unter
+  **Vorlage** auswählen.
+
 ## 0.11.0
 
 **Neu**

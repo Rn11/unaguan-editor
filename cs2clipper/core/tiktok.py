@@ -211,6 +211,26 @@ MODES = {
     "aus": "Ganze Zeile, ohne Hervorhebung",
 }
 
+@dataclass(frozen=True)
+class Look:
+    """Farben für einzelne Zeilen. Schrift, Größe und Position kommen weiter aus dem Stil."""
+    label: str
+    color: str
+    highlight: str              # aktuelles Wort
+    outline: str = ""           # Kontur bzw. Kasten, leer = wie im Stil
+
+
+#: Schlüssel stehen in den gespeicherten Untertiteln: nicht umbenennen
+LOOKS = {
+    "weiss": Look("Weiß", "#FFFFFF", "#FFE500"),
+    "kobe": Look("Gelb/Lila (Kobe)", "#FDB927", "#FFFFFF", "#552583"),
+    "fail": Look("Rot (Fail, Tod)", "#FF4B3E", "#FFFFFF"),
+    "ace": Look("Gold (Ace, Clutch)", "#FFC93C", "#FFFFFF", "#5C3A00"),
+    "mate": Look("Hellblau (Mitspieler)", "#7FD4FF", "#FFFFFF"),
+    "eco": Look("Grün (Geld, Eco)", "#6BE675", "#FFFFFF"),
+}
+
+
 #: Vorlagen nach dem Vorbild aktueller TikTok/CapCut-Autountertitel
 PRESETS: dict[str, SubStyle] = {
     "Gelb-Pop": SubStyle(),
@@ -225,6 +245,8 @@ PRESETS: dict[str, SubStyle] = {
                          uppercase=True, words=1, mode="einzeln", pos_y=0.6),
     "Karaoke": SubStyle(font="Poppins ExtraBold", size=100, highlight="#FFB300", mode="karaoke", words=4),
     "Schlicht": SubStyle(font="Poppins", size=86, uppercase=False, outline=5, shadow=2, mode="aus", words=5),
+    "Kobe (Gelb/Lila)": SubStyle(font="Poppins Black", color=LOOKS["kobe"].color, highlight=LOOKS["kobe"].highlight,
+                                 outline_color=LOOKS["kobe"].outline, outline=9, mode="aus"),
 }
 DEFAULT_PRESET = "Gelb-Pop"
 
@@ -327,12 +349,14 @@ def build_ass(words: list[Word], style: SubStyle, duration: float | None = None,
     )
     if not s.enabled or not words:
         return head
-    pos = f"\\pos({pw // 2},{int(ph * min(max(s.pos_y, 0.05), 0.95))})"
-    hl = _tag_color(s.highlight)
-    base = _tag_color(s.color)
+    place = f"\\pos({pw // 2},{int(ph * min(max(s.pos_y, 0.05), 0.95))})"
     cues = cues_for(words, s, fmt)
     lines = []
     for ci, cue in enumerate(cues):
+        look = LOOKS.get(cue.look)
+        hl = _tag_color(look.highlight if look else s.highlight)
+        base = _tag_color(look.color if look else s.color)
+        pos = place + (f"\\c{base}" if look else "") + (f"\\3c{_tag_color(look.outline)}" if look and look.outline else "")
         nxt = cues[ci + 1].start if ci + 1 < len(cues) else None
         cue_end = cue.end
         if nxt is not None and nxt - cue_end < 0.35:

@@ -414,6 +414,15 @@ class TikTokEditor(QDialog):
         self.clear_subs.clicked.connect(self._clear_words)
         rr.addWidget(self.del_cue)
         rr.addWidget(self.clear_subs)
+        self.look = QComboBox()
+        self.look.addItem("wie im Stil", "")
+        for key, lk in tiktok.LOOKS.items():
+            self.look.addItem(lk.label, key)
+        self.look.setToolTip("Gibt nur den markierten Zeilen eine andere Farbe, zum Beispiel für einen "
+                             "Granaten-Kill. Mehrere Zeilen mit Strg oder Shift markieren.")
+        self.look.activated.connect(self._look_chosen)
+        rr.addWidget(QLabel("Farbe der markierten Zeilen:"))
+        rr.addWidget(self.look)
         rr.addStretch(1)
         v.addLayout(rr)
         self._update_dl_hint()
@@ -712,7 +721,13 @@ class TikTokEditor(QDialog):
                 ti = QTableWidgetItem(f"{c.start:5.1f}–{c.end:5.1f} s".replace(".", ","))
                 ti.setFlags(ti.flags() & ~Qt.ItemIsEditable)
                 self.cues.setItem(r, 0, ti)
-                self.cues.setItem(r, 1, QTableWidgetItem(c.text))
+                text = QTableWidgetItem(c.text)
+                look = tiktok.LOOKS.get(c.look)
+                if look:
+                    text.setForeground(QColor(look.color))
+                    text.setBackground(QColor(look.outline or "#202020"))
+                    text.setToolTip(look.label)
+                self.cues.setItem(r, 1, text)
         finally:
             self._loading_cues = False
         has = bool(self.words)
@@ -742,7 +757,19 @@ class TikTokEditor(QDialog):
     def _cue_selected(self, row: int, *_a) -> None:
         if 0 <= row < len(getattr(self, "_cue_list", [])):
             c = self._cue_list[row]
+            self.look.setCurrentIndex(max(0, self.look.findData(c.look)))
             self.time_slider.setValue(int(((c.start + c.end) / 2) * 10))
+
+    def _look_chosen(self, _i: int = 0) -> None:
+        rows = sorted({i.row() for i in self.cues.selectedIndexes()})
+        if not rows:
+            self.status.setText("Bitte erst eine oder mehrere Zeilen in der Liste markieren.")
+            self.look.setCurrentIndex(0)
+            return
+        key = self.look.currentData()
+        self._set_words(subtitles.words_from_cues(
+            [subtitles.recolor_cue(c, key) if i in rows else c for i, c in enumerate(self._cue_list)]))
+        self.cues.clearSelection()      # sonst bleibt beim nächsten Klick unklar, was gefärbt wird
 
     def _delete_cue(self) -> None:
         rows = sorted({i.row() for i in self.cues.selectedIndexes()})
