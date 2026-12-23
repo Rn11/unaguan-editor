@@ -5,9 +5,12 @@ import json
 import os
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 from PySide6.QtGui import QImage
+
+from ..model import write_json
 
 KIND_NAMES = {
     "test": "Jetzt im Test",
@@ -77,7 +80,11 @@ def state_dir() -> Path:
         p = Path.home() / "Library" / "Application Support" / "DiscoWars"
     else:
         p = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "DiscoWars"
-    p.mkdir(parents=True, exist_ok=True)
+    try:
+        p.mkdir(parents=True, exist_ok=True)
+    except OSError:                  # Profil nicht erreichbar (Netzlaufwerk weg, Rechte): trotzdem starten
+        p = Path(tempfile.gettempdir()) / "DiscoWars"
+        p.mkdir(parents=True, exist_ok=True)
     return p
 
 
@@ -98,8 +105,7 @@ def load_recent() -> list[str]:
 
 def save_recent(paths: list[str]) -> None:
     try:
-        (state_dir() / "zuletzt.json").write_text(json.dumps(paths[:10], ensure_ascii=False, indent=1),
-                                                  encoding="utf-8")
+        write_json(state_dir() / "zuletzt.json", paths[:10], indent=1)
     except OSError:
         pass
 

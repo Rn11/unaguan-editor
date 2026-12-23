@@ -63,6 +63,8 @@ class Transport(QObject):
             self._player.durationChanged.connect(self._on_player_duration)
             self._player.playbackStateChanged.connect(self._on_player_state)
             self._player.errorOccurred.connect(lambda _e, msg: self.videoError.emit(msg or "Video-Fehler"))
+        if path != self._video:
+            self._video_duration = 0.0      # nicht die Länge des vorigen Videos, falls dieses nicht lesbar ist
         self._video = path
         self._player.setSource(QUrl.fromLocalFile(path))
         self._player.pause()   # erstes Bild laden

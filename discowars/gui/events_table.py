@@ -159,6 +159,8 @@ class EventTableModel(QAbstractTableModel):
             elif c == C_NR:
                 n = int(value)
                 n = None if n <= 0 else n
+                if n is not None and n > MAX_PRODUCT:
+                    raise ValueError(f"Produktnummer ist zu groß (höchstens {MAX_PRODUCT})")
                 if n == e.product:
                     return False
                 self._modify("Nummer ändern", lambda: setattr(e, "product", n))
@@ -169,6 +171,8 @@ class EventTableModel(QAbstractTableModel):
                 self._modify("Person ändern", lambda: setattr(e, "person", k))
             elif c == C_POINTS:
                 v = float(value)
+                if not v <= 10:              # auch „nan“: ließe sich speichern, aber nie wieder öffnen
+                    raise ValueError("Punkte müssen zwischen 0 und 10 liegen")
                 pts = None if v < 0 else (int(v) if v.is_integer() else v)
                 if pts == e.points:
                     return False
