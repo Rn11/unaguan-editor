@@ -75,6 +75,9 @@ def test_click_on_mark_seeks_there(player, qtbot):
 
 
 def test_colors_visible(player, win):  # noqa: F811
+    # breite Schrift (Windows ohne Systemschriften) schiebt den Text sonst aus dem schmalen Fenster
+    player.clip_list.setMinimumWidth(900)
+    win.clip_table.setColumnWidth(7, 700)
     for kind in (hints.KUERZEN, hints.ZEIT, hints.TEIL):
         assert has_color(player.timeline, hint_marks.COLORS[kind]), kind
         assert has_color(player.clip_list, hint_marks.COLORS[kind]), kind
