@@ -27,6 +27,7 @@ SETTINGS_FILE = "settings.json"
 LOG_FILE = "cs2clipper.log"
 CRASH_FILE = "absturz.log"      # Stapelspuren bei harten Abstürzen (schreibt faulthandler)
 MAX_LOG_BYTES = 1_000_000
+_settings_lock = threading.RLock()
 
 
 def state_dir() -> Path:
@@ -45,17 +46,27 @@ def _load(name: str, tries: int = 6) -> dict[str, Any]:
     p = state_dir() / name
     for i in range(tries):
         try:
-            data = json.loads(p.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else {}
+            raw = p.read_bytes()
+            break
         except FileNotFoundError:
             return {}
         except PermissionError:
             if i == tries - 1:
                 raise
             time.sleep(0.05)
-        except (ValueError, RecursionError) as e:
-            log.warning("Zustandsdatei %s ist beschädigt, wird ignoriert: %s", p, e)
-            return {}
+    try:
+        data = json.loads(raw.decode("utf-8-sig"))
+        if isinstance(data, dict):
+            return data
+        reason: object = "kein JSON-Objekt"
+    except (ValueError, RecursionError) as e:
+        reason = e
+    log.warning("Zustandsdatei %s ist beschädigt, wird ignoriert: %s", p, reason)
+    if raw.strip():         # beim nächsten Speichern wäre der Inhalt sonst endgültig weg
+        try:
+            p.with_name(p.name + ".kaputt").write_bytes(raw)
+        except OSError:
+            pass
     return {}
 
 
@@ -86,13 +97,14 @@ def get_setting(key: str, default: Any = None) -> Any:
 
 
 def set_setting(key: str, value: Any) -> bool:
-    try:
-        data = _load(SETTINGS_FILE)
-    except OSError as e:        # gerade gesperrt: nicht überschreiben, sonst wären alle anderen Einstellungen weg
-        log.warning("Einstellung %s nicht gespeichert: %s", key, e)
-        return False
-    data[key] = value
-    return write_json(SETTINGS_FILE, data)
+    with _settings_lock:
+        try:
+            data = _load(SETTINGS_FILE)
+        except OSError as e:    # gerade gesperrt: nicht überschreiben, sonst wären alle anderen Einstellungen weg
+            log.warning("Einstellung %s nicht gespeichert: %s", key, e)
+            return False
+        data[key] = value
+        return write_json(SETTINGS_FILE, data)
 
 
 def setup_logging() -> Path | None:

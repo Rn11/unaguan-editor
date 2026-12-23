@@ -3,9 +3,9 @@
 Jeder Abschnitt `## <Version>` wird Release-Notiz und (gekürzt) Discord-Nachricht. Erster Satz
 jedes Punkts: was neu ist und kurz, wie es geht.
 
-## Unveröffentlicht
+## 0.6.0
 
-Stabiler bei langen Sitzungen, beim Export und beim Speichern, dazu deutlich schneller.
+Stabiler bei langen Sitzungen, beim Export, beim Speichern und beim Aktualisieren, dazu deutlich schneller.
 
 - **Export deutlich schneller:** Overlay-Paket und Kontrollvideo entstehen je nach Stil etwa 1,4- bis 3-mal so schnell, am meisten beim Kassenbon und bei der Kreidetafel. Bilder und Dateien sind dabei genau dieselben wie vorher.
 - **Flüssigere Vorschau:** Die Kreidetafel ist beim Abspielen und Bearbeiten etwa 4-mal so schnell gezeichnet, die übrigen Stile meist 2- bis 3-mal. Das hilft besonders bei vielen Produkten.
@@ -18,6 +18,12 @@ Stabiler bei langen Sitzungen, beim Export und beim Speichern, dazu deutlich sch
 - **Fehlerprotokoll:** Bei einem unerwarteten Fehler sichert der Editor den Stand und schreibt Einzelheiten in `fehler.log` im Ordner `%APPDATA%\DiscoWars`.
 - **Startet auch ohne Profilordner:** Ist der Ordner für Einstellungen nicht erreichbar, startet der Editor trotzdem.
 - **Weitere Korrekturen:** Fehler in der Fortschrittsanzeige am Ende eines Exports behoben. Eine beschädigte Sicherung verdrängt keine ältere, lesbare mehr. Sehr lange Lücken in KI-Antworten und Transkripten frieren das Fenster nicht mehr ein.
+- **Update hält schlechtes Internet aus:** Reißt die Verbindung beim Herunterladen ab, lädt der Editor an derselben Stelle weiter, statt von vorn zu beginnen. Ohne Internet, bei voller Festplatte oder wenn GitHub gestört ist, steht im Fenster jetzt auf Deutsch, was los ist.
+- **Ein misslungenes Update macht nichts mehr kaputt:** Ist beim Aktualisieren eine Datei gesperrt oder das Setup bricht ab, bleibt die bisherige Version vollständig erhalten. Vorher konnten alte und neue Dateien gemischt liegen bleiben.
+- **Noch offene Fenster:** Läuft der Editor ein zweites Mal, sagt das Update das vor dem Herunterladen. Beendet sich das Programm nicht, wird nichts ersetzt und kein zweites gestartet.
+- **Aufgeräumte Installation:** Beim Aktualisieren verschwinden veraltete Programmdateien, und nach dem Deinstallieren bleibt kein Rest im Programmordner.
+- **Einstellungen gehen nicht mehr verloren:** Ist die Einstellungsdatei kurz gesperrt, etwa vom Virenscanner, wird sie nicht mehr mit leeren Werten überschrieben. Eine beschädigte Datei bleibt als Kopie mit der Endung `.kaputt` erhalten.
+- **Update während der Arbeit:** Nach dem Speichern wird erst direkt vor dem Neustart gefragt. Änderungen, die während des Herunterladens entstanden sind, gingen vorher verloren.
 
 ## 0.5.0
 

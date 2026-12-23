@@ -1562,6 +1562,7 @@ class MainWindow(QMainWindow):
         self.update_dialog = None
         self.update_kind = updates.install_kind()
         self._launch_update = updates.launch
+        self._update_runners: list = []
         if update_check.enabled():
             self.check_updates(manual=False)
         QTimer.singleShot(0, self._report_previous_update)
@@ -1587,7 +1588,8 @@ class MainWindow(QMainWindow):
 
     def _update_result(self, info, manual: bool, error: str) -> None:
         from .. import updates
-        self.update_info = info
+        if info or not error:       # ohne Netz bleibt ein schon gefundenes Update anklickbar
+            self.update_info = info
         if info:
             if updates.can_self_update(info, self.update_kind if self.update_kind != "source" else None):
                 action = '<a href="#install">Jetzt aktualisieren</a>'
@@ -1611,21 +1613,33 @@ class MainWindow(QMainWindow):
         else:
             QDesktopServices.openUrl(QUrl(href))
 
+    def _runners_may_stop(self) -> bool:
+        """Laufende Exporte fürs Update abbrechen? Fragt je Export nur einmal."""
+        if any(r not in self._update_runners for r in self._runners) and QMessageBox.question(
+                self, "Update", "Ein Export/eine Transkription läuft noch. Abbrechen und jetzt aktualisieren?") \
+                != QMessageBox.StandardButton.Yes:
+            return False
+        self._update_runners = list(self._runners)
+        return True
+
     def install_update(self) -> None:
         """Ein Klick: herunterladen, Prüfsumme prüfen, App schließen, installieren, neu starten."""
         from PySide6.QtWidgets import QProgressDialog
         info = self.update_info
-        if info is None or self.update_installer.running:
+        if info is None:
             return
-        if self._runners and QMessageBox.question(
-                self, "Update", "Ein Export/eine Transkription läuft noch. Abbrechen und jetzt aktualisieren?") \
-                != QMessageBox.StandardButton.Yes:
+        if self.update_installer.running:
+            if self.update_dialog is not None and self.update_dialog.wasCanceled():
+                self.statusBar().showMessage("Das vorige Update wird noch abgebrochen, gleich noch einmal klicken.", 8000)
             return
-        if not self.maybe_save():
+        self._update_runners = []
+        if not self._runners_may_stop():
             return
         dlg = QProgressDialog(f"Lade Version {info.version} herunter …", "Abbrechen", 0, 0, self)
         dlg.setWindowTitle("Update")
         dlg.setMinimumDuration(0)
+        dlg.setAutoReset(False)         # bleibt nach dem Download offen, bis alles ausgepackt ist
+        dlg.setAutoClose(False)
         dlg.canceled.connect(self.update_installer.cancel)
         self.update_dialog = dlg
         if self.update_kind == "setup":
@@ -1643,6 +1657,8 @@ class MainWindow(QMainWindow):
         extra = "\nZum Installieren fragt Windows danach nach Administratorrechten." \
             if self.update_kind == "setup" else ""
         dlg.setLabelText(f"Lade Update herunter … {done / 1e6:.0f} von {total / 1e6:.0f} MB{extra}")
+        if done >= total:
+            dlg.setLabelText("Update wird geprüft und vorbereitet …" + extra)
 
     def _update_prepared(self, prepared, error: str) -> None:
         from .. import updates
@@ -1657,23 +1673,30 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Update", f"{error}\n\nDu kannst das Update auch von Hand laden: "
                                 f"{self.update_info.page if self.update_info else updates.RELEASES_PAGE}")
             return
+        # Erst jetzt nach dem Speichern fragen: Während des Downloads kann weitergearbeitet worden sein
+        if not self._runners_may_stop() or not self.maybe_save():
+            updates.discard(prepared)
+            self.statusBar().showMessage("Update abgebrochen.", 5000)
+            return
         try:
             self._launch_update(prepared)
         except (updates.UpdateError, OSError) as e:
+            updates.discard(prepared)
             QMessageBox.warning(self, "Update", f"Update konnte nicht gestartet werden:\n{e}")
             return
         self.statusBar().showMessage("Update wird installiert, der Editor startet gleich neu …")
-        self.dirty = False        # schon gespeichert oder bewusst verworfen
+        self._closing_for_update = True     # Speichern und Exporte sind schon geklärt
         self.close()
 
     def closeEvent(self, ev):
+        updating = getattr(self, "_closing_for_update", False)
         if self._runners:
-            r = QMessageBox.question(self, "Beenden", "Ein Export/eine Transkription läuft noch. Abbrechen und "
-                                     "beenden?")
-            if r != QMessageBox.StandardButton.Yes:
+            if not updating and QMessageBox.question(
+                    self, "Beenden", "Ein Export/eine Transkription läuft noch. Abbrechen und beenden?") \
+                    != QMessageBox.StandardButton.Yes:
                 ev.ignore()
                 return
-        if not self.maybe_save():
+        if not updating and not self.maybe_save():
             ev.ignore()
             return
         for rn in list(self._runners):

@@ -9,6 +9,7 @@
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
+#define ExeName "CS2Clipper.exe"
 #define AppIdStr "6C1E2F3A-8E2B-4C55-9B0D-2F4C1A7D5E91"
 
 [Setup]
@@ -49,6 +50,8 @@ Name: "{autodesktop}\CS2 Clipper"; Filename: "{app}\CS2Clipper.exe"; Tasks: desk
 [Run]
 Filename: "{app}\CS2Clipper.exe"; Description: "{cm:LaunchProgram,CS2 Clipper}"; Flags: nowait postinstall skipifsilent
 
+#include "sicherer-austausch.iss"
+
 [Code]
 const
   UninstKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{{#AppIdStr}}_is1';
@@ -80,8 +83,13 @@ begin
     else
       Log('Deinstallation nicht gestartet: ' + SysErrorMessage(Code));
   end;
-  // Reste (z. B. selftest.log) und verwaister Eintrag
-  if DirExists(Dir) and not FileExists(AddBackslash(Dir) + 'CS2Clipper.exe') then DelTree(Dir, True, True, True);
+  // Reste und verwaister Eintrag. Den Ordner nur löschen, wenn er leer ist: Der Nutzer kann dort
+  // eigene Dateien (Videos, Clips) abgelegt haben.
+  if (Dir <> '') and DirExists(Dir) and not FileExists(AddBackslash(Dir) + 'CS2Clipper.exe') then
+  begin
+    DeleteFile(AddBackslash(Dir) + 'selftest.log');
+    RemoveDir(Dir);
+  end;
   RegDeleteKeyIncludingSubkeys(HKCU, UninstKey);
 end;
 

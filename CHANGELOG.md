@@ -13,7 +13,7 @@ lang, bleibt von jedem Punkt nur der erste Satz übrig.
 Noch nicht veröffentlichte Änderungen sammeln sich unter `## Unveröffentlicht` (CI ignoriert diesen
 Abschnitt). Beim Erhöhen der Version wird die Überschrift durch die Versionsnummer ersetzt.
 
-## Unveröffentlicht
+## 0.13.1
 
 **Geändert**
 - **KOBE sieht jetzt aus wie in den Folgen:** Erst „KO“, dann „BE“, jeweils fast bildfüllend in Gelb mit lila Umriss.
@@ -37,9 +37,15 @@ Abschnitt). Beim Erhöhen der Version wird die Überschrift durch die Versionsnu
 - **Weniger Speicherverbrauch bei langem Bearbeiten:** Rückgängig merkt sich nur noch die geänderten Zeilen. Bei sehr
   großen Notizdateien waren es vorher knapp 2 MB je Änderung.
 - **Beschädigte Einstellungsdateien verhindern den Start nicht mehr**, und eine kurz gesperrte Datei löscht keine
-  Einstellungen mehr.
+  Einstellungen mehr. Eine beschädigte Datei bleibt als Kopie mit der Endung `.kaputt` erhalten.
 - **Unerwartete Fehler stehen jetzt im Protokoll:** Die App meldet sie unten in der Statuszeile und läuft weiter. Das
   Protokoll öffnest du über **Hilfe → Protokoll-Ordner öffnen**.
+- **Update hält schlechtes Internet aus:** Reißt die Verbindung beim Herunterladen ab, lädt CS2 Clipper an derselben Stelle weiter, statt von vorn zu beginnen. Ohne Internet, bei voller Festplatte oder wenn GitHub gestört ist, steht im Fenster jetzt auf Deutsch, was los ist.
+- **Ein misslungenes Update macht nichts mehr kaputt:** Ist beim Aktualisieren eine Datei gesperrt oder das Setup bricht ab, bleibt die bisherige Version vollständig erhalten. Vorher konnten alte und neue Dateien gemischt liegen bleiben.
+- **Noch offene Fenster:** Läuft CS2 Clipper ein zweites Mal, sagt das Update das vor dem Herunterladen. Beendet sich das Programm nicht, wird nichts ersetzt und kein zweites gestartet.
+- **Aufgeräumte Installation:** Beim Aktualisieren verschwinden veraltete Programmdateien, und nach dem Deinstallieren bleibt kein Rest im Programmordner.
+- **Eigene Dateien im alten Programmordner sind sicher:** Beim Umzug von einer Installation bis Version 0.7 löscht das Setup nur noch das Programm selbst, nicht mehr Videos oder Clips, die im selben Ordner liegen.
+- **Update während der Arbeit:** Wurde während des Herunterladens ein Schnitt gestartet, fragt der CS2 Clipper vor dem Neustart nach, statt ihn abzubrechen.
 
 ## 0.13.0
 

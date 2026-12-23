@@ -300,15 +300,15 @@ def test_garbage_in_state_files_never_stops_the_start(qtbot, name, warnings):
 
 def test_settings_survive_a_locked_file(monkeypatch):
     state.set_setting("a", 1)
-    real = Path.read_text
+    real = Path.read_bytes
 
     def locked(self, *a, **k):
         if self.name == state.SETTINGS_FILE:
             raise PermissionError(13, "gesperrt")
         return real(self, *a, **k)
-    monkeypatch.setattr(Path, "read_text", locked)
+    monkeypatch.setattr(Path, "read_bytes", locked)
     assert state.set_setting("b", 2) is False           # nicht mit {"b": 2} alles andere löschen
-    monkeypatch.setattr(Path, "read_text", real)
+    monkeypatch.setattr(Path, "read_bytes", real)
     assert state.get_setting("a") == 1
 
 

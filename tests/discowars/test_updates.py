@@ -51,7 +51,7 @@ def test_helper_script_targets_discowars(tmp_path):
     assert "DiscoWars.exe" in s and "CS2Clipper" not in s
     assert "B3D5F0A2-6E41-4B7C-9A2E-8D1C5F7E3A64" in s and "-Verb RunAs" in s
     q = U.Prepared("portable", "0.3.0", tmp_path, tmp_path / "neu", tmp_path / "w")
-    assert "Copy-Item" in U.helper_script(q, 1, tmp_path / "update.log")
+    assert "[IO.Directory]::Move" in U.helper_script(q, 1, tmp_path / "update.log")
 
 
 def test_installer_has_matching_ids():

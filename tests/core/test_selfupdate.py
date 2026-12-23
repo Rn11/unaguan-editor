@@ -164,7 +164,7 @@ def test_launch_portable_writes_pending_and_script(tmp_path):
     cmd, kw = calls[0]
     assert cmd[0] == "powershell.exe" and "-NoProfile" in cmd
     script = decode(cmd)
-    assert "Wait-Process -Id 4242" in script and "Copy-Item" in script
+    assert "Get-Process -Id 4242" in script and "[IO.Directory]::Move" in script
     assert "'" + str(app).replace("'", "''") + "'" in script   # Anführungszeichen sicher maskiert
     assert state.get_setting(selfupdate.PENDING_KEY)["version"] == "9.9.9"
 

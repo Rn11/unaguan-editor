@@ -137,3 +137,24 @@ def test_failed_update_reported_on_next_start(qtbot, monkeypatch):
     assert warned and "nicht installiert" in warned[0]
     make(qtbot, monkeypatch)
     assert len(warned) == 1
+
+
+def test_offline_recheck_keeps_found_update_clickable(qtbot, monkeypatch):
+    w = make(qtbot, monkeypatch)
+    w._update_result(_info(), False, "")
+    w._update_result(None, False, "Keine Internetverbindung")
+    assert w.update_info is not None and w.update_info.version == "9.9.9"
+
+
+def test_cut_started_during_download_is_not_killed_silently(qtbot, monkeypatch, tmp_path):
+    asked = []
+    w = make(qtbot, monkeypatch)
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: asked.append(a[2]) or QMessageBox.No)
+    w.show()
+    w._launch_update = lambda p: pytest.fail("darf nicht starten")
+    work = tmp_path / "arbeit"
+    work.mkdir()
+    w.cut_worker = object()
+    w._update_prepared(selfupdate.Prepared("setup", "9.9.9", tmp_path, work / "s.exe", work), "")
+    assert asked and w.isVisible() and not work.exists()
+    w.cut_worker = None
