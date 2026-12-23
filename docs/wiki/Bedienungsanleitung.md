@@ -448,7 +448,7 @@ Versionen bis 0.7 kennen das Ein-Klick-Update noch nicht. Dort lädt der Link di
 - **Datei → Neue Sitzung (alles leeren)** fängt mit einer leeren App an.
 - **Datei → Sitzung beim Beenden merken** schaltet das Merken aus.
 
-**Wo die App Dinge speichert:** Einstellungen, die letzte Sitzung (`session.json`), die Liste der bekannten Clips und ein Protokoll (`cs2clipper.log`) liegen in `%APPDATA%\CS2Clipper` (in die Adresszeile des Explorers eingeben). Löschst du den Ordner, fängt die App wie beim ersten Start an. Deine Notizen und Videos sind davon nicht betroffen.
+**Wo die App Dinge speichert:** Einstellungen, die letzte Sitzung (`session.json`), die Liste der bekannten Clips und ein Protokoll (`cs2clipper.log`) liegen in `%APPDATA%\CS2Clipper` (am schnellsten über **Hilfe → Protokoll-Ordner öffnen**). Die Sitzung wird auch während der Arbeit alle 30 Sekunden gesichert. Meldet die App unten einen unerwarteten Fehler, stehen die Einzelheiten im Protokoll. Löschst du den Ordner, fängt die App wie beim ersten Start an. Deine Notizen und Videos sind davon nicht betroffen.
 
 ---
 

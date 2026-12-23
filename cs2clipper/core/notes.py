@@ -15,6 +15,7 @@ Der Parser verschluckt nie still Fehler: Alles Auffällige landet als
 """
 from __future__ import annotations
 
+import hashlib
 import re
 import shutil
 from dataclasses import dataclass, field
@@ -233,6 +234,7 @@ class NotesDoc:
     trailing_newline: bool = True
     encoding: str = "utf-8"           # Kodierung der Datei, beim Speichern beibehalten
     mtime_ns: int | None = None       # Änderungszeit beim Einlesen (Schutz vor Überschreiben)
+    digest: bytes | None = None       # Prüfsumme des eingelesenen Dateiinhalts (dito)
 
     @property
     def is_file(self) -> bool:
@@ -768,14 +770,29 @@ def parse_file(path: str | Path) -> NotesDoc:
     doc.bom = bom
     doc.encoding = enc
     doc.mtime_ns = st.st_mtime_ns
+    doc.digest = _digest(data)
     return doc
+
+
+def _digest(data: bytes) -> bytes:
+    return hashlib.blake2b(data, digest_size=16).digest()
+
+
+def _changed_on_disk(doc: NotesDoc, p: Path) -> bool:
+    """Steht in der Datei etwas anderes als beim Einlesen?
+
+    Eine neue Änderungszeit allein zählt nicht: Nextcloud & Co. oder „Speichern“ ohne Änderung
+    setzen nur den Zeitstempel neu, dann darf die App weiter schreiben."""
+    if doc.mtime_ns is None or p.stat().st_mtime_ns == doc.mtime_ns:
+        return False
+    return doc.digest is None or _digest(p.read_bytes()) != doc.digest
 
 
 def reparse(doc: NotesDoc, lines: list[str]) -> NotesDoc:
     """Liest geänderte Zeilen neu ein und behält die Dateieigenschaften
     (BOM, Zeilenende, Kodierung, Änderungszeit für den Schutz vor Überschreiben)."""
     nd = parse_text("".join(ln + "\n" for ln in lines), doc.source)  # auch leere Zeilen am Ende behalten
-    for attr in ("bom", "newline", "trailing_newline", "encoding", "mtime_ns"):
+    for attr in ("bom", "newline", "trailing_newline", "encoding", "mtime_ns", "digest"):
         setattr(nd, attr, getattr(doc, attr))
     return nd
 
@@ -877,10 +894,12 @@ def save_lines_with_backup(doc: NotesDoc, lines: list[str], backup: bool = True)
         raise ValueError("Freitext kann nicht gespeichert werden")
     p = Path(doc.source)
     try:
-        if doc.mtime_ns is not None and p.stat().st_mtime_ns != doc.mtime_ns:
+        if _changed_on_disk(doc, p):
             raise NotesFileError(f"{p.name} wurde seit dem Einlesen von einem anderen Programm geändert. "
                                  "Bitte neu einlesen, damit nichts überschrieben wird.")
-    except FileNotFoundError as e:
+    except NotesFileError:
+        raise
+    except OSError as e:
         raise NotesFileError(describe_os_error(e, p)) from e
     backup_path = _make_backup(p) if backup else None
     text = doc.newline.join(lines) + (doc.newline if doc.trailing_newline and lines else "")
@@ -900,6 +919,7 @@ def save_lines_with_backup(doc: NotesDoc, lines: list[str], backup: bool = True)
         raise NotesFileError(describe_os_error(e, p)) from e
     doc.encoding = enc
     doc.mtime_ns = p.stat().st_mtime_ns
+    doc.digest = _digest(data)
     return backup_path
 
 
