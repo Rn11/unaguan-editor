@@ -12,7 +12,7 @@ import threading
 from dataclasses import replace
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, QObject, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QCoreApplication, QItemSelectionModel, QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QPixmap, QRawFont
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGroupBox,
@@ -414,6 +414,24 @@ class TikTokEditor(QDialog):
         self.clear_subs.clicked.connect(self._clear_words)
         rr.addWidget(self.del_cue)
         rr.addWidget(self.clear_subs)
+        self.look = QComboBox()
+        self.look.addItem("wie im Stil", "")
+        for key, lk in tiktok.LOOKS.items():
+            self.look.addItem(lk.label, key)
+        self.look.setToolTip("Gibt nur den markierten Zeilen eine andere Farbe, zum Beispiel für einen "
+                             "Granaten-Kill. Mehrere Zeilen mit Strg oder Shift markieren.")
+        self.look.activated.connect(self._look_chosen)
+        rr.addWidget(QLabel("Markierte Zeilen: Farbe"))
+        rr.addWidget(self.look)
+        self.line_pos = QComboBox()
+        self.line_pos.addItem("wie im Stil", "")
+        for key, (label, *_rest) in tiktok.POSITIONS.items():
+            self.line_pos.addItem(label, key)
+        self.line_pos.setToolTip("Setzt nur die markierten Zeilen an eine andere Stelle, zum Beispiel nach rechts, "
+                                 "wenn dort der Voicechat herangezoomt ist.")
+        self.line_pos.activated.connect(self._line_pos_chosen)
+        rr.addWidget(QLabel("Position:"))
+        rr.addWidget(self.line_pos)
         rr.addStretch(1)
         v.addLayout(rr)
         self._update_dl_hint()
@@ -460,6 +478,17 @@ class TikTokEditor(QDialog):
         for key, text in tiktok.MODES.items():
             self.mode.addItem(text, key)
         f.addRow("Hervorhebung:", self.mode)
+        self.size_short = QSpinBox(minimum=0, maximum=400, suffix=" px")
+        self.size_short.setSpecialValueText("wie oben")
+        self.size_short.setToolTip("Kurze Texte in der Bildmitte dürfen größer sein als lange Untertitel")
+        self.fit = QCheckBox("Text füllt die ganze Breite")
+        szr = QHBoxLayout()
+        szr.addWidget(self.size_short)
+        szr.addWidget(self.fit)
+        szr.addStretch(1)
+        f.addRow("Kurz und zentriert:", szr)
+        self.max_lines = QSpinBox(minimum=1, maximum=3)
+        f.addRow("Zeilen höchstens:", self.max_lines)
         self.nwords = QSpinBox(minimum=1, maximum=14, suffix=" Wörter")
         f.addRow("Pro Einblendung höchstens:", self.nwords)
         self.c_text = ColorButton("#FFFFFF", "Textfarbe")
@@ -495,26 +524,42 @@ class TikTokEditor(QDialog):
         bxr.addStretch(1)
         f.addRow("Kasten:", bxr)
         self.pos_y = _slider(5, 95, 68)
+        self.side = QComboBox()
+        self.side.addItem("mittig", "mitte")
+        self.side.addItem("rechts", "rechts")
+        quick = QHBoxLayout()
+        for key, (label, *_rest) in tiktok.POSITIONS.items():
+            b = QPushButton(label)
+            b.clicked.connect(lambda _=False, k=key: self._pos_preset(k))
+            quick.addWidget(b)
+        quick.addStretch(1)
         pr = QHBoxLayout()
+        pr.addWidget(self.side)
         pr.addWidget(QLabel("oben"))
         pr.addWidget(self.pos_y, 1)
         pr.addWidget(QLabel("unten"))
-        f.addRow("Position:", pr)
+        f.addRow("Position:", quick)
+        f.addRow("", pr)
         tip = QLabel("Tipp: Unten und rechts liegen bei TikTok Name, Beschreibung und Knöpfe. "
                      "Untertitel am besten im unteren Drittel, aber über dem untersten Viertel.")
         tip.setWordWrap(True)
         tip.setVisible(not self.quer)
         f.addRow(tip)
-        for wdg in (self.size, self.spacing, self.nwords, self.outline, self.shadow, self.box_op):
+        for wdg in (self.size, self.size_short, self.max_lines, self.spacing, self.nwords, self.outline, self.shadow, self.box_op):
             wdg.valueChanged.connect(self._style_changed)
-        for wdg in (self.font, self.mode):
+        for wdg in (self.font, self.mode, self.side):
             wdg.currentIndexChanged.connect(self._style_changed)
-        for wdg in (self.upper, self.bold, self.italic, self.box):
+        for wdg in (self.upper, self.bold, self.italic, self.box, self.fit):
             wdg.toggled.connect(self._style_changed)
         for wdg in (self.c_text, self.c_hl, self.c_outline, self.c_shadow, self.c_box):
             wdg.changed.connect(self._style_changed)
         self.pos_y.valueChanged.connect(self._style_changed)
         return w
+
+    def _pos_preset(self, key: str) -> None:
+        side, y = tiktok.position(key, self.fmt)
+        self.side.setCurrentIndex(self.side.findData(side))
+        self.pos_y.setValue(round(y * 100))
 
     def _fill_fonts(self) -> None:
         self.font.clear()
@@ -585,6 +630,10 @@ class TikTokEditor(QDialog):
             self.bold.setChecked(st.bold)
             self.italic.setChecked(st.italic)
             self.spacing.setValue(int(round(st.spacing)))
+            self.size_short.setValue(st.size_short)
+            self.max_lines.setValue(st.max_lines)
+            self.fit.setChecked(st.fit)
+            self.side.setCurrentIndex(max(0, self.side.findData(st.side)))
             self.size.setValue(st.size)
             self.upper.setChecked(st.uppercase)
             self.mode.setCurrentIndex(max(0, self.mode.findData(st.mode)))
@@ -612,7 +661,8 @@ class TikTokEditor(QDialog):
             box=self.box.isChecked(), box_color=self.c_box.color, box_opacity=self.box_op.value() / 100,
             mode=self.mode.currentData(), words=self.nwords.value(), pos_y=self.pos_y.value() / 100,
             enabled=self.subs_on.isChecked(), bold=self.bold.isChecked(), italic=self.italic.isChecked(),
-            spacing=float(self.spacing.value()))
+            spacing=float(self.spacing.value()), side=self.side.currentData(), fit=self.fit.isChecked(),
+            size_short=self.size_short.value(), max_lines=self.max_lines.value())
         return tiktok.TikTokSettings(fr, st, self.preset.currentText(), self.fmt)
 
     def _preset_chosen(self, _i: int = 0) -> None:
@@ -712,7 +762,17 @@ class TikTokEditor(QDialog):
                 ti = QTableWidgetItem(f"{c.start:5.1f}–{c.end:5.1f} s".replace(".", ","))
                 ti.setFlags(ti.flags() & ~Qt.ItemIsEditable)
                 self.cues.setItem(r, 0, ti)
-                self.cues.setItem(r, 1, QTableWidgetItem(c.text))
+                text = QTableWidgetItem(c.text)
+                look = tiktok.LOOKS.get(c.look)
+                if look:
+                    text.setForeground(QColor(look.color))
+                    text.setBackground(QColor(look.outline or "#202020"))
+                tips = ([look.label] if look else []) + (
+                    [tiktok.POSITIONS[c.pos][0]] if c.pos in tiktok.POSITIONS else [])
+                text.setToolTip(", ".join(tips))
+                if c.pos in tiktok.POSITIONS:
+                    ti.setText(ti.text() + f"  [{tiktok.POSITIONS[c.pos][0].split(' (')[0]}]")
+                self.cues.setItem(r, 1, text)
         finally:
             self._loading_cues = False
         has = bool(self.words)
@@ -742,7 +802,32 @@ class TikTokEditor(QDialog):
     def _cue_selected(self, row: int, *_a) -> None:
         if 0 <= row < len(getattr(self, "_cue_list", [])):
             c = self._cue_list[row]
+            self.look.setCurrentIndex(max(0, self.look.findData(c.look)))
+            self.line_pos.setCurrentIndex(max(0, self.line_pos.findData(c.pos)))
             self.time_slider.setValue(int(((c.start + c.end) / 2) * 10))
+
+    def _look_chosen(self, _i: int = 0) -> None:
+        self._restyle_lines(look=self.look.currentData())
+
+    def _line_pos_chosen(self, _i: int = 0) -> None:
+        self._restyle_lines(pos=self.line_pos.currentData())
+
+    def _restyle_lines(self, look: str | None = None, pos: str | None = None) -> None:
+        rows = sorted({i.row() for i in self.cues.selectedIndexes()})
+        if not rows:
+            self.status.setText("Bitte erst eine oder mehrere Zeilen in der Liste markieren.")
+            self.look.setCurrentIndex(0)
+            self.line_pos.setCurrentIndex(0)
+            return
+        starts = {self._cue_list[r].start for r in rows}
+        self._set_words(subtitles.words_from_cues(
+            [subtitles.restyle_cue(c, look, pos) if i in rows else c for i, c in enumerate(self._cue_list)]))
+        # Markierung behalten: oft wird gleich danach auch die Position (oder Farbe) gesetzt
+        self.cues.clearSelection()
+        flags = QItemSelectionModel.Select | QItemSelectionModel.Rows
+        for i, c in enumerate(self._cue_list):
+            if c.start in starts:
+                self.cues.selectionModel().select(self.cues.model().index(i, 0), flags)
 
     def _delete_cue(self) -> None:
         rows = sorted({i.row() for i in self.cues.selectedIndexes()})

@@ -13,6 +13,26 @@ lang, bleibt von jedem Punkt nur der erste Satz übrig.
 Noch nicht veröffentlichte Änderungen sammeln sich unter `## Unveröffentlicht` (CI ignoriert diesen
 Abschnitt). Beim Erhöhen der Version wird die Überschrift durch die Versionsnummer ersetzt.
 
+## Unveröffentlicht
+
+**Neu**
+- **Neue Untertitel-Vorlage „CS2 Standard“ im Querformat:** Verdana, weiß mit schwarzem Umriss, kurze Texte in der
+  Bildmitte doppelt so groß, lange Texte mit Zeilenumbruch. Sie ist jetzt die Voreinstellung. Wer schon einen Stil
+  eingestellt hat, wählt sie im Reiter **Stil** unter **Vorlage**.
+- **KOBE füllt jetzt groß die Bildmitte:** Verdana in Gelb mit violettem Umriss, die Größe passt sich dem Text an.
+  Für eine einzelne Zeile markieren und als Farbe **KOBE** wählen, für den ganzen Clip die Vorlage nehmen.
+- **Position der Untertitel per Klick:** Zentriert, unten zentriert oder rechts (für Voicechat), im Reiter **Stil** für
+  alle Zeilen oder im Reiter **Untertitel** nur für die markierten.
+
+## 0.12.0
+
+**Neu**
+- **Einzelne Untertitel-Zeilen färben:** Im Reiter Untertitel Zeilen markieren und unten bei **Farbe der markierten
+  Zeilen** auswählen. Zur Wahl stehen Weiß, Gelb/Lila (Kobe), Rot (Fail, Tod), Gold (Ace, Clutch), Hellblau
+  (Mitspieler) und Grün (Geld, Eco). Schrift und Größe bleiben dabei gleich.
+- **Neue Vorlage „Kobe (Gelb/Lila)“ für ganze Clips:** Im Untertitel- und im TikTok-Editor im Reiter **Stil** unter
+  **Vorlage** auswählen.
+
 ## 0.11.0
 
 **Neu**
