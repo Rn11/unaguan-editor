@@ -24,6 +24,7 @@ import re
 import threading
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, replace
+from functools import lru_cache
 from pathlib import Path
 
 from . import state, zoom_detect
@@ -150,19 +151,27 @@ _AFTER_RE = re.compile(r"[\s\-_:=(]*" + _SECONDS, re.I)
 _BEFORE_RE = re.compile(r"(?<![\w:.,])" + _SECONDS + r"[\s\-_:]*$", re.I)
 
 
+@lru_cache(maxsize=512)
 def _word_re(word: str) -> re.Pattern:
     body = r"[\s\-_]*".join(re.escape(p) for p in re.split(r"[\s\-_]+", word) if p)
     # „voice chat“ ist kein Text im Bild
     return re.compile(rf"(?<!voice)(?<!voice[\s\-_])(?<!\w){body}(?!\w)", re.I)
 
 
+@lru_cache(maxsize=512)
+def _keyword_res(keywords: str) -> tuple[re.Pattern, ...]:
+    words = (re.sub(r"\s+", " ", k).strip() for k in keywords.split(","))
+    return tuple(_word_re(w) for w in words if w)
+
+
 def find_zooms(comment: str, areas: Iterable[Area]) -> list[tuple[Area, float | None]]:
     """Bereiche, deren Stichwort (als ganzes Wort) im Kommentar steht, in der Reihenfolge des Textes.
     Dazu die Dauer, wenn direkt daneben eine steht („killfeed 5s“, „5s chat“)."""
-    comment = comment or ""
+    if not comment:
+        return []
     hits = []
     for a in areas:
-        found = [m.span() for w in a.words() if (m := _word_re(w).search(comment))]
+        found = [m.span() for rx in _keyword_res(a.keywords) if (m := rx.search(comment))]
         if found:
             start = min(found)[0]
             hits.append((start, max(e for s, e in found if s == start), a))

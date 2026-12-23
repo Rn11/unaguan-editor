@@ -43,6 +43,14 @@ Abschnitt). Beim Erhöhen der Version wird die Überschrift durch die Versionsnu
   Bereiche, die du selbst verschoben hast, bleiben wie sie sind. Schon geschnittene Clips mit altem Zoom sind im Tab
   Schneiden als „Zoom geändert“ markiert.
 
+**Schneller**
+- **Viele Clips schneiden geht etwa doppelt so schnell,** wenn sie verlustfrei kopiert werden, weil jetzt zwei
+  gleichzeitig laufen. Neu kodierte Clips kommen weiter nacheinander dran, sie lasten den PC schon allein aus.
+- **Das Fenster ist beim Start sofort da,** die letzte Sitzung lädt danach. Vorher blieb der Bildschirm bei langen
+  Notizdateien mehrere Sekunden leer.
+- **Clip-Zeiten im Player ändern reagiert flotter** bei langen Notizdateien, weil unveränderte Zeilen nicht noch
+  einmal ausgewertet werden. Auch Tabellen und die Liste im Tab Schneiden sind schneller fertig.
+
 **Behoben**
 - **Keine leeren Clips mehr:** Fehlt ein Abschnitt in der Aufnahme (OBS abgestürzt, Datei nur halb kopiert), meldet die
   App das jetzt als Fehler. Bisher entstand eine leere Datei, die als fertig galt. Ist nur ein Teil da, steht im

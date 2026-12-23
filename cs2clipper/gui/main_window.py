@@ -5,11 +5,11 @@ import re
 from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, QThread, QTimer, QUrl, Qt
+from PySide6.QtCore import QByteArray, QEventLoop, Qt, QThread, QTimer, QUrl
 from PySide6.QtGui import QAction, QBrush, QColor, QDesktopServices, QFont, QKeySequence, QShortcut
 from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QInputDialog,
+    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QInputDialog,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QMainWindow, QMenu, QMessageBox,
     QPlainTextEdit, QProgressBar, QProgressDialog, QPushButton, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget,
     QVBoxLayout, QWidget,
@@ -35,11 +35,22 @@ SEV_BG = {backend.FEHLER: BG_ERROR, backend.WARNUNG: BG_WARN, backend.HINWEIS: B
 # Alle Hintergründe oben sind hell. Im dunklen Windows-Design wäre die Schrift sonst weiß
 # und unlesbar, deshalb bekommt jede eingefärbte Zelle immer dunkle Schrift.
 FG_ON_TINT = QColor(25, 25, 25)
-_TINTS = (BG_ERROR, BG_WARN, BG_HINT, BG_NEW)
+_TINTS = {c.rgba() for c in (BG_ERROR, BG_WARN, BG_HINT, BG_NEW)}
 # Spalten der Clip-Tabelle (logische Reihenfolge, auf die sich der Code bezieht) und die
 # angezeigte Standard-Reihenfolge: „Quelle“ ganz hinten (Nutzerwunsch 0.6.0).
 CLIP_COLUMNS = ["Quelle", "Video", "Nr", "Start", "Ende", "Dauer", "Vielleicht", "Kommentar", "Hinweis", "Zeile", "Neu"]
 CLIP_DEFAULT_ORDER = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0]
+
+
+_brush_cache: dict[int, tuple[QBrush, QBrush | None]] = {}
+
+
+def _brushes(bg: QColor) -> tuple[QBrush, QBrush | None]:
+    """Hintergrund- und (bei Einfärbung) Schrift-Pinsel. Bei Zehntausenden Zellen ist das Anlegen spürbar."""
+    rgba = bg.rgba()
+    if rgba not in _brush_cache:
+        _brush_cache[rgba] = QBrush(bg), QBrush(FG_ON_TINT) if rgba in _TINTS else None
+    return _brush_cache[rgba]
 
 
 def _tint(it, bg: QColor | None):
@@ -47,9 +58,10 @@ def _tint(it, bg: QColor | None):
 
     Streifen aus der Palette (``_stripe_colors``) behalten die normale Schrift des Designs."""
     if bg is not None:
-        it.setBackground(QBrush(bg))
-        if bg in _TINTS:
-            it.setForeground(QBrush(FG_ON_TINT))
+        back, text = _brushes(bg)
+        it.setBackground(back)
+        if text is not None:
+            it.setForeground(text)
     return it
 
 
@@ -549,9 +561,19 @@ class MainWindow(QMainWindow):
     def _set_clip_row(self, r: int, row: tuple) -> None:
         vals, bg, is_new, target = row
         t = self.clip_table
+        # Bei 20.000 Clips sind das über 200.000 Zellen, darum hier direkt statt über _item und _tint.
+        # Nicht QTableWidgetItem.clone(): das gibt PySide den Zellen zwei Besitzer, die App stürzt dann ab.
+        flags, role = _READ_ONLY, Qt.UserRole
+        back, text = _brushes(bg) if bg is not None else (None, None)
         for col, v in enumerate(vals):
-            it = _item(v, target if col == 0 else None)   # (Quelle, Zeile) für Bearbeiten/Player
-            _tint(it, bg)
+            it = QTableWidgetItem(v)
+            it.setFlags(flags)
+            if back is not None:
+                it.setBackground(back)
+            if text is not None:
+                it.setForeground(text)
+            if col == 0:
+                it.setData(role, target)     # (Quelle, Zeile) für Bearbeiten/Player
             if is_new and col == len(vals) - 1:
                 f = QFont(it.font())
                 f.setBold(True)
@@ -1474,26 +1496,26 @@ class MainWindow(QMainWindow):
         self._plan_stale = False
         self._zoom_timer.start()
         opts = self.cut_options()
-        exists = backend.DirCache().exists      # je Ordner einmal lesen statt jede Datei einzeln prüfen
-        plan = backend.plan_cuts(self.assignments, opts, exists)
-        everything = backend.plan_cuts(self.assignments, backend.CutOptions(**{**opts.__dict__, "overwrite": True}))
+        disk = backend.DirCache()               # je Ordner einmal lesen statt jede Datei einzeln prüfen
+        plan = backend.plan_cuts(self.assignments, opts, disk.exists)
         new_ids = {id(j.clip) for j in plan.jobs}
         files = {id(c): p for p, c in plan.existing_files}
         self._changed = changed = self.cut_times.check(plan.existing_files)
         self._zoom_changed = zoom_changed = self.cut_times.check_zooms(
             (files[id(j.clip)], j.clip, backend.zoom.signature(j.zooms))
-            for j in everything.jobs if id(j.clip) in files     # noch gesucht: erst danach vergleichen
+            for j in plan.all_jobs if id(j.clip) in files     # noch gesucht: erst danach vergleichen
             and not self.zoom_book.pending(j.group, j.clip)) if opts.zooms is not None else set()
         self._plan_skipped = plan.skipped
         rows = []
         n_done_hidden = 0
-        for job in everything.jobs:
+        for job in plan.all_jobs:
             done = id(job.clip) not in new_ids
             job.previous = files.get(id(job.clip))
             if done and id(job.clip) not in changed and id(job.clip) not in zoom_changed and self.hide_done.isChecked() and not self._cut_choice.get(self._cut_key(job), False):
                 n_done_hidden += 1
                 continue
             rows.append((job, done))
+        exports: dict[Path, list] = {}
         t = self.cut_table
         t.blockSignals(True)
         t.setUpdatesEnabled(False)
@@ -1508,7 +1530,7 @@ class MainWindow(QMainWindow):
             rezoom = id(c) in zoom_changed
             marks = (["geschnitten"] if done else []) + (["Zeiten geändert"] if was else [])
             marks += ["Zoom geändert"] if rezoom else []
-            marks += self._export_marks(job, exists)
+            marks += self._export_marks(job, disk, exports)
             tip = str(job.previous or job.output)
             if was:
                 tip += (f"\nGeschnitten mit {backend.fmt(was[0])}–{backend.fmt(was[1])}, "
@@ -1532,22 +1554,23 @@ class MainWindow(QMainWindow):
         if 0 < len(rows) <= 3000:   # bei sehr vielen Zeilen wäre das spürbar langsam
             t.resizeColumnsToContents()
         self._cut_rows = rows
-        self._existing_total = len(everything.jobs) - len(plan.jobs)
+        self._existing_total = len(plan.all_jobs) - len(plan.jobs)
         self._n_done_hidden = n_done_hidden
         self.changed_btn.setEnabled(bool(changed or zoom_changed))
         self._update_plan_label()
 
     @staticmethod
-    def _export_marks(job, exists) -> list[str]:
-        """Was es zu diesem Clip schon gibt (Discord-/TikTok-Fassung)."""
-        marks = []
-        if exists(backend.discord_output(job)):
-            marks.append("Discord")
-        if exists(tiktok_core.output_for(job.output)):
-            marks.append("TikTok")
-        if exists(tiktok_core.output_for(job.output, tiktok_core.QUER)):
-            marks.append("Untertitel")
-        return marks
+    def _export_marks(job, disk: backend.DirCache, exports: dict[Path, list]) -> list[str]:
+        """Was es zu diesem Clip schon gibt (Discord-/TikTok-Fassung). ``exports`` merkt sich je Clipordner,
+        welche Fassungen dort überhaupt vorkommen, meist keine."""
+        folder = job.output.parent
+        if folder not in exports:
+            exports[folder] = [(name, target) for name, target in (
+                ("Discord", backend.discord_output),
+                ("TikTok", lambda j: tiktok_core.output_for(j.output)),
+                ("Untertitel", lambda j: tiktok_core.output_for(j.output, tiktok_core.QUER)),
+            ) if disk.names(target(job).parent)]
+        return [name for name, target in exports[folder] if disk.exists(target(job))]
 
     def selected_jobs(self) -> list:
         """Die angehakten Clips im Tab „Schneiden“."""
@@ -1602,8 +1625,7 @@ class MainWindow(QMainWindow):
         """Nur diese Clips (Gruppe, Clip) zum Schneiden auswählen und Tab „Schneiden“ zeigen."""
         want = {id(c) for _g, c in picks}
         opts = self.cut_options()
-        everything = backend.plan_cuts(self.assignments, backend.CutOptions(**{**opts.__dict__, "overwrite": True}))
-        self._cut_choice = {self._cut_key(j): id(j.clip) in want for j in everything.jobs}
+        self._cut_choice = {self._cut_key(j): id(j.clip) in want for j in self.current_plan().all_jobs}
         self._update_plan()
         n = len(self.selected_jobs())
         self.tabs.setCurrentIndex(4)
@@ -2250,6 +2272,20 @@ class MainWindow(QMainWindow):
         if not self.remember_action.isChecked():
             return session.clear()
         return session.save(self.capture_session())
+
+    def show_and_restore(self) -> None:
+        """Fenster sofort zeigen und erst dann die letzte Sitzung laden. Bei langen Notizdateien dauert
+        das ein paar Sekunden, ohne Fenster sähe es so aus, als würde die App nicht starten."""
+        s = session.load() if self.remember_action.isChecked() else None
+        if s is None:
+            self.show()
+            return
+        if s.geometry:
+            self.restoreGeometry(QByteArray.fromBase64(s.geometry.encode("ascii")))
+        self.show()
+        self.statusBar().showMessage("Letzte Sitzung wird geladen …")
+        QApplication.processEvents(QEventLoop.ExcludeUserInputEvents)
+        self.restore_session(s)
 
     def restore_session(self, s: session.Session | None = None) -> list[str]:
         """Letzte Sitzung laden. Gibt die nicht mehr vorhandenen Dateien zurück."""

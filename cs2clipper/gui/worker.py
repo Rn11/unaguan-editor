@@ -1,6 +1,7 @@
 """Hintergrund-Arbeit (ffprobe, Schneiden), damit die Oberfläche flüssig bleibt."""
 from __future__ import annotations
 
+import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -11,6 +12,9 @@ from PySide6.QtCore import QObject, QThread, Signal
 from . import backend
 
 PROBE_THREADS = 4       # gleichzeitig geprüfte Videos
+# Gleichzeitig geschnittene Clips. Beim verlustfreien Kopieren wartet die App vor allem auf den Start von
+# ffprobe und ffmpeg. Nur zwei, damit eine Festplatte nicht ständig hin- und herspringt.
+CUT_THREADS = 2
 
 
 class ProbeWorker(QObject):
@@ -50,6 +54,7 @@ class CutWorker(QObject):
         super().__init__()
         self.jobs = list(jobs)
         self.opts = opts
+        self.threads = 1 if runner else CUT_THREADS
         self.runner = runner or (lambda job, cancel: backend.run_job(job, self.opts, cancel))
         self.label = label
         self.prepare = prepare
@@ -64,18 +69,39 @@ class CutWorker(QObject):
         t0 = time.monotonic()
         done_media = 0.0
         total_media = sum(j.duration for j in self.jobs) or 1.0
+        pool = ThreadPoolExecutor(max_workers=self.threads, thread_name_prefix="schnitt")
+        stopped = threading.Event()     # nach einem unerwarteten Fehler nichts Neues mehr anfangen
+
+        def target(job) -> str:         # ohne Endung, die kann sich beim Neukodieren noch ändern
+            return os.path.normcase(job.output.with_suffix(""))
+
+        # Zwei Aufträge für dieselbe Datei (z. B. ein Abschnitt für zwei Videos) nie gleichzeitig schreiben
+        writing = {target(job): threading.Lock() for job in self.jobs}
+
+        def cut(job):
+            with writing[target(job)]:
+                if self._cancel.is_set() or stopped.is_set():
+                    return None
+                try:
+                    return self.runner(job, self._cancel)
+                except Exception:
+                    stopped.set()
+                    raise
+
         try:
+            results = [pool.submit(cut, job) for job in self.jobs]
             for i, job in enumerate(self.jobs):
-                if self._cancel.is_set():
-                    counts["abgebrochen"] += total - i
-                    break
                 eta = ""
                 if done_media > 0:
                     rest = (time.monotonic() - t0) / done_media * (total_media - done_media)
                     eta = f"  (noch ca. {backend.fmt_eta(rest)})"
                 self.progress.emit(i, total, f"{self.label}{job.group.name}  {backend.fmt(job.clip.start)}–"
                                              f"{backend.fmt(job.clip.end)}  {job.clip.comment[:50]}{eta}")
-                status, msg = self.runner(job, self._cancel)
+                result = results[i].result()
+                if result is None:          # abgebrochen, bevor dieser Clip dran war
+                    counts["abgebrochen"] += 1
+                    continue
+                status, msg = result
                 counts[status] = counts.get(status, 0) + 1
                 done_media += job.duration
                 self.jobDone.emit(status, msg, job)
@@ -86,6 +112,7 @@ class CutWorker(QObject):
             counts["fehler"] += 1
             self.jobDone.emit("fehler", f"Unerwarteter Fehler, abgebrochen: {e}", None)
         finally:
+            pool.shutdown(wait=True, cancel_futures=True)
             self.progress.emit(total - counts["abgebrochen"], total, "fertig")
             self.finished.emit(counts)
 

@@ -152,12 +152,13 @@ class Plan:
     existing: int
     skipped: list[str]
     existing_files: list[tuple[Path, Clip]] = field(default_factory=list)   # schon geschnittene Clips
+    all_jobs: list[CutJob] = field(default_factory=list)    # ``jobs`` und die Aufträge der schon geschnittenen Clips
 
 
 def plan_cuts(assignments: list[Assignment], opts: CutOptions, exists=None) -> Plan:
     """Alle zu schneidenden Clips. Alles Ausgelassene steht mit Grund in ``skipped``."""
     exists = exists or DirCache().exists
-    jobs, skipped, existing, files = [], [], 0, []
+    jobs, all_jobs, skipped, existing, files = [], [], [], 0, []
     for a in assignments:
         if a.chosen is None:
             skipped.append(f"{a.video.name}: keine Notiz-Gruppe zugeordnet")
@@ -169,6 +170,7 @@ def plan_cuts(assignments: list[Assignment], opts: CutOptions, exists=None) -> P
             _durations[a.video] = a.info.duration
         p = cutting.plan_group(a.chosen, a.video_file, opts, exists=exists)
         jobs += p.jobs
+        all_jobs += p.all_jobs
         existing += len(p.existing)
         files += [(s.output, s.clip) for s in p.existing]
         reasons = [s for s in p.skipped if s.reason != SKIP_EXISTS]
@@ -180,7 +182,7 @@ def plan_cuts(assignments: list[Assignment], opts: CutOptions, exists=None) -> P
                 continue
             where = f"{s.group.name} Clip {s.clip.nr} (Zeile {s.clip.line})" if s.clip else s.group.name
             skipped.append(f"{where}: {s.message}")
-    return Plan(jobs, existing, skipped, files)
+    return Plan(jobs, existing, skipped, files, all_jobs)
 
 
 def run_job(job: CutJob, opts: CutOptions, cancel: threading.Event | None = None) -> tuple[str, str]:
