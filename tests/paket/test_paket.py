@@ -32,11 +32,12 @@ else:
     EXE, NAME = "DiscoWars.exe", "DiscoWars Overlay-Editor"
     STATE_VAR, SETTINGS, OFF_VAR = "DISCOWARS_STATE_DIR", "einstellungen.json", "DISCOWARS_NO_UPDATE_CHECK"
     APP_ID = "{B3D5F0A2-6E41-4B7C-9A2E-8D1C5F7E3A64}"
-NEW = Path(os.environ["PAKETTEST_DIR"])
+NEW = Path(os.environ["PAKETTEST_DIR"]).resolve()
+os.environ["PAKETTEST_DIR"] = str(NEW)       # die App startet in einem anderen Ordner
 ZIP = next(NEW.glob("*.zip"))
 SETUP = next(NEW.glob("*Setup*.exe"))
-OLD_APP = Path(os.environ["PAKETTEST_ALT_APP"])
-OLD_SETUPS = sorted(Path(os.environ["PAKETTEST_ALTE_SETUPS"]).glob("*.exe"))
+OLD_APP = Path(os.environ["PAKETTEST_ALT_APP"]).resolve()
+OLD_SETUPS = sorted(Path(os.environ["PAKETTEST_ALTE_SETUPS"]).resolve().glob("*.exe"))
 INSTALLED = Path(os.environ["ProgramFiles"]) / NAME
 SILENT = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-"]
 
@@ -56,9 +57,23 @@ def pids():
     return [int(line.split(b'","')[1]) for line in out.splitlines() if line.startswith(b'"')]
 
 
+def dialog_text(hwnd):
+    """Texte in einem einfachen Windows-Dialog, z. B. der Absturzmeldung der gepackten App."""
+    texts = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def cb(child, _):
+        buf = ctypes.create_unicode_buffer(4000)
+        ctypes.windll.user32.SendMessageW(wintypes.HWND(child), 0x000D, 4000, buf)      # WM_GETTEXT
+        texts.append(buf.value)
+        return True
+    ctypes.windll.user32.EnumChildWindows(wintypes.HWND(hwnd), cb, 0)
+    return " | ".join(x for x in texts if x)
+
+
 def windows(pid):
-    """Titel aller sichtbaren Fenster eines Prozesses."""
-    found = []
+    """Titel aller sichtbaren Fenster eines Prozesses. Eine Absturzmeldung lässt den Test scheitern."""
+    found, crashes = [], []
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     def cb(hwnd, _):
@@ -68,8 +83,11 @@ def windows(pid):
             text = ctypes.create_unicode_buffer(300)
             ctypes.windll.user32.GetWindowTextW(hwnd, text, 300)
             found.append(text.value)
+            if text.value.startswith("Unhandled exception"):
+                crashes.append(dialog_text(hwnd))
         return True
     ctypes.windll.user32.EnumWindows(cb, 0)
+    assert not crashes, f"App abgestürzt: {crashes[0]}"
     return found
 
 
@@ -150,7 +168,8 @@ def run_update(folder, tmp_path):
         p = state / "update.log"
         return p.read_text(encoding="utf-8-sig", errors="replace") if p.exists() else ""
     try:
-        wait_for(lambda: "App neu gestartet" in log() or "fehlgeschlagen" in log(), 120, "Update")
+        wait_for(lambda: [windows(p) for p in pids()] and False or "App neu gestartet" in log()
+                 or "fehlgeschlagen" in log(), 120, "Update")
         wait_for(lambda: pids() and has_window(pids()[0]), 60, "neue App zeigt kein Fenster")
         # Erst die neue App löscht den Merker, und zwar nur beim normalen Start der Oberfläche
         wait_for(lambda: not settings(tmp_path).get("pending_update"), 30, "neue App hat das Update nicht erkannt")
