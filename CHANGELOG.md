@@ -23,6 +23,13 @@ Abschnitt). Beim Erhöhen der Version wird die Überschrift durch die Versionsnu
 - **Zoom-Dauer direkt in die Notiz schreiben:** Zum Beispiel `killfeed 5s` oder `chat 2,5s`.
 - **Zoom vorher ansehen:** Im Player in der Zeile **Bild-Zoom** auf **Vorschau** klicken.
 - **Neuer Zoom-Bereich Voicechat:** `voicechat` im Kommentar zoomt auf die Anzeige, wer gerade spricht.
+- **Anmerkungen in den Timestamps farbig markiert:** „vllt kürzer“ oder „schnibbeln“ ist orange, „erst ab …“ und
+  „nur bis …“ türkis, „part 1“ und „Teil 2“ rosa. Das gilt für die Tabellen, die Clipliste und die Zeitleiste im
+  Player. Die Reihenfolge der Clips ändert sich nicht.
+- **„vllt erst ab 17:32“ direkt im Player prüfen und schneiden:** Die Stelle ist auf der Zeitleiste markiert, unter dem
+  Video stehen **▶ Ab 17:32 ansehen** und **Clip ab 17:32 beginnen**. Der zweite Knopf ändert den Start in der
+  Notizdatei, geht nur mit **Bearbeiten** (Strg+E) und lässt sich mit Strg+Z zurücknehmen. Bei „nur bis …“ geht
+  dasselbe mit dem Ende.
 - **Neue Untertitel-Vorlage „CS2 Standard“ im Querformat:** Verdana, weiß mit schwarzem Umriss, kurze Texte in der
   Bildmitte doppelt so groß, lange Texte mit Zeilenumbruch. Sie ist jetzt die Voreinstellung. Wer schon einen Stil
   eingestellt hat, wählt sie im Reiter **Stil** unter **Vorlage**.
