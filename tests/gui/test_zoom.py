@@ -6,6 +6,7 @@ from cs2clipper.core import zoom
 from cs2clipper.core.zoom import Zoom, ZoomBook
 from cs2clipper.gui import backend
 from cs2clipper.gui.zoom_areas import ZoomAreasDialog, grab_frame
+from cs2clipper.gui.zoom_preview import ZoomPreviewDialog
 from tests.gui.test_feedback_090 import checked, load, run_cut, win  # noqa: F401
 
 NOTES = """cs2_002:
@@ -28,7 +29,7 @@ def test_player_sets_start_and_duration(win, qtbot, video_dir, tmp_path):  # noq
     assert "[Zoom]" in pl.clip_list.item(0).text() and "[Zoom]" not in pl.clip_list.item(1).text()
     pl.select_row(0)
     assert pl.zoom_area.currentData() == "chat" and pl.zoom_duration.value() == 3 and pl.zoom_offset.value() == 0
-    assert pl.timeline.zooms == [(2, 5)] and not pl.btn_zoom_auto.isEnabled()
+    assert [(z.start, z.end, z.clip, z.nr) for z in pl.timeline.zooms] == [(2, 5, 0, 0)] and not pl.btn_zoom_auto.isEnabled()
     before = (tmp_path / "zoom_notizen.txt").read_text(encoding="utf-8")
 
     pl.zoom_duration.setValue(1.5)
@@ -119,10 +120,68 @@ def test_areas_dialog(win, qtbot, video_dir, monkeypatch):  # noqa: F811
     dlg.add_btn.click()
     assert dlg.current().words() == ["Punktestand"] and dlg.del_btn.isEnabled()
     dlg.duration.setValue(4.5)
+    assert dlg.detect.isChecked()
     assert win.zoom_book.areas[1] == zoom.DEFAULT_AREAS[1]           # bis „Speichern“ nichts geändert
     dlg.apply_to(win.zoom_book)
     b = ZoomBook.load()
-    assert b.duration == 4.5 and b.areas == win.zoom_book.areas and len(b.areas) == 4
+    assert b.duration == 4.5 and b.areas == win.zoom_book.areas and len(b.areas) == 5 and b.detect
     dlg.list.setCurrentRow(1)
     dlg.reset_btn.click()
     assert dlg.current() == zoom.DEFAULT_AREAS[1]
+
+
+def test_drag_zoom_on_timeline(win, qtbot, video_dir, tmp_path):  # noqa: F811
+    pl = open_player(win, qtbot, video_dir, tmp_path)
+    tl, g = pl.timeline, pl.group
+    before = [(c.start, c.end) for c in g.clips]
+    pl.select_row(1)
+    tl.zoom_to(2, 6, 1)
+
+    def drag(t0, t1, dx=0):
+        y = round(tl._zoom_rect(tl.zooms[0]).center().y())
+        a, b = QPoint(round(tl.x_for(t0)) + dx, y), QPoint(round(tl.x_for(t1)) + dx, y)
+        qtbot.mousePress(tl, Qt.LeftButton, pos=a)
+        qtbot.mouseMove(tl, b)
+        qtbot.mouseRelease(tl, Qt.LeftButton, pos=b)
+        return win.zoom_book.zooms(g, g.clips[0])[0]
+
+    z = drag(3.5, 4)                            # Mitte ziehen = verschieben, auch ohne Edit-Modus
+    assert pl.clip_list.currentRow() == 0 and abs(z.start - 2.5) < 0.15 and z.duration == 3
+    assert pl.zoom_offset.value() == round(z.start - 2, 1) and pl.btn_zoom_auto.isEnabled()
+    z = drag(4, 9)                              # nicht über das Clip-Ende hinaus
+    assert z == Zoom("chat", 3, 3)
+    z = drag(3, 4, dx=2)                        # linkes Ende = Beginn, Ende bleibt
+    assert abs(z.start - 4) < 0.15 and abs(z.start + z.duration - 6) < 0.01
+    z = drag(6, 3, dx=-2)                       # Mindestlänge
+    assert z.duration == 0.5
+    assert not tl.grab().isNull() and [(c.start, c.end) for c in g.clips] == before
+    assert ZoomBook.load().zooms(g, g.clips[0]) == [z]
+
+
+def test_start_is_searched_in_background(win, qtbot, video_dir, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(zoom.zoom_detect, "first_line", lambda *a: (True, 4.0))
+    pl = open_player(win, qtbot, video_dir, tmp_path)
+    pl.select_row(0)
+    assert pl.zoom_offset.value() == 0 and "sucht" in pl.zoom_lbl.text()
+    qtbot.waitUntil(lambda: pl.zoom_offset.value() == 1, timeout=10000)     # 3 s dauert er, der Clip endet bei 6
+    assert "sucht" not in pl.zoom_lbl.text() and not pl.btn_zoom_auto.isEnabled()
+    qtbot.waitUntil(lambda: win._zoom_search is None, timeout=5000)
+    assert ZoomBook.load().zooms(pl.group, pl.group.clips[0]) == [Zoom("chat", 3, 3)]
+
+
+def test_preview(win, qtbot, video_dir, tmp_path, monkeypatch):  # noqa: F811
+    pl = open_player(win, qtbot, video_dir, tmp_path)
+    pl.select_row(1)
+    assert not pl.btn_zoom_preview.isEnabled()
+    pl.select_row(0)
+    seen = []
+
+    def run(dlg):
+        qtbot.waitUntil(lambda: dlg.error is not None, timeout=20000)
+        seen.append((dlg.error, dlg.out.stat().st_size > 1000, dlg.info.text(), dlg.folder))
+        dlg.reject()
+
+    monkeypatch.setattr(ZoomPreviewDialog, "exec", run)
+    pl.btn_zoom_preview.click()
+    err, written, text, folder = seen[0]
+    assert err == "" and written and "Chat, 3,0 s" in text and not folder.exists()

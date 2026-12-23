@@ -7,7 +7,9 @@ Bereiche (:class:`Area`)
     Ausschnitt im Seitenverhältnis des Videos, in den das Rechteck ganz hineinpasst.
 
 Zooms je Clip (:class:`ZoomBook`)
-    Ohne eigene Einstellung ergeben sie sich aus dem Kommentar: Beginn am Clip-Start, Standarddauer.
+    Ohne eigene Einstellung ergeben sie sich aus dem Kommentar („killfeed“, „chat 5s“). Beginn ist die
+    erste neue Zeile in Killfeed oder Chat, die :mod:`.zoom_detect` im Clip findet, sonst der Clip-Start.
+    Gefundene Stellen stehen in ``zoom_beginn.json``, damit jede Aufnahme nur einmal untersucht wird.
     Was im Player geändert wird, steht in ``zooms.json`` (Zustandsordner), nicht in der Notizdatei.
     Zugeordnet wird über Videoname + Start + Ende. Ändert sich nur eins von beidem, bleibt die
     Einstellung am Clip. Der Zoom-Beginn ist eine feste Stelle der Aufnahme und wandert nicht mit.
@@ -19,20 +21,25 @@ Filter (:func:`filter_chain`)
 from __future__ import annotations
 
 import re
+import threading
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, replace
+from pathlib import Path
 
-from . import state
+from . import state, zoom_detect
 from .notes import Clip, VideoGroup, fmt, vkey
 
 ZOOM_FILE = "zooms.json"
+FOUND_FILE = "zoom_beginn.json"
 AREAS_KEY = "zoom_bereiche"
 DURATION_KEY = "zoom_dauer"
+DETECT_KEY = "zoom_beginn_suchen"
 VERSION = 1
 
 DEFAULT_DURATION = 3.0
 MIN_DURATION, MAX_DURATION = 0.5, 60.0
 RAMP = 0.35             # Sekunden zum Heran- und wieder Wegfahren (in der Dauer enthalten)
+LEAD = 0.5              # so viel vor der gefundenen Zeile beginnt der Zoom, dann ist er rechtzeitig da
 MAX_ZOOM = 6.0
 MIN_AREA = 1 / MAX_ZOOM
 
@@ -59,10 +66,13 @@ class Area:
 
 
 DEFAULT_AREAS = (
-    Area("chat", "Chat", 0.0, 0.55, 0.33, 0.30, "chat, textchat"),
+    Area("chat", "Chat", 0.0, 0.64, 0.33, 0.25, "chat, textchat"),
     Area("killfeed", "Killfeed", 0.70, 0.03, 0.30, 0.24, "killfeed, kill feed"),
-    Area("minimap", "Minimap", 0.0, 0.0, 0.17, 0.30, "minimap, mini map, radar"),
+    Area("minimap", "Minimap / Radar", 0.0, 0.0, 0.17, 0.30, "minimap, mini map, radar"),
+    Area("voicechat", "Voicechat", 0.0, 0.885, 0.25, 0.07, "voicechat, voice chat"),
 )
+# Vorgaben aus 0.11.0, die an echten Aufnahmen daneben lagen: gespeicherte Kopien davon mit umstellen
+_OLD_RECTS = {"chat": (0.0, 0.55, 0.33, 0.30)}
 
 
 @dataclass
@@ -105,6 +115,10 @@ def load_areas() -> list[Area]:
     """Eingestellte Bereiche. Fehlt ein Standardbereich (oder ist er kaputt), gilt die Vorgabe."""
     raw = state.get_setting(AREAS_KEY)
     saved = {a.key: a for a in map(_area_from_json, raw if isinstance(raw, list) else []) if a}
+    for d in DEFAULT_AREAS:
+        a = saved.get(d.key)
+        if a is not None and (a.x, a.y, a.w, a.h) == _OLD_RECTS.get(d.key):
+            a.x, a.y, a.w, a.h = d.x, d.y, d.w, d.h
     out = [saved.pop(d.key, None) or replace(d) for d in DEFAULT_AREAS]
     return out + list(saved.values())
 
@@ -121,7 +135,19 @@ def set_default_duration(seconds: float) -> bool:
     return state.set_setting(DURATION_KEY, float(seconds))
 
 
+def detect_enabled() -> bool:
+    return state.get_setting(DETECT_KEY) is not False
+
+
+def set_detect_enabled(on: bool) -> bool:
+    return state.set_setting(DETECT_KEY, bool(on))
+
+
 # --------------------------------------------------------------------------- Stichwörter
+
+_SECONDS = r"(\d{1,2}(?:[.,]\d+)?)\s*(?:sekunden|sek|sec|s)(?!\w)"
+_AFTER_RE = re.compile(r"[\s\-_:=(]*" + _SECONDS, re.I)
+_BEFORE_RE = re.compile(r"(?<![\w:.,])" + _SECONDS + r"[\s\-_:]*$", re.I)
 
 
 def _word_re(word: str) -> re.Pattern:
@@ -130,14 +156,26 @@ def _word_re(word: str) -> re.Pattern:
     return re.compile(rf"(?<!voice)(?<!voice[\s\-_])(?<!\w){body}(?!\w)", re.I)
 
 
-def find_areas(comment: str, areas: Iterable[Area]) -> list[Area]:
-    """Bereiche, deren Stichwort (als ganzes Wort) im Kommentar steht, in der Reihenfolge des Textes."""
+def find_zooms(comment: str, areas: Iterable[Area]) -> list[tuple[Area, float | None]]:
+    """Bereiche, deren Stichwort (als ganzes Wort) im Kommentar steht, in der Reihenfolge des Textes.
+    Dazu die Dauer, wenn direkt daneben eine steht („killfeed 5s“, „5s chat“)."""
+    comment = comment or ""
     hits = []
     for a in areas:
-        pos = [m.start() for w in a.words() if (m := _word_re(w).search(comment or ""))]
-        if pos:
-            hits.append((min(pos), a))
-    return [a for _p, a in sorted(hits, key=lambda h: h[0])]
+        found = [m.span() for w in a.words() if (m := _word_re(w).search(comment))]
+        if found:
+            start = min(found)[0]
+            hits.append((start, max(e for s, e in found if s == start), a))
+    hits.sort(key=lambda h: h[0])
+    out, used = [], 0
+    for start, end, a in hits:
+        m = _AFTER_RE.match(comment, end)
+        if m is not None:
+            used = m.end()
+        else:
+            m = _BEFORE_RE.search(comment[used:start])
+        out.append((a, _num(float(m[1].replace(",", ".")), MIN_DURATION, MAX_DURATION) if m else None))
+    return out
 
 
 # --------------------------------------------------------------------------- Zooms je Clip
@@ -145,10 +183,14 @@ def find_areas(comment: str, areas: Iterable[Area]) -> list[Area]:
 
 class ZoomBook:
     def __init__(self, videos: dict[str, list[dict]] | None = None, areas: list[Area] | None = None,
-                 duration: float | None = None):
+                 duration: float | None = None, found: dict[str, float | None] | None = None, detect: bool = True):
         self.videos = videos or {}      # vkey(Video) -> [{"start", "end", "zooms": [...]}, ...]
         self.areas = areas if areas is not None else [replace(a) for a in DEFAULT_AREAS]
         self.duration = duration or DEFAULT_DURATION
+        self.detect = detect            # Beginn in der Aufnahme suchen
+        self.found = found or {}        # _found_key -> Sekunde der ersten neuen Zeile (None = keine)
+        self._failed: set[str] = set()  # nicht untersuchbar, bis zum Neustart nicht noch einmal versuchen
+        self._lock = threading.Lock()   # gesucht wird im Hintergrund und beim Schneiden
 
     @classmethod
     def load(cls) -> ZoomBook:
@@ -160,7 +202,11 @@ class ZoomBook:
                 good = [e for e in map(cls._entry, entries if isinstance(entries, list) else []) if e]
                 if good:
                     videos[k] = good
-        return cls(videos, load_areas(), default_duration())
+        raw = state.read_json(FOUND_FILE)
+        found = raw.get("found") if raw.get("version") == VERSION else None
+        found = {k: None if v is None else float(v) for k, v in (found if isinstance(found, dict) else {}).items()
+                 if v is None or _num(v, 0, 1e7) is not None}
+        return cls(videos, load_areas(), default_duration(), found, detect_enabled())
 
     @staticmethod
     def _entry(e) -> dict | None:
@@ -202,21 +248,59 @@ class ZoomBook:
     def is_custom(self, group: VideoGroup, clip: Clip) -> bool:
         return self._find(group, clip) is not None
 
-    def automatic(self, clip: Clip) -> list[Zoom]:
-        """Zooms aus dem Kommentar, nacheinander ab dem Clip-Start, soweit sie in den Clip passen."""
-        out, t = [], clip.start
-        for a in find_areas(clip.comment, self.areas):
-            d = min(self.duration, clip.end - t)
-            if d < MIN_DURATION:
+    def automatic(self, group: VideoGroup, clip: Clip) -> list[Zoom]:
+        """Zooms aus dem Kommentar: an der gefundenen Stelle, sonst ab dem Clip-Start, nie überlappend."""
+        wanted = []
+        for a, duration in find_zooms(clip.comment, self.areas):
+            at = self.found.get(self._found_key(group, clip, a)) if self.detect else None
+            wanted.append((a, duration or self.duration, at))
+        out: list[Zoom] = []
+        # Gefundene Stellen zuerst, der Rest füllt die Lücken
+        for a, d, at in sorted(wanted, key=lambda w: (w[2] is None, w[2] or 0.0)):
+            t = clip.start if at is None else max(clip.start, min(at - LEAD, clip.end - d))
+            for z in sorted(out, key=lambda z: z.start):
+                if t < z.start + z.duration and z.start < t + d:
+                    t = z.start + z.duration
+            d = min(d, clip.end - t)
+            if d >= MIN_DURATION:
+                out.append(Zoom(a.key, round(t, 3), round(d, 3)))
+        return sorted(out, key=lambda z: z.start)
+
+    # ---- Beginn in der Aufnahme suchen
+    @staticmethod
+    def _found_key(group: VideoGroup, clip: Clip, a: Area) -> str:
+        return f"{vkey(group.name)}|{clip.start:g}|{clip.end:g}|{a.key}|{a.x:.3f},{a.y:.3f},{a.w:.3f},{a.h:.3f}"
+
+    def pending(self, group: VideoGroup, clip: Clip) -> list[Area]:
+        """Bereiche, deren Beginn in diesem Clip noch zu suchen ist."""
+        if not self.detect or not clip.valid or self.is_custom(group, clip):
+            return []
+        return [a for a, _d in find_zooms(clip.comment, self.areas) if a.key in zoom_detect.SIDES
+                and (k := self._found_key(group, clip, a)) not in self.found and k not in self._failed]
+
+    def search(self, ffmpeg: Path | str, video: Path | str, group: VideoGroup, clip: Clip,
+               cancel: threading.Event | None = None) -> bool:
+        """Offene Stellen suchen und merken (dauert, nicht im GUI-Thread). True = etwas Neues bekannt."""
+        news = False
+        for a in self.pending(group, clip):
+            key = self._found_key(group, clip, a)
+            ok, at = zoom_detect.first_line(ffmpeg, video, (a.x, a.y, a.w, a.h), zoom_detect.SIDES[a.key],
+                                            clip.start, clip.end, cancel)
+            if cancel is not None and cancel.is_set():
                 break
-            out.append(Zoom(a.key, t, d))
-            t += d
-        return out
+            with self._lock:
+                if ok:
+                    self.found = {**self.found, key: at}
+                    state.write_json(FOUND_FILE, {"version": VERSION, "found": self.found})
+                    news = True
+                else:
+                    self._failed.add(key)
+        return news
 
     def zooms(self, group: VideoGroup, clip: Clip) -> list[Zoom]:
         e = self._find(group, clip)
         if e is None:
-            return self.automatic(clip)
+            return self.automatic(group, clip)
         return [replace(z) for z in e["zooms"]]
 
     def set_zooms(self, group: VideoGroup, clip: Clip, zooms: list[Zoom] | None) -> bool:

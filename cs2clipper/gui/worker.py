@@ -90,6 +90,30 @@ class CutWorker(QObject):
             self.finished.emit(counts)
 
 
+class ZoomSearchWorker(QObject):
+    """Sucht den Beginn der automatischen Bild-Zooms, Clip für Clip."""
+    found = Signal(str)                  # Name des Abschnitts
+    finished = Signal()
+
+    def __init__(self, book, todo: list[tuple[Path, backend.VideoGroup, backend.Clip]], ffmpeg):
+        super().__init__()
+        self.book, self.todo, self.ffmpeg = book, todo, ffmpeg
+        self._cancel = threading.Event()
+
+    def cancel(self) -> None:
+        self._cancel.set()
+
+    def run(self) -> None:
+        try:
+            for video, group, clip in self.todo:
+                if self._cancel.is_set():
+                    break
+                self.book.search(self.ffmpeg, video, group, clip, self._cancel)
+                self.found.emit(group.name)
+        finally:
+            self.finished.emit()
+
+
 def start_in_thread(worker: QObject, owner: QObject) -> QThread:
     """Startet ``worker.run`` in einem eigenen QThread, der sich danach selbst aufräumt."""
     th = QThread(owner)

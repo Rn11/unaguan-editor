@@ -30,6 +30,16 @@ class Marker:
     rejected: bool = False
 
 
+@dataclass
+class ZoomMark:
+    """Bild-Zoom in der Zeitleiste."""
+    start: float
+    end: float
+    label: str
+    clip: int       # Index in markers
+    nr: int         # der wievielte Zoom dieses Clips
+
+
 COL_CLIP = QColor(70, 160, 255, 170)
 COL_MAYBE = QColor(255, 190, 60, 170)
 COL_PROBLEM = QColor(230, 60, 60, 200)
@@ -38,6 +48,8 @@ COL_PENDING = QColor(60, 200, 90, 150)
 COL_SELECTED = QColor(30, 30, 30)
 COL_ZOOM = QColor(190, 70, 220)
 EDGE_PX = 6
+ZOOM_H = 13         # Höhe der Zoom-Streifen
+ZOOM_GRAB = 5       # so nah am Ende eines Streifens ändert Ziehen die Länge
 MIN_VIEW = 10.0
 
 
@@ -47,18 +59,25 @@ class ClipTimeline(QWidget):
     Klick auf einen Clip springt zu dessen Start, Klick daneben an die Stelle.
     Anfang/Ende eines Clips lässt sich mit der Maus ziehen (ganze Sekunden), aber nur
     wenn ``editable`` (im Player = Edit-Modus an). Das Mausrad zoomt um die Mausposition.
+    Bild-Zooms liegen als lila Streifen unten im Clip und lassen sich immer ziehen (sie stehen
+    nicht in der Notizdatei): Mitte verschiebt, Enden ändern die Länge.
     """
 
     seekRequested = Signal(float)              # Sekunden
     markerClicked = Signal(int)                # Index in markers
     markerEdited = Signal(int, float, float)   # Index, neuer Start, neues Ende (nach dem Ziehen)
+    zoomClicked = Signal(int, int)             # Clip-Index, Nummer des Zooms
+    zoomEdited = Signal(int, int, float, float)  # Clip-Index, Nummer des Zooms, neuer Start, neue Dauer
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.duration = 0.0
         self.position = 0.0
         self.markers: list[Marker] = []
-        self.zooms: list[tuple[float, float]] = []  # Bild-Zooms (von, bis) als Streifen am unteren Rand
+        self.zooms: list[ZoomMark] = []
+        self.zoom_selected: tuple[int, int] | None = None   # Clip-Index, Nummer des Zooms
+        # Zoom ziehen: Streifen, "start"/"end"/"move", Abstand Maus-Start, alter Start, altes Ende
+        self._zoom_drag: tuple[ZoomMark, str, float, float, float] | None = None
         self.selected = -1
         self.pending_start: float | None = None   # "Start gesetzt" für einen neuen Clip
         self.view: tuple[float, float] | None = None  # sichtbarer Ausschnitt (Zoom), None = alles
@@ -74,7 +93,8 @@ class ClipTimeline(QWidget):
         self._drag = None
         self.setCursor(Qt.ArrowCursor)
         self.setToolTip("Klick auf einen Clip springt zu dessen Anfang. "
-                        + ("Ränder ziehen = Zeit ändern, " if on else "") + "Mausrad = Zoom")
+                        + ("Ränder ziehen = Zeit ändern, " if on else "")
+                        + "Lila Streifen ziehen = Bild-Zoom verschieben, Mausrad = Zoom")
 
     def set_duration(self, seconds: float) -> None:
         self.duration = max(0.0, seconds)
@@ -155,6 +175,36 @@ class ClipTimeline(QWidget):
                 return i, "start"
         return None
 
+    # ---- Bild-Zooms
+    def _zoom_rect(self, z: ZoomMark) -> QRectF:
+        x0, x1 = self.x_for(z.start), self.x_for(z.end)
+        return QRectF(x0, self.height() - 9 - ZOOM_H, max(4.0, x1 - x0), ZOOM_H)
+
+    def zoom_at(self, x: float, y: float) -> tuple[ZoomMark, str] | None:
+        """Zoom-Streifen unter der Maus und was Ziehen dort ändert. Der ausgewählte hat Vorrang."""
+        for z in sorted(self.zooms, key=lambda z: (z.clip, z.nr) != self.zoom_selected):
+            r = self._zoom_rect(z)
+            if r.top() - 2 <= y <= r.bottom() + 2 and r.left() - 3 <= x <= r.right() + 3:
+                grab = min(ZOOM_GRAB, r.width() / 4)
+                return z, "start" if x < r.left() + grab else "end" if x > r.right() - grab else "move"
+        return None
+
+    def _drag_zoom(self, x: float) -> None:
+        z, what, grip, s0, e0 = self._zoom_drag
+        m = self.markers[z.clip]
+        t = round(self.seconds_at(x) - grip, 1)
+        if what == "move":
+            z.start = max(m.start, min(t, m.end - (e0 - s0)))
+            z.end = z.start + (e0 - s0)
+        elif what == "start":
+            z.start = max(m.start, e0 - zoom.MAX_DURATION, min(t, e0 - zoom.MIN_DURATION))
+        else:
+            z.end = min(m.end, s0 + zoom.MAX_DURATION, max(t, s0 + zoom.MIN_DURATION))
+        self.setToolTip(f"Zoom {z.label}: ab Clip-Start + {z.start - m.start:.1f} s, Dauer {z.end - z.start:.1f} s"
+                        .replace(".", ","))
+        self.update()
+        self.seekRequested.emit(z.end if what == "end" else z.start)
+
     def paintEvent(self, _ev) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
@@ -172,9 +222,23 @@ class ClipTimeline(QWidget):
             if i == self.selected:
                 p.setPen(QPen(COL_SELECTED, 3))
                 p.drawRect(r)
-        for a, b in self.zooms:
-            x0, x1 = self.x_for(a), self.x_for(b)
-            p.fillRect(QRectF(x0, h - 15, max(3.0, x1 - x0), 6), COL_ZOOM)
+        font = p.font()
+        small = p.font()
+        small.setPixelSize(10)
+        p.setFont(small)
+        for z in self.zooms:
+            r = self._zoom_rect(z)
+            if r.right() < 0 or r.left() > self.width():
+                continue
+            p.fillRect(r, COL_ZOOM)
+            if r.width() > 24:
+                p.setPen(QPen(Qt.white))
+                p.drawText(r.adjusted(4, 0, -4, 0), Qt.AlignLeft | Qt.AlignVCenter,
+                           p.fontMetrics().elidedText(z.label, Qt.ElideRight, int(r.width() - 8)))
+            if (z.clip, z.nr) == self.zoom_selected:
+                p.setPen(QPen(Qt.white, 1.5))
+                p.drawRect(r)
+        p.setFont(font)
         if self.pending_start is not None:
             x0 = self.x_for(self.pending_start)
             x1 = self.x_for(max(self.position, self.pending_start))
@@ -193,6 +257,15 @@ class ClipTimeline(QWidget):
         if ev.button() != Qt.LeftButton:
             return
         x = ev.position().x()
+        hit = self.zoom_at(x, ev.position().y())
+        if hit is not None:
+            z, what = hit
+            self._zoom_drag = (z, what, self.seconds_at(x) - (z.end if what == "end" else z.start), z.start, z.end)
+            self.zoomClicked.emit(z.clip, z.nr)
+            self.zoom_selected = (z.clip, z.nr)
+            self.seekRequested.emit(z.start)
+            self.update()
+            return
         edge = self.edge_at(x) if self.editable else None
         if edge is not None:
             i, which = edge
@@ -213,6 +286,9 @@ class ClipTimeline(QWidget):
 
     def mouseMoveEvent(self, ev: QMouseEvent) -> None:
         x = ev.position().x()
+        if self._zoom_drag is not None:
+            self._drag_zoom(x)
+            return
         if self._drag is not None:
             i, which, _s, _e = self._drag
             t = float(round(self.seconds_at(x)))
@@ -229,6 +305,13 @@ class ClipTimeline(QWidget):
             self.update()
             self.seekRequested.emit(t)
             return
+        hit = self.zoom_at(x, ev.position().y())
+        if hit is not None:
+            z, what = hit
+            self.setCursor(Qt.SizeAllCursor if what == "move" else Qt.SizeHorCursor)
+            self.setToolTip(f"Zoom {z.label}, {z.end - z.start:.1f} s. ".replace(".", ",", 1)
+                            + ("Ziehen = verschieben" if what == "move" else "Ziehen = Länge ändern"))
+            return
         edge = self.edge_at(x) if self.editable else None
         self.setCursor(Qt.SizeHorCursor if edge else Qt.ArrowCursor)
         i = self.marker_at(x)
@@ -239,6 +322,12 @@ class ClipTimeline(QWidget):
             self.setToolTip(backend.fmt(self.seconds_at(x)))
 
     def mouseReleaseEvent(self, ev: QMouseEvent) -> None:
+        if self._zoom_drag is not None:
+            z, _what, _grip, s0, e0 = self._zoom_drag
+            self._zoom_drag = None
+            if (z.start, z.end) != (s0, e0):
+                self.zoomEdited.emit(z.clip, z.nr, round(z.start, 2), round(z.end - z.start, 2))
+            return
         if self._drag is None:
             return
         i, _which, s0, e0 = self._drag
@@ -375,7 +464,9 @@ class PlayerWidget(QWidget):
         zrow = QHBoxLayout()
         self.zoom_lbl = QLabel("Bild-Zoom:")
         self.zoom_lbl.setToolTip("Fährt beim Schneiden an einen Bereich des Bildes heran. Steht im Kommentar „chat“,\n"
-                                 "„killfeed“ oder „minimap“, ist der Zoom schon eingestellt. Lila = Zoom in der Zeitleiste.")
+                                 "„killfeed“, „minimap“, „radar“ oder „voicechat“, ist der Zoom schon eingestellt.\n"
+                                 "Mit „killfeed 5s“ legst du die Dauer gleich in der Notiz fest.\n"
+                                 "Der lila Streifen in der Zeitleiste ist der Zoom: ziehen = verschieben, Enden = Länge.")
         self.zoom_sel = QComboBox()
         self.zoom_sel.setToolTip("Welcher Zoom dieses Clips eingestellt wird")
         self.zoom_area = QComboBox()
@@ -389,14 +480,16 @@ class PlayerWidget(QWidget):
         self.zoom_duration.setToolTip("Wie lange der Zoom dauert (Heran- und Wegfahren eingerechnet)")
         self.btn_zoom_add = QPushButton("+ Zoom")
         self.btn_zoom_add.setToolTip("Weiteren Zoom an der aktuellen Stelle einfügen")
+        self.btn_zoom_preview = QPushButton("Vorschau")
+        self.btn_zoom_preview.setToolTip("Zeigt den Zoom so, wie er im geschnittenen Clip aussieht")
         self.btn_zoom_auto = QPushButton("Automatisch")
         self.btn_zoom_auto.setToolTip("Eigene Einstellung verwerfen, der Zoom richtet sich wieder nach dem Kommentar")
         self.btn_zoom_areas = QPushButton("Bereiche …")
-        self.btn_zoom_areas.setToolTip("Festlegen, wo Chat, Killfeed und Minimap liegen, welche Wörter den Zoom auslösen\n"
+        self.btn_zoom_areas.setToolTip("Festlegen, wo Chat, Killfeed, Minimap und Voicechat liegen, welche Wörter den Zoom auslösen\n"
                                        "und wie lange er normalerweise dauert")
         for wdg in (self.zoom_lbl, self.zoom_sel, self.zoom_area, QLabel("ab Clip-Start +"), self.zoom_offset,
-                    self.btn_zoom_here, QLabel("Dauer"), self.zoom_duration, self.btn_zoom_add, self.btn_zoom_auto,
-                    self.btn_zoom_areas):
+                    self.btn_zoom_here, QLabel("Dauer"), self.zoom_duration, self.btn_zoom_preview, self.btn_zoom_add,
+                    self.btn_zoom_auto, self.btn_zoom_areas):
             zrow.addWidget(wdg)
         zrow.addStretch()
         for spin in (self.zoom_offset, self.zoom_duration):
@@ -408,6 +501,7 @@ class PlayerWidget(QWidget):
         self.zoom_duration.valueChanged.connect(self._zoom_times_changed)
         self.btn_zoom_here.clicked.connect(self.zoom_from_here)
         self.btn_zoom_add.clicked.connect(self.add_zoom)
+        self.btn_zoom_preview.clicked.connect(self.preview_zoom)
         self.btn_zoom_auto.clicked.connect(lambda: self._store_zooms(None))
         self.btn_zoom_areas.clicked.connect(self.edit_zoom_areas)
 
@@ -470,6 +564,8 @@ class PlayerWidget(QWidget):
         self.timeline.seekRequested.connect(self.seek)
         self.timeline.markerClicked.connect(self.select_row)
         self.timeline.markerEdited.connect(self._on_marker_edited)
+        self.timeline.zoomClicked.connect(self._on_zoom_clicked)
+        self.timeline.zoomEdited.connect(self._on_zoom_edited)
         self.clip_list.itemActivated.connect(self._on_clip_item)
         self.clip_list.itemClicked.connect(self._on_clip_item)
         self.clip_list.currentRowChanged.connect(self._on_row_changed)
@@ -897,6 +993,11 @@ class PlayerWidget(QWidget):
         c = self.selected_clip()
         return self.zoom_book.zooms(self.group, c) if c is not None and self.zoom_book is not None else []
 
+    def zooms_found(self) -> None:
+        """Im Hintergrund wurde ein Zoom-Beginn gefunden. Während gezogen wird, bleibt die Anzeige stehen."""
+        if self.timeline._zoom_drag is None and self.timeline._drag is None:
+            self._refresh_zooms()
+
     def _refresh_zooms(self) -> None:
         """Clipliste, Zeitleiste und Zoom-Zeile neu anzeigen, Auswahl bleibt."""
         row, sel = self.clip_list.currentRow(), self.zoom_sel.currentIndex()
@@ -932,13 +1033,18 @@ class PlayerWidget(QWidget):
         self.zoom_sel.setVisible(len(zooms) > 1)
         for w in (self.zoom_area, self.btn_zoom_add):
             w.setEnabled(clip is not None and self.zoom_book is not None)
-        for w in (self.zoom_offset, self.zoom_duration, self.btn_zoom_here):
+        for w in (self.zoom_offset, self.zoom_duration, self.btn_zoom_here, self.btn_zoom_preview):
             w.setEnabled(cur is not None)
+        searching = clip is not None and self.zoom_book is not None and self.zoom_book.pending(self.group, clip)
+        self.zoom_lbl.setText("Bild-Zoom (sucht Beginn …):" if searching else "Bild-Zoom:")
         self.btn_zoom_auto.setEnabled(clip is not None and self.zoom_book is not None
                                       and self.zoom_book.is_custom(self.group, clip))
-        self.timeline.zooms = [] if self.zoom_book is None or self.group is None else [
-            (s.start, s.start + s.duration) for c in self.group.clips if not getattr(c, "rejected", False)
-            for s in self.zoom_book.steps(self.group, c)]
+        book = self.zoom_book
+        self.timeline.zooms = [] if book is None or self.group is None else [
+            ZoomMark(z.start, z.start + z.duration, a.label, row, nr)
+            for row, c in enumerate(self.group.clips) if not getattr(c, "rejected", False)
+            for nr, z in enumerate(book.zooms(self.group, c)) if (a := book.area(z.area)) is not None]
+        self.timeline.zoom_selected = (self.clip_list.currentRow(), i) if zooms else None
         self.timeline.update()
 
     def _store_zooms(self, zooms: list[zoom.Zoom] | None, current: zoom.Zoom | None = None) -> None:
@@ -952,6 +1058,31 @@ class PlayerWidget(QWidget):
             now = self._clip_zooms()
             self._show_zooms(now.index(current) if current in now else 0)
         self.zoomsChanged.emit()
+
+    def _on_zoom_clicked(self, row: int, nr: int) -> None:
+        self.select_row(row)
+        if nr != self.zoom_sel.currentIndex():
+            self._show_zooms(nr)
+
+    def _on_zoom_edited(self, row: int, nr: int, start: float, duration: float) -> None:
+        self.select_row(row)
+        zooms = self._clip_zooms()
+        if 0 <= nr < len(zooms):
+            zooms[nr].start, zooms[nr].duration = start, duration
+            self._store_zooms(zooms, zooms[nr])
+
+    def preview_zoom(self) -> None:
+        from .zoom_preview import ZoomPreviewDialog
+        clip, zooms, i = self.selected_clip(), self._clip_zooms(), self.zoom_sel.currentIndex()
+        if clip is None or self.source is None or not (0 <= i < len(zooms)):
+            return
+        area = self.zoom_book.area(zooms[i].area)
+        if area is None:
+            self.status.setText("Diesen Zoom-Bereich gibt es nicht mehr.")
+            return
+        self.player.pause()
+        step = zoom.ZoomStep(area.label, zooms[i].start, zooms[i].duration, *area.view())
+        ZoomPreviewDialog(self.source, self.zoom_book.steps(self.group, clip), step, self.audio.volume(), self).exec()
 
     def _zoom_area_chosen(self, _i: int) -> None:
         key, zooms, i = self.zoom_area.currentData(), self._clip_zooms(), self.zoom_sel.currentIndex()

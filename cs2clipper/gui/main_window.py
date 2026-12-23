@@ -5,7 +5,7 @@ import re
 from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import QByteArray, Qt, QThread, QUrl
+from PySide6.QtCore import QByteArray, QThread, QTimer, QUrl, Qt
 from PySide6.QtGui import QAction, QBrush, QColor, QDesktopServices, QFont, QKeySequence, QShortcut
 from PySide6.QtMultimedia import QMediaPlayer
 from PySide6.QtWidgets import (
@@ -24,7 +24,7 @@ from cs2clipper.core import tiktok as tiktok_core
 from . import backend, folders, hotkeys, session, update_check
 from .notes_watch import NotesWatcher, ParseWorker
 from .player import PlayerWidget
-from .worker import CutWorker, ProbeWorker, start_in_thread
+from .worker import CutWorker, ProbeWorker, ZoomSearchWorker, start_in_thread
 
 BG_ERROR = QColor(255, 205, 205)
 BG_WARN = QColor(255, 240, 190)
@@ -155,6 +155,9 @@ class MainWindow(QMainWindow):
         self.player.tiktokRequested.connect(self.tiktok_player)
         self.player.set_zoom_book(self.zoom_book)
         self.player.zoomsChanged.connect(self._zooms_changed)
+        self._zoom_search: ZoomSearchWorker | None = None
+        self._zoom_timer = QTimer(self, singleShot=True, interval=1500)     # erst suchen, wenn Ruhe ist
+        self._zoom_timer.timeout.connect(self._search_zooms)
         self.player.subtitlesRequested.connect(self.subtitles_player)
         self.tabs.currentChanged.connect(self._tab_changed)
         self.setAcceptDrops(True)
@@ -259,6 +262,8 @@ class MainWindow(QMainWindow):
 
     def _start_worker(self, worker) -> None:
         self._threads = [t for t in self._threads if isValid(t)]   # fertige Threads vergessen
+        if isinstance(worker, CutWorker) and self._zoom_search is not None:
+            self._zoom_search.cancel()      # Rechenzeit fürs Schneiden, danach geht die Suche weiter
         self._threads.append(start_in_thread(worker, self))
 
     def _on_probed(self, info: backend.MediaInfo) -> None:
@@ -1164,8 +1169,39 @@ class MainWindow(QMainWindow):
 
     def _zooms_changed(self) -> None:
         self._plan_stale = True
+        self._zoom_timer.start()
         if self.tabs.currentIndex() == 4:
             self._update_plan()
+
+    def _search_zooms(self) -> None:
+        """Beginn der automatischen Bild-Zooms im Hintergrund suchen, das Video im Player zuerst."""
+        if self._zoom_search is not None or not self.opt_zoom.isChecked():
+            return
+        if self.cut_worker is not None:
+            self._zoom_timer.start(5000)    # beim Schneiden sucht jeder Clip selbst
+            return
+        ff = backend.find_tool("ffmpeg")
+        starred, shown = self.include_starred.isChecked(), self.player.source
+        todo = [(a.video, a.chosen, c) for a in self.assignments
+                if a.chosen is not None and (starred or not a.chosen.star or a.video == shown)
+                for c in a.chosen.clips if not c.rejected and self.zoom_book.pending(a.chosen, c)]
+        if not ff or not todo:
+            return
+        todo.sort(key=lambda t: t[0] != shown)
+        self._zoom_search = w = ZoomSearchWorker(self.zoom_book, todo, ff)
+        w.found.connect(self._zoom_found)
+        w.finished.connect(self._zoom_search_done)
+        self._start_worker(w)
+
+    def _zoom_found(self, name: str) -> None:
+        if self.player.group is not None and self.player.group.name == name:
+            self.player.zooms_found()
+
+    def _zoom_search_done(self) -> None:
+        self._zoom_search = None
+        if not self.isVisible():
+            return                          # Fenster ist zu
+        self._zooms_changed()               # Liste nachziehen, inzwischen Hinzugekommenes suchen
 
     # ---- Sichten der Vielleicht-Clips
     def _review_queue(self) -> list[tuple[int, backend.VideoGroup, backend.Clip]]:
@@ -1281,7 +1317,7 @@ class MainWindow(QMainWindow):
         self.opt_maybe_subdir = QCheckBox("„Vielleicht“-Clips stattdessen in eigenen Unterordner „vielleicht“")
         self.opt_maybe_subdir.setToolTip("Wie vor Version 0.6.0. Schon geschnittene Clips werden in beiden Ablagen erkannt.")
         self.opt_maybe.toggled.connect(self.opt_maybe_subdir.setEnabled)
-        self.opt_zoom = QCheckBox("Bild-Zoom einrechnen (automatisch bei „chat“, „killfeed“, „minimap“ im Kommentar)")
+        self.opt_zoom = QCheckBox("Bild-Zoom einrechnen (automatisch bei „chat“, „killfeed“, „minimap“, „voicechat“ im Kommentar)")
         self.opt_zoom.setChecked(True)
         self.opt_zoom.setToolTip("Das Video fährt für ein paar Sekunden an den Bereich heran. Beginn, Dauer und Bereiche\n"
                                  "stellst du im Tab „Player“ ein. Clips mit Zoom werden immer neu kodiert (dauert länger\n"
@@ -1433,6 +1469,7 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "cut_table"):
             return
         self._plan_stale = False
+        self._zoom_timer.start()
         opts = self.cut_options()
         exists = backend.DirCache().exists      # je Ordner einmal lesen statt jede Datei einzeln prüfen
         plan = backend.plan_cuts(self.assignments, opts, exists)
@@ -1442,7 +1479,8 @@ class MainWindow(QMainWindow):
         self._changed = changed = self.cut_times.check(plan.existing_files)
         self._zoom_changed = zoom_changed = self.cut_times.check_zooms(
             (files[id(j.clip)], j.clip, backend.zoom.signature(j.zooms))
-            for j in everything.jobs if id(j.clip) in files) if opts.zooms is not None else set()
+            for j in everything.jobs if id(j.clip) in files     # noch gesucht: erst danach vergleichen
+            and not self.zoom_book.pending(j.group, j.clip)) if opts.zooms is not None else set()
         self._plan_skipped = plan.skipped
         rows = []
         n_done_hidden = 0
@@ -1905,12 +1943,14 @@ class MainWindow(QMainWindow):
         self.progress.setValue(0)
         self._discord_open = open_folder
         self._discord_folder = backend.discord_output(jobs[0]).parent
-        # Name und Länge verraten einen geänderten Zoom nicht, darum hier vergleichen
-        rezoomed = {id(j) for j in jobs if not self.cut_times.has_zoom(backend.discord_output(j),
-                                                                       backend.zoom.signature(j.zooms))}
-        self.cut_worker = w = CutWorker(jobs, self.cut_options(), label="Discord: ",
-                                        runner=lambda job, cancel: backend.compress_job(
-                                            job, mb, cancel, overwrite or id(job) in rezoomed))
+
+        def run(job, cancel):
+            backend.find_zooms(job, cancel)
+            # Name und Länge verraten einen geänderten Zoom nicht, darum hier vergleichen
+            rezoomed = not self.cut_times.has_zoom(backend.discord_output(job), backend.zoom.signature(job.zooms))
+            return backend.compress_job(job, mb, cancel, overwrite or rezoomed)
+
+        self.cut_worker = w = CutWorker(jobs, self.cut_options(), label="Discord: ", runner=run)
         w.progress.connect(self._cut_progress)
         w.jobDone.connect(self._discord_job_done)
         w.finished.connect(self._discord_finished)
@@ -2344,6 +2384,7 @@ class MainWindow(QMainWindow):
         for ed in editors:
             ed.close()              # bricht Export/Spracherkennung ab
         threads = [t for t in self._threads + [t for ed in editors for t in ed.threads()] if isValid(t)]
+        self._zoom_timer.stop()
         for th in threads:
             cancel = getattr(getattr(th, "_worker", None), "cancel", None)
             if cancel is not None:

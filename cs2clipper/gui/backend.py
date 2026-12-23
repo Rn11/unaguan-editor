@@ -248,6 +248,13 @@ def discord_jobs(assignments: list[Assignment], picks: list[tuple[VideoGroup, Cl
     return jobs, skipped
 
 
+def find_zooms(job: CutJob, cancel: threading.Event | None = None) -> None:
+    """Zoom-Beginn suchen, falls noch nicht bekannt."""
+    ff = tools.find_tool("ffmpeg")
+    if ff:
+        job.find_zooms(ff, cancel)
+
+
 def compress_job(job: CutJob, target_mb: float, cancel: threading.Event | None = None,
                  overwrite: bool = False) -> tuple[str, str]:
     """Clip direkt aus der Aufnahme auf ``target_mb`` komprimieren. ("neu"|"vorhanden"|"fehler"|"abgebrochen", Text)."""
