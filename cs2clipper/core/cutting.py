@@ -123,6 +123,13 @@ class CutJob:
     folder: Path | None = None  # Clip-Ordner des Videos (ohne Vielleicht-Unterordner)
     previous: Path | None = None  # erneut schneiden: die schon vorhandene Clipdatei
     zooms: list[ZoomStep] = field(default_factory=list)  # Bild-Zooms (Zeiten in der Aufnahme)
+    zoom_book: ZoomBook | None = None  # daraus stammen ``zooms``
+
+    def find_zooms(self, ffmpeg: str | Path, cancel: threading.Event | None = None) -> None:
+        """Zoom-Beginn suchen, falls das im Hintergrund noch nicht passiert ist, und ``zooms`` anpassen."""
+        if self.zoom_book is not None and self.zoom_book.pending(self.group, self.clip):
+            self.zoom_book.search(ffmpeg, self.source, self.group, self.clip, cancel)
+            self.zooms = self.zoom_book.steps(self.group, self.clip)
 
     def zoom_filter(self, width: int, height: int) -> str:
         return filter_chain(self.zooms, self.start, self.duration, width, height) if self.zooms else ""
@@ -534,7 +541,8 @@ def plan_group(group: VideoGroup, video: VideoFile | Path | None, opts: CutOptio
                     warnings.append(f"Ende {fmt(c.end)} hinter Videoende ({fmt(vf.duration)}), gekürzt")
                 end = vf.duration
         job = CutJob(group, c, vf.path, out, start, end - start, mode == MODE_ACCURATE, warnings,
-                     folder=folder, zooms=opts.zooms.steps(group, c) if opts.zooms else [])
+                     folder=folder, zooms=opts.zooms.steps(group, c) if opts.zooms else [],
+                     zoom_book=opts.zooms)
         all_jobs.append(job)
         if hit is None:
             jobs.append(job)
@@ -660,6 +668,7 @@ def run_job(job: CutJob, ffmpeg: str | Path | None = None, opts: CutOptions | No
     except Exception:  # ffprobe fehlt: ohne Keyframe-Prüfung weiter
         fp = None
     src = source_info(job.source, fp) if fp else SourceInfo()
+    job.find_zooms(ff, cancel)
     zoomed = bool(job.zoom_filter(src.width, src.height))   # kopieren kann das Bild nicht ändern
     mode = MODE_ACCURATE if job.accurate or zoomed else opts.effective_mode
     accurate = mode == MODE_ACCURATE

@@ -22,10 +22,62 @@ def group(text):
 @pytest.mark.parametrize("comment, want", [
     ("lustiger Chat", ["chat"]), ("KILLFEED anschauen", ["killfeed"]), ("kill feed", ["killfeed"]),
     ("kill-feed", ["killfeed"]), ("mini-map, dann chat", ["minimap", "chat"]), ("chat: lol", ["chat"]),
-    ("voice chat eskaliert", []), ("Voicechat", []), ("chatten", []), ("schachtel", []), ("", []),
+    ("Radar beachten", ["minimap"]), ("voice chat eskaliert", ["voicechat"]), ("Voicechat", ["voicechat"]), ("chatten", []), ("schachtel", []), ("", []),
 ])
 def test_keywords(comment, want):
-    assert [a.key for a in zoom.find_areas(comment, zoom.DEFAULT_AREAS)] == want
+    assert [a.key for a, _d in zoom.find_zooms(comment, zoom.DEFAULT_AREAS)] == want
+
+
+@pytest.mark.parametrize("comment, want", [
+    ("killfeed 5s", [5]), ("Chat (2,5 Sek) lol", [2.5]), ("5s chat", [5]), ("chat 4s killfeed", [4, None]),
+    ("chat 4s 6s killfeed", [4, 6]), ("killfeed: 10 s", [10]), ("killfeed 5", [None]), ("killfeed 3 smokes", [None]),
+    ("1:05s chat", [None]), ("chat 0s", [0.5]), ("kill feed 99sek", [60]),
+])
+def test_duration_in_comment(comment, want):
+    assert [d for _a, d in zoom.find_zooms(comment, zoom.DEFAULT_AREAS)] == want
+
+
+def test_found_start_is_used():
+    g = group("cs2_001:\n0:10 0:30 chat 2s killfeed radar\n")
+    c, b = g.clips[0], zoom.ZoomBook()
+    chat, feed = b.pending(g, c)
+    assert (chat.key, feed.key) == ("chat", "killfeed")     # die Minimap hat kein Ereignis
+    b.found = {b._found_key(g, c, chat): 21.0, b._found_key(g, c, feed): 20.0}
+    # Killfeed kommt zuerst, der Chat wartet, die Minimap füllt die Lücke am Anfang
+    assert b.zooms(g, c) == [zoom.Zoom("minimap", 10, 3), zoom.Zoom("killfeed", 19.5, 3), zoom.Zoom("chat", 22.5, 2)]
+    assert b.pending(g, c) == []
+    b.found[b._found_key(g, c, feed)] = 29.8                # kurz vor Schluss: trotzdem ganz zu sehen
+    assert b.zooms(g, c)[-1] == zoom.Zoom("killfeed", 27, 3)
+    b.detect = False
+    assert b.zooms(g, c)[0] == zoom.Zoom("chat", 10, 2) and b.pending(g, c) == []
+
+
+def test_search_is_cached_and_custom_wins(monkeypatch):
+    calls = []
+
+    def fake(_ff, _video, rect, side, start, end, _cancel):
+        calls.append((side, start, end))
+        return (True, 14.0) if side == "right" else (False, None)
+
+    monkeypatch.setattr(zoom.zoom_detect, "first_line", fake)
+    g = group("cs2_001:\n0:10 0:20 killfeed\n0:30 0:40 chat\n0:50 0:55 minimap\n")
+    b = zoom.ZoomBook.load()
+    assert b.search("ff", "v", g, g.clips[0]) and not b.search("ff", "v", g, g.clips[1])
+    assert not b.search("ff", "v", g, g.clips[1]) and not b.search("ff", "v", g, g.clips[2])
+    assert calls == [("right", 10, 20), ("left", 30, 40)]   # Fehlschlag nicht endlos wiederholen
+    b = zoom.ZoomBook.load()
+    assert b.zooms(g, g.clips[0]) == [zoom.Zoom("killfeed", 13.5, 3)] and b.pending(g, g.clips[0]) == []
+    b.set_zooms(g, g.clips[1], [zoom.Zoom("chat", 33, 1)])
+    assert b.pending(g, g.clips[1]) == []
+
+
+def test_old_default_chat_area_moves():
+    old = {"key": "chat", "label": "Chat", "x": 0.0, "y": 0.55, "w": 0.33, "h": 0.30, "keywords": "chat, tippen"}
+    state.set_setting(zoom.AREAS_KEY, [old])
+    a = zoom.load_areas()[0]
+    assert (a.y, a.h, a.keywords) == (zoom.DEFAULT_AREAS[0].y, zoom.DEFAULT_AREAS[0].h, "chat, tippen")
+    state.set_setting(zoom.AREAS_KEY, [{**old, "y": 0.5}])
+    assert zoom.load_areas()[0].y == 0.5                    # selbst verschoben: bleibt
 
 
 def test_automatic_fits_clip():
@@ -60,7 +112,7 @@ def test_broken_state_is_ignored():
     state.set_setting(zoom.DURATION_KEY, "lang")
     b = zoom.ZoomBook.load()
     assert b.videos == {} and b.duration == 3
-    assert [a.key for a in b.areas] == ["chat", "killfeed", "minimap", "eigen"] and b.areas[0] == zoom.DEFAULT_AREAS[0]
+    assert [a.key for a in b.areas] == ["chat", "killfeed", "minimap", "voicechat", "eigen"] and b.areas[0] == zoom.DEFAULT_AREAS[0]
 
 
 def test_view_contains_area_and_stays_in_frame():

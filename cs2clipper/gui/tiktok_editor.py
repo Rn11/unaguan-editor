@@ -1012,6 +1012,7 @@ class TikTokEditor(QDialog):
             if self.parent() is not None else "auto"
 
         def work(_progress, cancel):
+            job.find_zooms(ff, cancel)
             return tiktok.export(job.source, out, words, sets, start=job.start, duration=job.duration,
                                  ffmpeg=ff, encoder=enc, cancel=cancel, zooms=job.zooms)
 
