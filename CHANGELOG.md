@@ -31,6 +31,14 @@ Abschnitt). Beim Erhöhen der Version wird die Überschrift durch die Versionsnu
 - **Position der Untertitel per Klick:** Zentriert, unten zentriert oder rechts (für Voicechat), im Reiter **Stil** für
   alle Zeilen oder im Reiter **Untertitel** nur für die markierten.
 
+**Schneller**
+- **Viele Clips schneiden geht etwa doppelt so schnell,** wenn sie verlustfrei kopiert werden, weil jetzt zwei
+  gleichzeitig laufen. Neu kodierte Clips kommen weiter nacheinander dran, sie lasten den PC schon allein aus.
+- **Das Fenster ist beim Start sofort da,** die letzte Sitzung lädt danach. Vorher blieb der Bildschirm bei langen
+  Notizdateien mehrere Sekunden leer.
+- **Clip-Zeiten im Player ändern reagiert flotter** bei langen Notizdateien, weil unveränderte Zeilen nicht noch
+  einmal ausgewertet werden. Auch Tabellen und die Liste im Tab Schneiden sind schneller fertig.
+
 ## 0.12.0
 
 **Neu**
