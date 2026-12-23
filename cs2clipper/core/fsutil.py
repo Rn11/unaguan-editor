@@ -32,8 +32,9 @@ class DirCache:
     def __init__(self) -> None:
         self._dirs: dict[str, set[str]] = {}
 
-    def exists(self, path: Path) -> bool:
-        folder, name = os.path.split(path)
+    def names(self, folder: str | Path) -> set[str]:
+        """Alles in ``folder`` (leer, wenn es den Ordner nicht gibt), Namen wie von ``os.path.normcase``."""
+        folder = str(folder)
         names = self._dirs.get(folder)
         if names is None:
             try:
@@ -41,4 +42,8 @@ class DirCache:
             except OSError:
                 names = set()
             self._dirs[folder] = names
-        return os.path.normcase(name) in names
+        return names
+
+    def exists(self, path: Path) -> bool:
+        folder, name = os.path.split(path)
+        return os.path.normcase(name) in self.names(folder)
