@@ -13,6 +13,17 @@ lang, bleibt von jedem Punkt nur der erste Satz übrig.
 Noch nicht veröffentlichte Änderungen sammeln sich unter `## Unveröffentlicht` (CI ignoriert diesen
 Abschnitt). Beim Erhöhen der Version wird die Überschrift durch die Versionsnummer ersetzt.
 
+## Unveröffentlicht
+
+**Neu**
+- **Anmerkungen in den Timestamps farbig markiert:** „vllt kürzer“ oder „schnibbeln“ ist orange, „erst ab …“ und
+  „nur bis …“ türkis, „part 1“ und „Teil 2“ rosa. Das gilt für die Tabellen, die Clipliste und die Zeitleiste im
+  Player. Die Reihenfolge der Clips ändert sich nicht.
+- **„vllt erst ab 17:32“ direkt im Player prüfen und schneiden:** Die Stelle ist auf der Zeitleiste markiert, unter dem
+  Video stehen **▶ Ab 17:32 ansehen** und **Clip ab 17:32 beginnen**. Der zweite Knopf ändert den Start in der
+  Notizdatei, geht nur mit **Bearbeiten** (Strg+E) und lässt sich mit Strg+Z zurücknehmen. Bei „nur bis …“ geht
+  dasselbe mit dem Ende.
+
 ## 0.12.0
 
 **Neu**
