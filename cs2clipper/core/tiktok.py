@@ -21,6 +21,7 @@ Ausgabe: H.264/AAC-MP4, im Hochformat höchstens 60 fps und Tonspuren zusammenge
 """
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import tempfile
@@ -207,6 +208,7 @@ class SubStyle:
     size_short: int = 0            # Größe für kurze Texte in der Bildmitte, 0 = wie ``size``
     max_lines: int = 1             # so viele Zeilen darf eine Einblendung haben
     fit: bool = False              # so groß, dass der Text die Breite füllt
+    pop_in: bool = True            # beim Erscheinen kurz aufspringen, sonst steht der Text sofort
 
     @classmethod
     def from_json(cls, d: dict | None) -> SubStyle:
@@ -245,7 +247,7 @@ LOOKS = {
 #: Positionen für einzelne Zeilen und als Vorgabe im Stil: Name, Seite, Höhe im Quer- und im Hochformat
 POSITIONS = {
     "zentriert": ("Zentriert", "mitte", 0.5, 0.5),
-    "unten": ("Unten zentriert", "mitte", 0.86, 0.68),
+    "unten": ("Unten zentriert", "mitte", 0.91, 0.68),
     "rechts": ("Rechts (Voicechat)", "rechts", 0.5, 0.5),
 }
 
@@ -271,26 +273,27 @@ PRESETS: dict[str, SubStyle] = {
     "Karaoke": SubStyle(font="Poppins ExtraBold", size=100, highlight="#FFB300", mode="karaoke", words=4),
     "Schlicht": SubStyle(font="Poppins", size=86, uppercase=False, outline=5, shadow=2, mode="aus", words=5),
     "Kobe (Gelb/Lila)": SubStyle(font="Verdana", color=LOOKS["kobe"].color, highlight=LOOKS["kobe"].highlight,
-                                 outline_color=LOOKS["kobe"].outline, outline=8, shadow=0, mode="aus",
-                                 pos_y=0.5, fit=True),
+                                 outline_color=LOOKS["kobe"].outline, outline=4.6, shadow=0, mode="aus",
+                                 pos_y=0.5, fit=True, pop_in=False),
 }
 DEFAULT_PRESET = "Gelb-Pop"
 
 
 def _landscape(s: SubStyle) -> SubStyle:
     """Hochformat-Vorlage fürs Querformat: kleiner, mehr Wörter pro Zeile, unten statt in der Mitte."""
-    return replace(s, size=round(s.size * 0.75), outline=float(round(s.outline * 0.75)),
+    return replace(s, size=round(s.size * 0.75), outline=float(round(s.outline * 0.75, 1 if s.fit else 0)),
                    shadow=float(round(s.shadow * 0.75)), words=s.words if s.words == 1 else s.words * 2,
                    pos_y=s.pos_y if s.fit else 0.86)
 
 
 DEFAULT_PRESET_QUER = "CS2 Standard"
 PRESETS_QUER: dict[str, SubStyle] = {
-    # Nach Nutzerwerten aus VEGAS „Titel & Text“: Verdana, weiß, Größe 12 (lang) bzw. 24 (kurz, zentriert),
-    # schwarzer Umriss. VEGAS-Größe 12 entspricht bei 1080p rund 72 px Schriftgrad (im VEGAS-Forum
-    # gemessen: 12 ≈ 75 px). libass rechnet mit der Zeilenhöhe, bei Verdana das 1,215-Fache.
-    DEFAULT_PRESET_QUER: SubStyle(font="Verdana", size=88, size_short=176, uppercase=False, outline=6, shadow=0,
-                                  mode="aus", words=12, max_lines=2, pos_y=0.86),
+    # Nach Nutzerwerten aus VEGAS „Titel & Text“ (Verdana, Größe 12 lang / 24 kurz, Umriss 10), nachgemessen
+    # in den fertigen Folgen bei 1080p: Großbuchstaben 47 / 94 px, Umriss 6,3 px bei Größe 24, KOBE (Größe 220)
+    # 864 px mit 60 px Umriss. Also 5,4 px Schriftgrad je VEGAS-Punkt, Umriss 10 = 5 % vom Schriftgrad.
+    # libass rechnet mit der Zeilenhöhe, bei Verdana das 1,215-Fache des Schriftgrads.
+    DEFAULT_PRESET_QUER: SubStyle(font="Verdana", size=79, size_short=158, uppercase=False, outline=3.3, shadow=0,
+                                  mode="aus", words=12, max_lines=2, pos_y=0.91, pop_in=False),
     "Klassisch": SubStyle(font="Poppins", size=70, uppercase=False, outline=5, shadow=2, mode="aus",
                                   words=8, pos_y=0.88),
     **{name: _landscape(s) for name, s in PRESETS.items() if name != "Schlicht"},
@@ -364,11 +367,29 @@ def _is_short(text: str, size: int, width: int) -> bool:
     return len(text) * size * 0.6 <= width
 
 
+#: Zeichenbreiten von Verdana (Großbuchstaben) im Verhältnis zur libass-Größe, übrige 0,64
+_CAP_WIDTHS = {c: w for chars, w in (("W@%", 0.89), ("MÆŒ", 0.80), ("OQÖ", 0.65), ("GDHNUÜ", 0.64),
+                                     ("ABCKRSVXZÄ", 0.58), ("EPTY0123456789?", 0.53), ("FL", 0.48),
+                                     ("IJ", 0.38), (".,:;!'| ", 0.33)) for c in chars}
+
+
 def _fit_size(text: str, pw: int, ph: int, smallest: int) -> int:
-    """Größe, bei der ``text`` (Großbuchstaben) fast die ganze Breite füllt, höchstens das halbe Bild hoch."""
-    # Zeichenbreiten von Verdana im Verhältnis zur Größe (grob, breiter als die meisten Schriften)
-    width = sum(0.84 if c in "WMÆŒ@%" else 0.36 if c in "IJ.,:;!'| " else 0.64 for c in text.upper())
-    return int(max(smallest, min(ph * 0.5, pw * 0.86 / max(0.64, width))))
+    """Größe, bei der ``text`` (Großbuchstaben) fast die ganze Breite füllt. Höchstens so hoch wie KOBE in
+    den Folgen: Großbuchstaben 80 % der Bildhöhe, das ist bei Verdana Größe = 1,337 x Bildhöhe."""
+    width = sum(_CAP_WIDTHS.get(c, 0.64) for c in text.upper())
+    return int(max(smallest, min(ph * 1.337, pw * 0.92 / max(0.33, width))))
+
+
+KOBE_SYLLABLE = 0.4         # so lange steht „KO“ höchstens, in den Folgen 0,2 bis 0,4 s
+
+
+def _split_kobe(cue: Cue, end: float) -> list[tuple[float, float, str]]:
+    """KOBE erscheint wie in den Folgen in zwei Silben nacheinander: erst „KO“, dann „BE“."""
+    m = re.fullmatch(r"(\W*KO)(BE\W*)", cue.text.strip().upper())
+    if not m or end <= cue.start:
+        return []
+    cut = cue.start + min(KOBE_SYLLABLE, (end - cue.start) / 2)
+    return [(cue.start, cut, m[1]), (cut, end, m[2])]
 
 
 def build_ass(words: list[Word], style: SubStyle, duration: float | None = None,
@@ -408,8 +429,9 @@ def build_ass(words: list[Word], style: SubStyle, duration: float | None = None,
         # rechts: eigene Ränder, damit lange Texte schon ab der Bildmitte umbrechen
         margins = f"{pw // 2},{int(pw * 0.03)}" if right else "0,0"
         place = f"\\an6\\pos({int(pw * 0.97)},{int(ph * y)})" if right else f"\\an5\\pos({pw // 2},{int(ph * y)})"
+        kobe = _split_kobe(cue, cue.end) if fit and not right else []
         if fit and not right:
-            fs = _fit_size(cue.text, pw, ph, s.size)
+            fs = min(_fit_size(t, pw, ph, s.size) for t in ([t for *_, t in kobe] or [cue.text]))
         elif s.size_short and not right and 0.35 <= y <= 0.65 and _is_short(cue.text, s.size_short, pw - 180):
             fs = s.size_short
         else:
@@ -425,18 +447,21 @@ def build_ass(words: list[Word], style: SubStyle, duration: float | None = None,
             cue_end = nxt          # kein Flackern zwischen dicht folgenden Einblendungen
         elif nxt is None and duration:
             cue_end = min(max(cue_end, cue_end + 0.3), duration)
+        jump = "\\fscx88\\fscy88\\t(0,90,\\fscx100\\fscy100)" if s.pop_in and not fit else ""
+        if kobe:
+            lines += [(a, b, f"{{{pos}}}{_esc(t)}", margins) for a, b, t in _split_kobe(cue, cue_end)]
+            continue
         texts = [(w.text.upper() if s.uppercase or fit else w.text) for w in cue.words]
         texts = [_esc(t) for t in texts]
         if s.mode == "aus":
-            lines.append((cue.start, cue_end, f"{{{pos}\\fscx88\\fscy88\\t(0,90,\\fscx100\\fscy100)}}"
-                                              + " ".join(texts), margins))
+            lines.append((cue.start, cue_end, f"{{{pos}{jump}}}" + " ".join(texts), margins))
             continue
         for i, w in enumerate(cue.words):
             t0 = cue.start if i == 0 else w.start
             t1 = cue.words[i + 1].start if i + 1 < len(cue.words) else cue_end
             if t1 <= t0:
                 continue
-            intro = "\\fscx88\\fscy88\\t(0,90,\\fscx100\\fscy100)" if i == 0 else ""
+            intro = jump if i == 0 else ""
             parts = []
             for j, t in enumerate(texts):
                 if s.mode == "einzeln":
@@ -479,6 +504,10 @@ class TikTokSettings:
         """``fmt`` steht nicht in den Daten: Jedes Format hat seine eigenen gemerkten Einstellungen."""
         d = d if isinstance(d, dict) else {}
         base = cls.default(fmt)
+        style = d.get("style")
+        if fmt == QUER and d.get("preset") == DEFAULT_PRESET_QUER and isinstance(style, dict) and "pop_in" not in style:
+            # Vorlage unverändert, aber noch mit den geschätzten Maßen aus 0.12/0.13 gespeichert
+            d = {**d, "style": {**asdict(base.style), "enabled": style.get("enabled", True)}}
         return cls(Framing.from_json(d.get("framing")), _from_json(SubStyle, d.get("style"), base.style),
                    str(d.get("preset") or base.preset), fmt)
 

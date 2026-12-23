@@ -15,7 +15,8 @@ from pathlib import Path
 from PySide6.QtCore import QCoreApplication, QItemSelectionModel, QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QPixmap, QRawFont
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QGroupBox,
+    QAbstractItemView, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
+    QFileDialog, QFormLayout, QGroupBox,
     QApplication, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
     QSlider, QSpinBox,
     QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
@@ -478,6 +479,8 @@ class TikTokEditor(QDialog):
         for key, text in tiktok.MODES.items():
             self.mode.addItem(text, key)
         f.addRow("Hervorhebung:", self.mode)
+        self.pop_in = QCheckBox("Text springt beim Erscheinen kurz auf")
+        f.addRow("", self.pop_in)
         self.size_short = QSpinBox(minimum=0, maximum=400, suffix=" px")
         self.size_short.setSpecialValueText("wie oben")
         self.size_short.setToolTip("Kurze Texte in der Bildmitte dürfen größer sein als lange Untertitel")
@@ -500,7 +503,7 @@ class TikTokEditor(QDialog):
         cr.addWidget(self.c_hl)
         cr.addStretch(1)
         f.addRow("Farben:", cr)
-        self.outline = QSpinBox(minimum=0, maximum=20, suffix=" px")
+        self.outline = QDoubleSpinBox(minimum=0, maximum=20, decimals=1, singleStep=0.5, suffix=" px")
         self.c_outline = ColorButton("#000000", "Konturfarbe")
         orow = QHBoxLayout()
         orow.addWidget(self.outline)
@@ -549,7 +552,7 @@ class TikTokEditor(QDialog):
             wdg.valueChanged.connect(self._style_changed)
         for wdg in (self.font, self.mode, self.side):
             wdg.currentIndexChanged.connect(self._style_changed)
-        for wdg in (self.upper, self.bold, self.italic, self.box, self.fit):
+        for wdg in (self.upper, self.bold, self.italic, self.box, self.fit, self.pop_in):
             wdg.toggled.connect(self._style_changed)
         for wdg in (self.c_text, self.c_hl, self.c_outline, self.c_shadow, self.c_box):
             wdg.changed.connect(self._style_changed)
@@ -633,6 +636,7 @@ class TikTokEditor(QDialog):
             self.size_short.setValue(st.size_short)
             self.max_lines.setValue(st.max_lines)
             self.fit.setChecked(st.fit)
+            self.pop_in.setChecked(st.pop_in)
             self.side.setCurrentIndex(max(0, self.side.findData(st.side)))
             self.size.setValue(st.size)
             self.upper.setChecked(st.uppercase)
@@ -640,7 +644,7 @@ class TikTokEditor(QDialog):
             self.nwords.setValue(st.words)
             self.c_text.set_color(st.color)
             self.c_hl.set_color(st.highlight)
-            self.outline.setValue(int(round(st.outline)))
+            self.outline.setValue(st.outline)
             self.c_outline.set_color(st.outline_color)
             self.shadow.setValue(int(round(st.shadow)))
             self.c_shadow.set_color(st.shadow_color)
@@ -657,12 +661,13 @@ class TikTokEditor(QDialog):
         st = tiktok.SubStyle(
             font=self.font.currentData(), size=self.size.value(), uppercase=self.upper.isChecked(),
             color=self.c_text.color, highlight=self.c_hl.color, outline_color=self.c_outline.color,
-            outline=float(self.outline.value()), shadow=float(self.shadow.value()), shadow_color=self.c_shadow.color,
+            outline=round(self.outline.value(), 1), shadow=float(self.shadow.value()), shadow_color=self.c_shadow.color,
             box=self.box.isChecked(), box_color=self.c_box.color, box_opacity=self.box_op.value() / 100,
             mode=self.mode.currentData(), words=self.nwords.value(), pos_y=self.pos_y.value() / 100,
             enabled=self.subs_on.isChecked(), bold=self.bold.isChecked(), italic=self.italic.isChecked(),
             spacing=float(self.spacing.value()), side=self.side.currentData(), fit=self.fit.isChecked(),
-            size_short=self.size_short.value(), max_lines=self.max_lines.value())
+            size_short=self.size_short.value(), max_lines=self.max_lines.value(),
+            pop_in=self.pop_in.isChecked())
         return tiktok.TikTokSettings(fr, st, self.preset.currentText(), self.fmt)
 
     def _preset_chosen(self, _i: int = 0) -> None:
