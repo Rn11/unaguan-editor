@@ -308,7 +308,7 @@ def test_settings_survive_a_locked_file(monkeypatch):
         return real(self, *a, **k)
     monkeypatch.setattr(Path, "read_bytes", locked)
     assert state.set_setting("b", 2) is False           # nicht mit {"b": 2} alles andere löschen
-    monkeypatch.setattr(Path, "read_text", real)
+    monkeypatch.setattr(Path, "read_bytes", real)
     assert state.get_setting("a") == 1
 
 
