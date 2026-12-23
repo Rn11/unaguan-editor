@@ -180,7 +180,7 @@ def run_update(folder, tmp_path):
     finally:
         print("update.log:\n" + log())
         print("Fenster:", {p: windows(p) for p in pids()})
-        for p in state.glob("*.log"):
+        for p in state.glob("cs2clipper.log"):
             print(p.name, p.read_text(encoding="utf-8", errors="replace")[-1500:])
     assert "Fehler" not in log()
     assert digest(folder / EXE) == new_exe_digest()

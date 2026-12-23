@@ -135,6 +135,7 @@ jobs:
           PAKETTEST_DIR: neu
           PAKETTEST_ALT_APP: alt/CS2Clipper
           PAKETTEST_ALTE_SETUPS: alte-setups
+          PYTHONIOENCODING: utf-8
         run: |
           $env:PAKETTEST_VERSION = python -c "import cs2clipper; print(cs2clipper.__version__)"
           python -m pytest tests/paket -v -s -p no:cacheprovider -o faulthandler_timeout=0
