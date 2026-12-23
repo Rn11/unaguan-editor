@@ -15,6 +15,15 @@ Abschnitt). Beim Erhöhen der Version wird die Überschrift durch die Versionsnu
 
 ## Unveröffentlicht
 
+**Neu**
+- **Neue Untertitel-Vorlage „CS2 Standard“ im Querformat:** Verdana, weiß mit schwarzem Umriss, kurze Texte in der
+  Bildmitte doppelt so groß, lange Texte mit Zeilenumbruch. Sie ist jetzt die Voreinstellung. Wer schon einen Stil
+  eingestellt hat, wählt sie im Reiter **Stil** unter **Vorlage**.
+- **KOBE füllt jetzt groß die Bildmitte:** Verdana in Gelb mit violettem Umriss, die Größe passt sich dem Text an.
+  Für eine einzelne Zeile markieren und als Farbe **KOBE** wählen, für den ganzen Clip die Vorlage nehmen.
+- **Position der Untertitel per Klick:** Zentriert, unten zentriert oder rechts (für Voicechat), im Reiter **Stil** für
+  alle Zeilen oder im Reiter **Untertitel** nur für die markierten.
+
 **Behoben (Installation und Updates)**
 - **Update hält schlechtes Internet aus:** Reißt die Verbindung beim Herunterladen ab, lädt CS2 Clipper an derselben Stelle weiter, statt von vorn zu beginnen. Ohne Internet, bei voller Festplatte oder wenn GitHub gestört ist, steht im Fenster jetzt auf Deutsch, was los ist.
 - **Ein misslungenes Update macht nichts mehr kaputt:** Ist beim Aktualisieren eine Datei gesperrt oder das Setup bricht ab, bleibt die bisherige Version vollständig erhalten. Vorher konnten alte und neue Dateien gemischt liegen bleiben.
