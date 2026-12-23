@@ -112,6 +112,7 @@ Hier siehst du alle erkannten Clips.
 - **Spalten anpassen**: Zieh einen Spaltenkopf mit der Maus an eine andere Stelle. **Rechtsklick** auf die Spaltenköpfe blendet Spalten ein oder aus, dort gibt es auch **Standard-Spalten wiederherstellen**. „Quelle“ steht standardmäßig ganz hinten. Die App merkt sich deine Spalten für den nächsten Start.
 - **Rot**: Der Clip ist fehlerhaft und wird nicht geschnitten. Die Spalte **Hinweis** sagt dir warum.
 - **Gelb**: Achte drauf. Der Clip wird geschnitten, aber es gibt eine Warnung.
+- **Farbig unterlegte Wörter im Kommentar** sind deine eigenen Anmerkungen: **orange** = kürzen (`vllt kürzer`, `schnibbeln`, `trimmen` …), **türkis** = andere Zeit (`vllt erst ab 17:32`, `nur bis 25:03`), **rosa** = Teil einer Reihe (`part 1`, `Teil 2`). Die Clips bleiben immer in der Reihenfolge deiner Notizen.
 - **Tabelle unten**: alle Probleme mit einem **Vorschlag**, z. B. `12:75 → 12:57`.
 - **Ende vor dem Start** (z. B. `12:30  12:05`): Meist ist das Ende um eine Ziffer falsch und soll etwas später sein. Die App schlägt deshalb zuerst vor, eine Ziffer des Endes um 1 zu erhöhen (`12:05 → 13:05` = eine Minute später, oder 10 Sekunden später), danach Zahlendreher. Gibt es mehrere Vorschläge, wählst du sie in der Spalte **Vorschlag** aus.
 
@@ -179,6 +180,17 @@ Hier kannst du dir die Stellen ansehen und prüfen, ob alles stimmt und vollstä
 3. **Zoom**: **Z** zoomt auf den ausgewählten Clip, das **Mausrad** zoomt an der Mausposition, **Shift+Z** zeigt wieder alles. Im Zoom kannst du Ränder sekundengenau ziehen.
 
 Dabei bleibt deine Zeile so, wie du sie geschrieben hast: `~`, Klammern, Tabs und Kommentar werden nicht angefasst, nur die Zeit ändert sich.
+
+### Anmerkungen wie „vllt erst ab 17:32“
+
+![Anmerkungen im Player](images/17_anmerkungen.png)
+
+Unter der Zeitleiste steht die Anmerkung des ausgewählten Clips. Nennt sie eine Zeit innerhalb des Clips, ist die Stelle auf der Zeitleiste türkis markiert, und der Teil, der wegfallen würde, ist schraffiert. Ein Klick auf die Marke springt dorthin (bei sehr schmalen Clips vorher mit **Z** heranzoomen).
+
+- **▶ Ab 17:32 ansehen** spielt ab dieser Stelle und ändert nichts. Bei „nur bis …“ startet das Video 3 Sekunden vorher.
+- **Clip ab 17:32 beginnen** (bei „nur bis …“: **Clip bei … enden**) übernimmt den Schnitt in deine Notizdatei. Das geht nur, wenn **Bearbeiten** an ist (Strg+E). **Strg+Z** nimmt es zurück.
+
+Clips mit „vllt kürzer“ oder „schnibbeln“ haben auf der Zeitleiste eine orange Kante, „part 1“ und „Teil 2“ ein rosa Schild.
 
 ### Neuen Clip eintragen
 

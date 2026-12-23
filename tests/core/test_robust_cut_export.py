@@ -64,7 +64,7 @@ def test_locked_target_gives_clear_message_and_no_leftovers(tmp_path, monkeypatc
     monkeypatch.setattr(C, "keyframes_around", lambda *a, **k: (None, None))
     monkeypatch.setattr(C, "require_tool", lambda n: Path(n))
 
-    def fake(cmd, tmp, cancel, timeout=None):
+    def fake(cmd, tmp, cancel, timeout=None, cwd=None):
         tmp.write_bytes(b"clip")
         return True, ""
 
@@ -72,6 +72,7 @@ def test_locked_target_gives_clear_message_and_no_leftovers(tmp_path, monkeypatc
         raise PermissionError(13, "Permission denied", str(a), None, str(b))
 
     monkeypatch.setattr(C, "_run_ffmpeg", fake)
+    monkeypatch.setattr(C, "output_length", lambda *a: 4.0)
     monkeypatch.setattr(C, "replace_retry", locked)
     status, msg = backend.run_job(job, C.CutOptions())
     assert status == "fehler" and job.output.name in msg and ".teil" not in msg

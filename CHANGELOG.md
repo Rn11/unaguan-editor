@@ -16,6 +16,13 @@ Abschnitt). Beim Erhöhen der Version wird die Überschrift durch die Versionsnu
 ## Unveröffentlicht
 
 **Neu**
+- **Anmerkungen in den Timestamps farbig markiert:** „vllt kürzer“ oder „schnibbeln“ ist orange, „erst ab …“ und
+  „nur bis …“ türkis, „part 1“ und „Teil 2“ rosa. Das gilt für die Tabellen, die Clipliste und die Zeitleiste im
+  Player. Die Reihenfolge der Clips ändert sich nicht.
+- **„vllt erst ab 17:32“ direkt im Player prüfen und schneiden:** Die Stelle ist auf der Zeitleiste markiert, unter dem
+  Video stehen **▶ Ab 17:32 ansehen** und **Clip ab 17:32 beginnen**. Der zweite Knopf ändert den Start in der
+  Notizdatei, geht nur mit **Bearbeiten** (Strg+E) und lässt sich mit Strg+Z zurücknehmen. Bei „nur bis …“ geht
+  dasselbe mit dem Ende.
 - **Neue Untertitel-Vorlage „CS2 Standard“ im Querformat:** Verdana, weiß mit schwarzem Umriss, kurze Texte in der
   Bildmitte doppelt so groß, lange Texte mit Zeilenumbruch. Sie ist jetzt die Voreinstellung. Wer schon einen Stil
   eingestellt hat, wählt sie im Reiter **Stil** unter **Vorlage**.
@@ -24,7 +31,23 @@ Abschnitt). Beim Erhöhen der Version wird die Überschrift durch die Versionsnu
 - **Position der Untertitel per Klick:** Zentriert, unten zentriert oder rechts (für Voicechat), im Reiter **Stil** für
   alle Zeilen oder im Reiter **Untertitel** nur für die markierten.
 
-**Behoben (Stabilität)**
+**Behoben**
+- **Keine leeren Clips mehr:** Fehlt ein Abschnitt in der Aufnahme (OBS abgestürzt, Datei nur halb kopiert), meldet die
+  App das jetzt als Fehler. Bisher entstand eine leere Datei, die als fertig galt. Ist nur ein Teil da, steht im
+  Protokoll, wie viele Sekunden der Clip hat.
+- **Abgebrochene OBS-Aufnahmen (MKV) lassen sich für Discord, TikTok und mit Untertiteln exportieren.** Bisher hieß es
+  dort immer, der Abschnitt liege hinter dem Ende des Videos.
+- **Aufnahmen im Format `.ts` verlieren keine Bilder mehr:** Am Anfang der Clips fehlte sonst alles bis zum nächsten
+  Keyframe oder das Bild stand.
+- **Videos mit ungerader Bildgröße** lassen sich framegenau schneiden und für Discord exportieren, hochkant gedrehte
+  Handy-Videos behalten im Export ihr Seitenverhältnis.
+- **Grafikkarte bleibt nach einem einzelnen Fehler aktiv:** Sie wird erst nach dem zweiten Ausfall bis zum Neustart
+  übergangen. Ein voller Datenträger zählt nicht mehr als Ausfall, und der Export bricht dann sofort ab.
+- **Lässt sich ein Clip nicht verlustfrei kopieren,** wird er im Standardmodus automatisch neu kodiert.
+- **Hängt ffmpeg beim Kopieren** (z. B. Netzlaufwerk weg), wird es nach einem Zeitlimit beendet, statt ewig zu warten.
+- **Gesperrte Dateien:** Eine in VEGAS geöffnete Importliste verhindert nicht mehr die übrigen Listen, und eine
+  gesperrte SRT-Datei lässt den fertigen Export nicht mehr als fehlgeschlagen erscheinen.
+- **Verständliche Fehlermeldungen beim TikTok- und Untertitel-Export** statt englischer ffmpeg-Ausgaben.
 - **Nach einem Absturz oder Stromausfall ist die Sitzung wieder da:** Videos, Notizen, Zuordnung und Einstellungen
   werden jetzt alle 30 Sekunden gesichert, nicht mehr nur beim Beenden.
 - **Beenden klappt immer:** Die App konnte beim Schließen abstürzen oder unsichtbar weiterlaufen, wenn gerade noch

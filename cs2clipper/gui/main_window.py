@@ -21,7 +21,7 @@ from cs2clipper.core import selfupdate, state
 
 from cs2clipper.core import tiktok as tiktok_core
 
-from . import backend, folders, hotkeys, session, update_check
+from . import backend, folders, hint_marks, hotkeys, session, update_check
 from .notes_watch import NotesWatcher, ParseWorker
 from .player import PlayerWidget
 from .worker import CutWorker, ProbeWorker, start_in_thread
@@ -415,6 +415,7 @@ class MainWindow(QMainWindow):
         self.seen_btn.setEnabled(False)
         self.clip_table = _table(CLIP_COLUMNS)
         self.clip_table.setAlternatingRowColors(False)   # Streifen je Video statt je Zeile
+        self.clip_table.setItemDelegateForColumn(CLIP_COLUMNS.index("Kommentar"), hint_marks.HintDelegate(self.clip_table))
         self._setup_clip_header()
         self.issue_table = _table(["Art", "Quelle", "Zeile", "Video", "Problem", "Vorschlag"])
         self.issue_table.itemSelectionChanged.connect(self._issue_selected)
@@ -465,6 +466,7 @@ class MainWindow(QMainWindow):
         row.addWidget(self.only_problems)
         t.addLayout(row)
         t.addWidget(self.clip_table)
+        t.addWidget(QLabel(hint_marks.legend_html()))
         bottom = QWidget()
         b = QVBoxLayout(bottom)
         b.setContentsMargins(0, 0, 0, 0)
@@ -1434,6 +1436,7 @@ class MainWindow(QMainWindow):
         self._zoom_changed: set[int] = set()      # id(clip): Zoom seit dem Schneiden geändert
         self._cut_choice: dict[tuple, bool] = {}  # Haken, die der Nutzer selbst gesetzt hat
         self.cut_table = _table(["Schneiden", "Video", "Nr", "Start", "Ende", "Kommentar", "Erledigt"])
+        self.cut_table.setItemDelegateForColumn(5, hint_marks.HintDelegate(self.cut_table))
         self.cut_table.setToolTip("Haken = wird geschnitten. Schon geschnittene Clips haben keinen Haken;\n"
                                   "mit Haken werden sie noch einmal geschnitten (überschreiben oder als neue Fassung).\n"
                                   "Gelb = geschnitten, aber die Zeiten in der Notiz oder der Zoom sind inzwischen andere.")
