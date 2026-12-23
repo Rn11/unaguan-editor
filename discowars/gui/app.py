@@ -1,10 +1,14 @@
 """Start der Desktop-Oberfläche: ``python -m discowars [projekt.punkte.json|wertungen.csv]``."""
 from __future__ import annotations
 
+import faulthandler
+import os
 import sys
+import time
+import traceback
 from pathlib import Path
 
-from PySide6.QtCore import QLibraryInfo, QLocale, QTimer, QTranslator
+from PySide6.QtCore import QLibraryInfo, QLocale, QThread, QTimer, QTranslator
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication
 
@@ -61,6 +65,51 @@ def create_window(argv: list[str] | None = None):
     return win
 
 
+ERROR_LOG = "fehler.log"
+MAX_LOG_BYTES = 500_000
+
+
+def install_error_log(win) -> None:
+    """Unerwartete Fehler nicht verschlucken: in ``fehler.log`` schreiben, Stand sichern, kurz melden.
+    Harte Abstürze (Qt, Videotreiber) landen über ``faulthandler`` in derselben Datei."""
+    from .. import __version__
+    from . import util as U
+    try:
+        path = U.state_dir() / ERROR_LOG
+        if path.exists() and path.stat().st_size > MAX_LOG_BYTES:
+            os.replace(path, path.with_name(ERROR_LOG + ".alt"))
+        log = open(path, "a", encoding="utf-8", errors="replace")   # noqa: SIM115 – offen bis zum Programmende
+        faulthandler.enable(log)
+    except (OSError, RuntimeError, ValueError):
+        return
+    busy = [False]
+
+    def hook(typ, exc, tb):
+        if issubclass(typ, KeyboardInterrupt):
+            sys.__excepthook__(typ, exc, tb)
+            return
+        text = "".join(traceback.format_exception(typ, exc, tb))
+        try:
+            log.write(f"--- {time.strftime('%d.%m.%Y %H:%M:%S')} · Version {__version__}\n{text}\n")
+            log.flush()
+            if sys.stderr is not None:
+                sys.stderr.write(text)
+        except (OSError, ValueError):
+            pass
+        if busy[0] or QThread.currentThread() is not win.thread():
+            return
+        busy[0] = True
+        try:
+            saved = " Der Stand ist gesichert." if win.autosave() else ""
+            win.notify(f"Unerwarteter Fehler.{saved} Einzelheiten: {path}", error=True, ms=8000)
+        except Exception:  # noqa: BLE001 – die Fehlermeldung darf nicht selbst zum Fehler werden
+            pass
+        finally:
+            busy[0] = False
+    win._error_log = log
+    sys.excepthook = hook
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     app = QApplication.instance() or QApplication([sys.argv[0] if sys.argv else "discowars"])
@@ -68,9 +117,14 @@ def main(argv: list[str] | None = None) -> int:
     from ..updates import hold_mutex
     app._dw_mutex = hold_mutex()      # damit Setup/Update eine laufende App erkennt
     win = create_window(argv)
+    install_error_log(win)
     win.show()
     QTimer.singleShot(0, win.offer_recovery)
-    return app.exec()
+    code = app.exec()
+    from .workers import any_unfinished
+    if any_unfinished():
+        os._exit(code)
+    return code
 
 
 if __name__ == "__main__":

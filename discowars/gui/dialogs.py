@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComb
                                QLineEdit, QPlainTextEdit, QPushButton, QRadioButton, QSpinBox, QTableWidget,
                                QTableWidgetItem, QTextBrowser, QVBoxLayout)
 
-from ..model import Event, Project, format_points
+from ..model import MAX_PRODUCT, Event, Project, format_points
 from .util import KIND_NAMES, fmt_time, known_brands, parse_time
 
 SHORTCUTS_HTML = """
@@ -74,7 +74,7 @@ class RevealDialog(QDialog):
         self.setWindowTitle("Auflösung")
         f = QFormLayout(self)
         self.nr = QSpinBox()
-        self.nr.setRange(1, max(product_count, product, 1) + 5)
+        self.nr.setRange(1, min(max(product_count, product, 1) + 5, MAX_PRODUCT))
         self.nr.setValue(product)
         f.addRow("Produkt Nr.", self.nr)
         self.name = QLineEdit()
