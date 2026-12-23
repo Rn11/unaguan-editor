@@ -22,13 +22,15 @@ class Word:
     end: float
     text: str
     look: str = ""      # Farbe dieser Zeile (Schlüssel in tiktok.LOOKS), leer = wie im Stil
+    pos: str = ""       # Position dieser Zeile (Schlüssel in tiktok.POSITIONS), leer = wie im Stil
 
     def to_json(self) -> list:
-        return [round(self.start, 3), round(self.end, 3), self.text] + ([self.look] if self.look else [])
+        return [round(self.start, 3), round(self.end, 3), self.text] + (
+            [self.look, self.pos] if self.look or self.pos else [])
 
     @classmethod
     def from_json(cls, v: list) -> Word:
-        return cls(float(v[0]), float(v[1]), str(v[2]), str(v[3]) if len(v) > 3 else "")
+        return cls(float(v[0]), float(v[1]), str(v[2]), *(str(x) for x in v[3:5]))
 
 
 @dataclass
@@ -47,6 +49,10 @@ class Cue:
     @property
     def look(self) -> str:
         return self.words[0].look if self.words else ""
+
+    @property
+    def pos(self) -> str:
+        return self.words[0].pos if self.words else ""
 
     @property
     def text(self) -> str:
@@ -167,7 +173,7 @@ def group_words(words: list[Word], max_words: int = 3, max_chars: int = 20,
                 max_gap: float = 0.7) -> list[Cue]:
     """Wörter zu kurzen Einblendungen zusammenfassen (TikTok-typisch 1–4 Wörter).
 
-    Neue Einblendung bei: Wortzahl erreicht, zu viele Zeichen, Sprechpause, Satzende oder andere Farbe.
+    Neue Einblendung bei: Wortzahl erreicht, zu viele Zeichen, Sprechpause, Satzende andere Farbe oder andere Position.
     """
     max_words = max(1, int(max_words))
     cues: list[Cue] = []
@@ -178,7 +184,7 @@ def group_words(words: list[Word], max_words: int = 3, max_chars: int = 20,
             gap = w.start - cur[-1].end
             sentence_end = cur[-1].text[-1:] in ".!?…"
             if len(cur) >= max_words or (chars > max_chars and len(cur) >= 1) or gap > max_gap \
-                    or sentence_end or w.look != cur[-1].look:
+                    or sentence_end or (w.look, w.pos) != (cur[-1].look, cur[-1].pos):
                 cues.append(Cue(cur))
                 cur = []
         cur.append(w)
@@ -192,12 +198,14 @@ def retext_cue(cue: Cue, new_text: str) -> Cue:
     Zeiten, sonst werden die neuen Wörter auf die Zeit der Einblendung verteilt."""
     parts = new_text.split()
     if len(parts) == len(cue.words):
-        return Cue([Word(w.start, w.end, p, cue.look) for w, p in zip(cue.words, parts)])
-    return recolor_cue(Cue(spread_words(new_text, cue.start, cue.end)), cue.look)
+        return Cue([Word(w.start, w.end, p, cue.look, cue.pos) for w, p in zip(cue.words, parts)])
+    return restyle_cue(Cue(spread_words(new_text, cue.start, cue.end)), cue.look, cue.pos)
 
 
-def recolor_cue(cue: Cue, look: str) -> Cue:
-    return Cue([Word(w.start, w.end, w.text, look) for w in cue.words])
+def restyle_cue(cue: Cue, look: str | None = None, pos: str | None = None) -> Cue:
+    """Farbe und/oder Position einer Zeile setzen (``None`` = unverändert, leer = wie im Stil)."""
+    return Cue([Word(w.start, w.end, w.text, w.look if look is None else look, w.pos if pos is None else pos)
+                for w in cue.words])
 
 
 def _srt_time(t: float) -> str:
@@ -278,7 +286,7 @@ def shift(words: list[Word], offset: float, length: float | None = None) -> list
         s, e = w.start + offset, w.end + offset
         if e <= 0 or (length is not None and s >= length):
             continue
-        out.append(Word(max(0.0, s), e if length is None else min(e, length), w.text, w.look))
+        out.append(Word(max(0.0, s), e if length is None else min(e, length), w.text, w.look, w.pos))
     return out
 
 

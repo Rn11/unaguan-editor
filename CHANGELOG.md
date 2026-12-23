@@ -23,6 +23,13 @@ Abschnitt). Beim Erhöhen der Version wird die Überschrift durch die Versionsnu
   Video stehen **▶ Ab 17:32 ansehen** und **Clip ab 17:32 beginnen**. Der zweite Knopf ändert den Start in der
   Notizdatei, geht nur mit **Bearbeiten** (Strg+E) und lässt sich mit Strg+Z zurücknehmen. Bei „nur bis …“ geht
   dasselbe mit dem Ende.
+- **Neue Untertitel-Vorlage „CS2 Standard“ im Querformat:** Verdana, weiß mit schwarzem Umriss, kurze Texte in der
+  Bildmitte doppelt so groß, lange Texte mit Zeilenumbruch. Sie ist jetzt die Voreinstellung. Wer schon einen Stil
+  eingestellt hat, wählt sie im Reiter **Stil** unter **Vorlage**.
+- **KOBE füllt jetzt groß die Bildmitte:** Verdana in Gelb mit violettem Umriss, die Größe passt sich dem Text an.
+  Für eine einzelne Zeile markieren und als Farbe **KOBE** wählen, für den ganzen Clip die Vorlage nehmen.
+- **Position der Untertitel per Klick:** Zentriert, unten zentriert oder rechts (für Voicechat), im Reiter **Stil** für
+  alle Zeilen oder im Reiter **Untertitel** nur für die markierten.
 
 ## 0.12.0
 

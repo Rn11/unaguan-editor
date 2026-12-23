@@ -1,12 +1,13 @@
 """Eigene Schriften: Name lesen, übernehmen, im Bild benutzen."""
 import shutil
+import sys
 
 import pytest
 
 from cs2clipper.core import fonts, tiktok
 
 
-@pytest.mark.parametrize("name", list(tiktok.FONTS))
+@pytest.mark.parametrize("name", [n for n in tiktok.FONTS if n not in tiktok.SYSTEM_FONTS])
 def test_reads_names_of_bundled_fonts(name):
     names = fonts.scan([tiktok.FONTS_DIR])
     assert any(n.startswith(name) for n in names)
@@ -33,3 +34,9 @@ def test_broken_and_wrong_files_give_german_errors(tmp_path):
         with pytest.raises(fonts.FontError):
             fonts.add_font(p)
     assert fonts.scan([tmp_path, tmp_path / "fehlt"]) == {}
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Verdana gibt es nur unter Windows sicher")
+def test_verdana_is_found_on_windows():
+    files = [d / f for d in fonts.system_dirs() for f in tiktok.SYSTEM_FONTS.values()]
+    assert [fonts.font_name(p) for p in files if p.is_file()] == ["Verdana"]
