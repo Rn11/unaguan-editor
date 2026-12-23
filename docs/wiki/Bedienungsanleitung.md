@@ -202,25 +202,32 @@ Die App schreibt eine neue Zeile in den Abschnitt des Videos, zeitlich passend e
 
 ### Bild-Zoom auf Chat, Killfeed und Minimap
 
-Steht im Kommentar eines Clips das Wort `chat`, `killfeed` oder `minimap`, fährt das Bild beim Schneiden weich an diesen Bereich heran und wieder zurück. Beispiel: `12:30  12:45  chat eskaliert`. Groß- und Kleinschreibung ist egal, „voice chat“ löst keinen Zoom aus.
+Steht im Kommentar eines Clips das Wort `chat`, `killfeed`, `minimap` (oder `radar`) oder `voicechat`, fährt das Bild beim Schneiden weich an diesen Bereich heran und wieder zurück. Beispiel: `12:30  12:45  chat eskaliert`. Groß- und Kleinschreibung ist egal.
 
 ![Player mit Bild-Zoom](images/15_player_zoom.png)
 
-Ohne weitere Einstellung beginnt der Zoom am Start des Clips und dauert 3 Sekunden. Genauer geht es in der Zeile **Bild-Zoom** unter der Zeitleiste (rechts erst den Clip auswählen). Lila Streifen in der Zeitleiste zeigen, wann gezoomt wird.
+**Wann beginnt der Zoom?** Bei Chat, Killfeed und Voicechat sucht die App im Clip die erste neue Zeile und zoomt kurz davor heran. Das passiert im Hintergrund, solange steht in der Zeile **Bild-Zoom** „sucht Beginn …“. Findet sie nichts, und immer bei der Minimap, beginnt der Zoom am Start des Clips.
+
+**Wie lange?** Normal 3 Sekunden. Eine andere Dauer schreibst du einfach dazu: `killfeed 5s`.
+
+**Verschieben:** Der Zoom liegt als lila Streifen in der Zeitleiste. Streifen ziehen verschiebt ihn, an den Enden ziehen ändert die Länge. **Bearbeiten** muss dafür nicht an sein. Mit dem Mausrad kannst du die Zeitleiste vorher vergrößern.
+
+Genauer geht es in der Zeile **Bild-Zoom** unter der Zeitleiste (rechts erst den Clip auswählen):
 
 - **Zoom beginnt hier**: setzt den Beginn auf die aktuelle Stelle im Video. Oder die Sekunden ab Clip-Start eintippen.
 - **Dauer**: wie lange der Zoom dauert, Heran- und Wegfahren eingerechnet.
+- **Vorschau**: zeigt den Zoom so, wie er im geschnittenen Clip aussieht. Der Player selbst zeigt das Bild immer ohne Zoom.
 - **Auswahlliste**: anderer Bereich oder **Kein Zoom**. So bekommt auch ein Clip ohne Stichwort einen Zoom.
 - **+ Zoom**: noch ein Zoom im selben Clip, an der aktuellen Stelle.
 - **Automatisch**: eigene Einstellung verwerfen, es gilt wieder der Kommentar.
 
-Der Player selbst zeigt das Bild immer ohne Zoom. Die Einstellungen merkt sich die App, deine Notizdatei wird dafür nicht geändert (**Bearbeiten** muss nicht an sein).
+Die Einstellungen merkt sich die App, deine Notizdatei wird dafür nicht geändert.
 
-**Bereiche einstellen:** Die Vorgaben sind Schätzwerte für das normale CS2-HUD in 16:9. Liegt bei dir etwas woanders, spring im Video an eine Stelle, an der man es gut sieht, und klicke auf **Bereiche …**.
+**Bereiche einstellen:** Die Vorgaben passen zum normalen CS2-HUD in 16:9. Liegt bei dir etwas woanders (anderes Seitenverhältnis, verschobenes oder größeres HUD), spring im Video an eine Stelle, an der man es gut sieht, und klicke auf **Bereiche …**.
 
 ![Zoom-Bereiche](images/16_zoom_bereiche.png)
 
-Links den Bereich wählen und das gelbe Rechteck an die richtige Stelle ziehen (Ecken = Größe, außerhalb ziehen = neu zeichnen). Der helle Ausschnitt ist das, was im Video zu sehen sein wird. Hier änderst du auch die Wörter, die den Zoom auslösen, und die Standarddauer. **Neuer Bereich …** legt eigene an, z. B. für den Punktestand.
+Links den Bereich wählen und das gelbe Rechteck an die richtige Stelle ziehen (Ecken = Größe, außerhalb ziehen = neu zeichnen). Der helle Ausschnitt ist das, was im Video zu sehen sein wird. Im gelben Rechteck sucht die App auch nach neuen Zeilen, es sollte also genau um Chat oder Killfeed liegen. Hier änderst du auch die Wörter, die den Zoom auslösen, und die Standarddauer. Ohne den Haken **Beginn automatisch suchen** startet jeder Zoom am Clip-Start. **Neuer Bereich …** legt eigene an, z. B. für den Punktestand.
 
 ### „Vielleicht“-Clips sichten
 
@@ -283,7 +290,7 @@ Die Übersicht gibt es auch in der App: Menü **Hilfe → Tastenkürzel …** od
 - Tipp für OBS: Unter *Einstellungen → Ausgabe → Aufnahme* das **Keyframe-Intervall auf 1 oder 2 s** stellen (statt 0 = automatisch, das sind oft 4 bis 8 Sekunden). Dann kann fast jeder Clip kopiert werden und das Schneiden geht viel schneller. Das wirkt nur auf neue Aufnahmen; bei alten Aufnahmen lassen sich keine Keyframes verlustfrei nachträglich einfügen.
 - **„Vielleicht“-Clips [ ] mitschneiden**: Standardmäßig an. Sie liegen im selben Ordner wie die anderen Clips, mit `vielleicht` hinter der Startzeit im Namen, z. B. `cs2_045_00-12-30_vielleicht_ace.mkv`. So bleibt die zeitliche Reihenfolge erhalten.
   - **„Vielleicht“-Clips stattdessen in eigenen Unterordner**: Wer sie lieber getrennt haben will (wie vor Version 0.6.0), setzt diesen Haken. Schon geschnittene Clips erkennt die App in beiden Ablagen und schneidet sie nicht doppelt.
-- **Bild-Zoom einrechnen**: Standardmäßig an. Zoomt auf Chat, Killfeed oder Minimap, siehe [Bild-Zoom](#bild-zoom-auf-chat-killfeed-und-minimap). Clips mit Zoom werden immer neu kodiert und beginnen genau am Start, das dauert länger als Kopieren. Die Aufnahme bleibt unverändert. Der Zoom gilt auch für Discord-Clips und Untertitel im Querformat, nicht für TikTok-Videos.
+- **Bild-Zoom einrechnen**: Standardmäßig an. Zoomt auf Chat, Killfeed, Minimap oder Voicechat, siehe [Bild-Zoom](#bild-zoom-auf-chat-killfeed-und-minimap). Clips mit Zoom werden immer neu kodiert und beginnen genau am Start, das dauert länger als Kopieren. Die Aufnahme bleibt unverändert. Der Zoom gilt auch für Discord-Clips und Untertitel im Querformat, nicht für TikTok-Videos.
 - **Zielordner**: Leer lassen, dann liegen die Clips im Ordner `clips` neben dem jeweiligen Video. Mit **Wählen …** kannst du einen anderen Ordner nehmen.
 
 **Welche Clips geschnitten werden:** Die Liste unter den Einstellungen zeigt alle Clips der zugeordneten Videos. Angehakt = wird geschnitten. Standardmäßig sind alle noch nicht geschnittenen Clips angehakt.

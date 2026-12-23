@@ -1,4 +1,4 @@
-"""Dialog „Zoom-Bereiche“: wo auf dem Bild liegen Chat, Killfeed und Minimap, und welche Wörter lösen den Zoom aus."""
+"""Dialog „Zoom-Bereiche“: wo auf dem Bild liegen Chat, Killfeed, Minimap und Voicechat, und welche Wörter lösen den Zoom aus."""
 from __future__ import annotations
 
 import subprocess
@@ -8,7 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen
 from PySide6.QtWidgets import (
-    QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+    QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
     QListWidget, QMessageBox, QPushButton, QVBoxLayout, QWidget,
 )
 
@@ -160,6 +160,10 @@ class ZoomAreasDialog(QDialog):
         self.duration = QDoubleSpinBox(minimum=zoom.MIN_DURATION, maximum=zoom.MAX_DURATION, singleStep=0.5, decimals=1,
                                        suffix=" s", value=book.duration)
         self.duration.setToolTip("Gilt für alle Clips, bei denen du im Player keine eigene Dauer eingestellt hast.")
+        self.detect = QCheckBox("Beginn automatisch suchen (erste neue Zeile in Killfeed, Chat oder Voicechat)")
+        self.detect.setToolTip("Aus = der Zoom beginnt immer am Start des Clips. Eigene Zeiten aus dem Player gelten in "
+                               "jedem Fall.")
+        self.detect.setChecked(book.detect)
         self.scale_lbl = QLabel()
         info = QLabel("Gelbes Rechteck auf den Bereich ziehen (Ecken = Größe, außerhalb ziehen = neu zeichnen). "
                       "Der helle Ausschnitt ist das, was der Zoom im Video zeigt.")
@@ -180,6 +184,7 @@ class ZoomAreasDialog(QDialog):
         form.addRow("Vergrößerung:", self.scale_lbl)
         form.addRow("Wörter im Kommentar:", self.keywords)
         form.addRow("Dauer (Standard):", self.duration)
+        form.addRow("", self.detect)
         right = QVBoxLayout()
         right.addWidget(info)
         right.addWidget(self.view, 1)
@@ -255,5 +260,7 @@ class ZoomAreasDialog(QDialog):
     def apply_to(self, book: zoom.ZoomBook) -> None:
         book.areas = [replace(a) for a in self.areas]
         book.duration = self.duration.value()
+        book.detect = self.detect.isChecked()
+        zoom.set_detect_enabled(book.detect)
         zoom.save_areas(book.areas)
         zoom.set_default_duration(book.duration)
