@@ -7,6 +7,7 @@
 
 [UninstallDelete]
 Type: files; Name: "{app}\selftest.log"
+Type: filesandordirs; Name: "{app}\_internal"
 Type: filesandordirs; Name: "{app}\.update-neu"
 Type: filesandordirs; Name: "{app}\.update-alt"
 

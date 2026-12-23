@@ -56,7 +56,8 @@ def pids():
     return [int(line.split(b'","')[1]) for line in out.splitlines() if line.startswith(b'"')]
 
 
-def has_window(pid):
+def windows(pid):
+    """Titel aller sichtbaren Fenster eines Prozesses."""
     found = []
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
@@ -64,10 +65,16 @@ def has_window(pid):
         owner = wintypes.DWORD()
         ctypes.windll.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
         if owner.value == pid and ctypes.windll.user32.IsWindowVisible(hwnd):
-            found.append(hwnd)
+            text = ctypes.create_unicode_buffer(300)
+            ctypes.windll.user32.GetWindowTextW(hwnd, text, 300)
+            found.append(text.value)
         return True
     ctypes.windll.user32.EnumWindows(cb, 0)
-    return bool(found)
+    return found
+
+
+def has_window(pid):
+    return bool(windows(pid))
 
 
 def wait_for(cond, seconds, what):
@@ -122,6 +129,7 @@ def clean(monkeypatch, tmp_path):
     for _, folder in installations():
         subprocess.run([str(Path(folder) / "unins000.exe"), *SILENT[:3]], timeout=180)
         wait_for(lambda f=folder: not Path(f, "unins000.exe").exists(), 60, "Deinstallation")
+        shutil.rmtree(folder, ignore_errors=True)       # was die Tests selbst dort abgelegt haben
 
 
 def settings(tmp_path):
@@ -142,12 +150,15 @@ def run_update(folder, tmp_path):
         p = state / "update.log"
         return p.read_text(encoding="utf-8-sig", errors="replace") if p.exists() else ""
     try:
-        wait_for(lambda: "App neu gestartet" in log() or "fehlgeschlagen" in log(), 300, "Update")
+        wait_for(lambda: "App neu gestartet" in log() or "fehlgeschlagen" in log(), 120, "Update")
         wait_for(lambda: pids() and has_window(pids()[0]), 60, "neue App zeigt kein Fenster")
         # Erst die neue App löscht den Merker, und zwar nur beim normalen Start der Oberfläche
         wait_for(lambda: not settings(tmp_path).get("pending_update"), 30, "neue App hat das Update nicht erkannt")
     finally:
-        print(log())
+        print("update.log:\n" + log())
+        print("Fenster:", {p: windows(p) for p in pids()})
+        for p in state.glob("*.log"):
+            print(p.name, p.read_text(encoding="utf-8", errors="replace")[-1500:])
     assert "Fehler" not in log()
     assert digest(folder / EXE) == new_exe_digest()
     assert settings(tmp_path).get("meine_einstellung") == "bleibt"
@@ -231,5 +242,8 @@ def test_uninstall_removes_program_but_keeps_settings(tmp_path):
     keep = tmp_path / "zustand" / SETTINGS
     keep.write_text("{}")
     subprocess.run([str(INSTALLED / "unins000.exe"), *SILENT[:3]], timeout=180)
-    wait_for(lambda: not INSTALLED.exists(), 60, "Programmordner bleibt liegen")
+    try:
+        wait_for(lambda: not INSTALLED.exists(), 60, "Programmordner bleibt liegen")
+    finally:
+        print("Reste:", list(INSTALLED.rglob("*"))[:20])
     assert keep.exists() and not installations()

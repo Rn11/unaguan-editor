@@ -10,6 +10,10 @@ import os
 from pathlib import Path
 
 
+class Response(io.BytesIO):
+    headers: dict       # eigene Klasse, weil BytesIO keine Attribute annimmt
+
+
 def prepare(updates, selfupdate, tag_prefix):
     folder = Path(os.environ["PAKETTEST_DIR"])
     files = [p for p in folder.iterdir() if p.suffix in (".exe", ".zip")]
@@ -18,7 +22,7 @@ def prepare(updates, selfupdate, tag_prefix):
     release = {"tag_name": tag_prefix + os.environ["PAKETTEST_VERSION"], "assets": assets}
 
     def _open(url, timeout, start=0):
-        f = io.BytesIO((folder / url.rsplit("/", 1)[1]).read_bytes())
+        f = Response((folder / url.rsplit("/", 1)[1]).read_bytes())
         f.headers = {"Content-Length": str(len(f.getvalue()))}
         return f
     updates.fetch_releases = lambda timeout=0: [release]

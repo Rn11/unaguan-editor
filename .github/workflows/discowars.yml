@@ -133,7 +133,7 @@ jobs:
           PAKETTEST_ALTE_SETUPS: alte-setups
         run: |
           $env:PAKETTEST_VERSION = python -c "import discowars; print(discowars.__version__)"
-          python -m pytest tests/paket -v -s -p no:cacheprovider
+          python -m pytest tests/paket -v -s -p no:cacheprovider -o faulthandler_timeout=0
 
   release:
     if: needs.build.outputs.release == 'true'
