@@ -1,21 +1,21 @@
 """Eingebetteter Videoplayer mit Tonspurwahl und eigener Clip-Zeitleiste."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from PySide6.QtCore import QRectF, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QKeySequence, QMouseEvent, QPainter, QPen, QShortcut
+from PySide6.QtGui import QBrush, QColor, QKeySequence, QMouseEvent, QPainter, QPen, QShortcut
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QSplitter,
-    QVBoxLayout, QWidget,
+    QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from cs2clipper.core import state, zoom
+from cs2clipper.core import hints, state, zoom
 
-from . import backend
+from . import backend, hint_marks
 
 PAUSE_KEY = "player_pause_at_clip_end"
 
@@ -28,6 +28,9 @@ class Marker:
     optional: bool = False
     problem: bool = False
     rejected: bool = False
+    cues: list[tuple[str, int]] = field(default_factory=list)  # „erst ab“/„nur bis“: ("start"/"end", Sekunde)
+    part: str = ""        # Nummer aus „part 1“
+    trim: bool = False    # „kürzer“, „schnibbeln“ …
 
 
 COL_CLIP = QColor(70, 160, 255, 170)
@@ -38,6 +41,7 @@ COL_PENDING = QColor(60, 200, 90, 150)
 COL_SELECTED = QColor(30, 30, 30)
 COL_ZOOM = QColor(190, 70, 220)
 EDGE_PX = 6
+CUE_MIN_PX = 40    # schmalere Clips: Klick geht immer an den Clip-Start, nicht an die Marke
 MIN_VIEW = 10.0
 
 
@@ -187,7 +191,46 @@ class ClipTimeline(QWidget):
             p.setPen(QPen(self.palette().text().color()))
             p.drawText(QRectF(8, 0, self.width() - 16, h), Qt.AlignRight | Qt.AlignBottom,
                        f"Zoom {backend.fmt(self.view[0])}–{backend.fmt(self.view[1])}")
+        self._paint_hints(p)
         p.end()
+
+    def _paint_hints(self, p: QPainter) -> None:
+        """Anmerkungen aus den Notizen: orange Kante = kürzen, Strich mit Fähnchen = „erst ab“/„nur bis“
+        (der Teil, der wegfiele, ist schraffiert), rosa Schild = Teil-Nummer."""
+        h = self.height()
+        for m in self.markers:
+            x0, x1 = self.x_for(min(m.start, m.end)), self.x_for(max(m.start, m.end))
+            if m.rejected or x1 < 0 or x0 > self.width():
+                continue
+            if m.trim:
+                p.fillRect(QRectF(x0, 8, max(3.0, x1 - x0), 4), hint_marks.COLORS[hints.KUERZEN])
+            for which, t in m.cues:
+                x = self.x_for(t)
+                cut = QRectF(x0, 8, x - x0, h - 16) if which == hints.START else QRectF(x, 8, x1 - x, h - 16)
+                p.fillRect(cut, QBrush(QColor(0, 0, 0, 130), Qt.BDiagPattern))
+                p.fillRect(QRectF(x - 2, 3, 4, h - 6), hint_marks.FG)
+                p.fillRect(QRectF(x - 1, 3, 2, h - 6), hint_marks.COLORS[hints.ZEIT])
+                p.fillRect(QRectF(x if which == hints.START else x - 8, 3, 8, 6), hint_marks.COLORS[hints.ZEIT])
+            if m.part:
+                txt = f"Teil {m.part}"
+                w = p.fontMetrics().horizontalAdvance(txt) + 8
+                if w > x1 - x0:
+                    txt = m.part
+                    w = p.fontMetrics().horizontalAdvance(txt) + 6
+                if w <= x1 - x0:
+                    r = QRectF(max(x0, 0.0) + 1, 13, w, p.fontMetrics().height())
+                    p.fillRect(r, hint_marks.COLORS[hints.TEIL])
+                    p.setPen(QPen(hint_marks.FG))
+                    p.drawText(r, Qt.AlignCenter, txt)
+
+    def cue_at(self, x: float) -> tuple[int, int] | None:
+        """(Index des Clips, Sekunde) der „erst ab“/„nur bis“-Marke unter der Maus."""
+        for i, m in enumerate(self.markers):
+            if m.cues and not m.rejected and abs(self.x_for(m.end) - self.x_for(m.start)) >= CUE_MIN_PX:
+                for _which, t in m.cues:
+                    if abs(self.x_for(t) - x) <= 4:
+                        return i, t
+        return None
 
     def mousePressEvent(self, ev: QMouseEvent) -> None:
         if ev.button() != Qt.LeftButton:
@@ -201,6 +244,13 @@ class ClipTimeline(QWidget):
             self.selected = i
             self.update()
             self.markerClicked.emit(i)
+            return
+        cue = self.cue_at(x)
+        if cue is not None:
+            self.selected = cue[0]
+            self.update()
+            self.markerClicked.emit(cue[0])
+            self.seekRequested.emit(float(cue[1]))
             return
         i = self.marker_at(x)
         if i >= 0:
@@ -257,7 +307,8 @@ class ClipTimeline(QWidget):
 
 def markers_for(group) -> list[Marker]:
     return [Marker(c.start, c.end, c.comment or f"Clip {c.nr}", c.optional,
-                   not c.valid or bool(c.warnings), getattr(c, "rejected", False))
+                   not c.valid or bool(c.warnings), getattr(c, "rejected", False),
+                   hints.cues(c), hints.part(c.comment), hints.wants_trim(c.comment))
             for c in group.clips]
 
 
@@ -330,6 +381,7 @@ class PlayerWidget(QWidget):
         self.timeline = ClipTimeline()
         self.clip_list = QListWidget()
         self.clip_list.setMinimumWidth(240)
+        self.clip_list.setItemDelegate(hint_marks.HintDelegate(self.clip_list))
         self.status = QLabel("")
         self.status.setWordWrap(True)
 
@@ -411,6 +463,21 @@ class PlayerWidget(QWidget):
         self.btn_zoom_auto.clicked.connect(lambda: self._store_zooms(None))
         self.btn_zoom_areas.clicked.connect(self.edit_zoom_areas)
 
+        # Anmerkung des ausgewählten Clips, mit Schnitt-Vorschlag bei „erst ab …“ / „nur bis …“
+        hrow = QHBoxLayout()
+        self.hint_lbl = QLabel("")
+        self.hint_lbl.setTextFormat(Qt.RichText)
+        self.hint_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)   # lange Texte verbreitern nichts
+        hrow.addWidget(self.hint_lbl, 1)
+        self.cue_btns: dict[str, tuple[QPushButton, QPushButton]] = {}
+        for which in (hints.START, hints.ENDE):
+            show, cut = QPushButton(""), QPushButton("")
+            show.clicked.connect(lambda _=False, w=which: self.show_cue(w))
+            cut.clicked.connect(lambda _=False, w=which: self.cut_to_cue(w))
+            hrow.addWidget(show)
+            hrow.addWidget(cut)
+            self.cue_btns[which] = (show, cut)
+
         # Sichten der Vielleicht-Clips
         rev = QHBoxLayout()
         self.btn_review = QPushButton("„Vielleicht“-Clips sichten")
@@ -449,6 +516,7 @@ class PlayerWidget(QWidget):
         lv.addLayout(ctl)
         lv.addLayout(edit)
         lv.addLayout(zrow)
+        lv.addLayout(hrow)
         lv.addLayout(rev)
         split = QSplitter()
         split.addWidget(left)
@@ -513,6 +581,7 @@ class PlayerWidget(QWidget):
         self.edit_mode = True
         self.set_edit_mode(False)
         self._show_zooms()
+        self._show_hints()
 
     # ---- Laden
     def load(self, path: Path, group=None, duration: float | None = None) -> None:
@@ -591,6 +660,7 @@ class PlayerWidget(QWidget):
                 self.clip_list.addItem(it)
         self.clip_list.blockSignals(False)
         self._show_zooms(0)
+        self._show_hints()
 
     def select_row(self, row: int) -> None:
         self.clip_list.blockSignals(True)
@@ -600,6 +670,7 @@ class PlayerWidget(QWidget):
         self.timeline.selected = row
         self.timeline.update()
         self._show_zooms(0 if other else None)
+        self._show_hints()
 
     def selected_clip(self):
         row = self.clip_list.currentRow()
@@ -1011,6 +1082,54 @@ class PlayerWidget(QWidget):
             dlg.apply_to(self.zoom_book)
             self._refresh_zooms()
             self.zoomsChanged.emit()
+
+    # ---- Anmerkungen aus den Notizen
+    def _cue(self, which: str) -> int | None:
+        """Erste angemerkte Zeit für Start („erst ab“) bzw. Ende („nur bis“) des ausgewählten Clips."""
+        c = self.selected_clip()
+        if c is None or not c.valid or c.rejected:
+            return None
+        return next((t for w, t in hints.cues(c) if w == which), None)
+
+    def _show_hints(self) -> None:
+        c = self.selected_clip()
+        text = c.comment if c is not None else ""
+        self.hint_lbl.setText("Anmerkung: " + (hint_marks.to_html(text) if text else "–"))
+        self.hint_lbl.setToolTip(text)
+        for which, (show, cut) in self.cue_btns.items():
+            t = self._cue(which)
+            for b in (show, cut):
+                b.setVisible(t is not None)
+            if t is None:
+                continue
+            at, first = backend.fmt(t), which == hints.START
+            show.setText(f"▶ Ab {at} ansehen" if first else f"▶ Ende bei {at} ansehen")
+            show.setToolTip("Springt an die angemerkte Stelle, ändert nichts" if first
+                            else "Springt 3 Sekunden vor die angemerkte Stelle, ändert nichts")
+            cut.setText(f"Clip ab {at} beginnen" if first else f"Clip bei {at} enden")
+            cut.setToolTip(f"Setzt {'den Start' if first else 'das Ende'} des Clips in der Notizdatei auf {at}.\n"
+                           "Geht nur mit „Bearbeiten“ (Strg+E), rückgängig mit Strg+Z.")
+
+    def show_cue(self, which: str) -> None:
+        t, c = self._cue(which), self.selected_clip()
+        if t is None:
+            return
+        self.seek(float(t) if which == hints.START else float(max(c.start, t - 3)))
+        self._last_pos = self.position()
+        self.end_lbl.setVisible(False)
+        if self.player.source().isValid():
+            self.player.play()
+
+    def cut_to_cue(self, which: str) -> None:
+        """Den angemerkten Schnitt übernehmen: neuer Start bzw. neues Ende in der Notizdatei."""
+        t, c = self._cue(which), self.selected_clip()
+        if t is None or not self._editing():
+            return
+        if which == hints.START:
+            self._request_times(c, t, c.end)
+            self.seek(float(t))
+        else:
+            self._request_times(c, c.start, t)
 
     # ---- Sichten
     def set_review_mode(self, on: bool, text: str = "") -> None:
