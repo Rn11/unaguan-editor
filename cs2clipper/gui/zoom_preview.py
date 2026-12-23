@@ -10,7 +10,7 @@ import tempfile
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QUrl, Signal
+from PySide6.QtCore import QBuffer, QIODevice, QObject, Qt, QUrl, Signal
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
@@ -97,6 +97,7 @@ class ZoomPreviewDialog(QDialog):
         lay = QVBoxLayout(self)
         lay.addWidget(self.video, 1)
         lay.addLayout(row)
+        self.buffer = QBuffer(self)
         self.audio = QAudioOutput(self)
         self.audio.setVolume(volume)
         self.player = QMediaPlayer(self)
@@ -115,12 +116,19 @@ class ZoomPreviewDialog(QDialog):
         self.thread_ = None
 
     def _rendered(self, err: str) -> None:
+        if not err:
+            # aus dem Speicher abspielen: Windows hält sonst die Datei fest und sie bliebe liegen
+            try:
+                self.buffer.setData(self.out.read_bytes())
+            except OSError as e:
+                err = str(e)
         self.error = err
         if err:
             self.info.setText(f"Keine Vorschau: {err}")
             return
         self.info.setText(f"{self._what}. Läuft in Schleife, geschnitten wird in voller Qualität.")
-        self.player.setSource(QUrl.fromLocalFile(str(self.out)))
+        self.buffer.open(QIODevice.ReadOnly)
+        self.player.setSourceDevice(self.buffer, QUrl("vorschau.mp4"))
         self.player.play()
 
     def done(self, result: int) -> None:
@@ -129,6 +137,6 @@ class ZoomPreviewDialog(QDialog):
             self.thread_.quit()
             self.thread_.wait(5000)
         self.player.stop()
-        self.player.setSource(QUrl())       # Datei freigeben, sonst lässt Windows sie nicht löschen
+        self.player.setSource(QUrl())
         shutil.rmtree(self.folder, ignore_errors=True)
         super().done(result)

@@ -178,7 +178,9 @@ def test_preview(win, qtbot, video_dir, tmp_path, monkeypatch):  # noqa: F811
 
     def run(dlg):
         qtbot.waitUntil(lambda: dlg.error is not None, timeout=20000)
-        seen.append((dlg.error, dlg.out.stat().st_size > 1000, dlg.info.text(), dlg.folder))
+        if not dlg.error:       # der Player kommt mit dem Video aus dem Speicher zurecht
+            qtbot.waitUntil(lambda: dlg.player.duration() > 3000, timeout=10000)
+        seen.append((dlg.error, dlg.buffer.size() > 1000, dlg.info.text(), dlg.folder))
         dlg.reject()
 
     monkeypatch.setattr(ZoomPreviewDialog, "exec", run)
