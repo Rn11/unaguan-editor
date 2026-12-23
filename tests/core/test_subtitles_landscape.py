@@ -88,3 +88,28 @@ def test_words_follow_changed_clip(tmp_path):
     assert [w.text for w in merged] == ["neu", "eins", "zwei", "ende"]
     a.write_text("[kaputt", encoding="utf-8")
     assert [w.text for w in S.load_clip_words([a, b], 0, 5)[0]] == ["alt"]
+
+
+def test_line_colors_survive_and_reach_the_video(tmp_path):
+    words = S.spread_words("eins zwei drei vier", 0, 4)
+    for w in words[2:]:
+        w.look = "kobe"
+    cues = S.group_words(words, max_words=8, max_chars=99)
+    assert [(c.text, c.look) for c in cues] == [("eins zwei", ""), ("drei vier", "kobe")]
+    assert S.retext_cue(cues[1], "drei").look == S.retext_cue(cues[1], "drei fünf").look == "kobe"
+    S.save_words(tmp_path / "w.json", words, 0.0, 4.0)
+    assert S.load_clip_words([tmp_path / "w.json"], 1.0, 3.0)[0][-1].look == "kobe"
+    for mode in T.MODES:
+        ev = [ln for ln in T.build_ass(words, T.SubStyle(mode=mode, words=8), play=(1920, 1080)).splitlines()
+              if ln.startswith("Dialogue:")]
+        kobe = [ln for ln in ev if "\\3c&H832555&" in ln]      # Lila als BGR
+        assert kobe and len(kobe) < len(ev) and all("\\c&H27B9FD&" in ln for ln in kobe)
+    words[0].look = "gibtsnicht"
+    assert "eins" in T.build_ass(words, T.SubStyle(uppercase=False, mode="aus"))
+
+
+def test_looks_are_valid_and_kobe_preset_exists():
+    for lk in T.LOOKS.values():
+        for c in (lk.color, lk.highlight, lk.outline or "#000000"):
+            assert len(c) == 7 and "#" + T._hex(c) == c
+    assert all("Kobe (Gelb/Lila)" in T.presets(f) for f in (T.HOCH, T.QUER))

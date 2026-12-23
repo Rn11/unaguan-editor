@@ -24,6 +24,15 @@ Abschnitt). Beim Erhöhen der Version wird die Überschrift durch die Versionsnu
 - **Eigene Dateien im alten Programmordner sind sicher:** Beim Umzug von einer Installation bis Version 0.7 löscht das Setup nur noch das Programm selbst, nicht mehr Videos oder Clips, die im selben Ordner liegen.
 - **Update während der Arbeit:** Wurde während des Herunterladens ein Schnitt gestartet, fragt der CS2 Clipper vor dem Neustart nach, statt ihn abzubrechen.
 
+## 0.12.0
+
+**Neu**
+- **Einzelne Untertitel-Zeilen färben:** Im Reiter Untertitel Zeilen markieren und unten bei **Farbe der markierten
+  Zeilen** auswählen. Zur Wahl stehen Weiß, Gelb/Lila (Kobe), Rot (Fail, Tod), Gold (Ace, Clutch), Hellblau
+  (Mitspieler) und Grün (Geld, Eco). Schrift und Größe bleiben dabei gleich.
+- **Neue Vorlage „Kobe (Gelb/Lila)“ für ganze Clips:** Im Untertitel- und im TikTok-Editor im Reiter **Stil** unter
+  **Vorlage** auswählen.
+
 ## 0.11.0
 
 **Neu**
