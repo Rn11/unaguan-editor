@@ -386,11 +386,12 @@ def helper_script(p: Prepared, pid: int, log_file: Path, wait_s: int = 180) -> s
     else:
         lines += [
             # Alt gegen neu nur umbenennen (.NET statt Move-Item: keine Platzhalter bei [ ] im Pfad).
+            # (Name nicht "Mv": Das ist ein Alias für Move-Item und hätte Vorrang.)
             # Klappt ein Teil nicht (Datei noch benutzt), kommt alles zurück: nie halb alt, halb neu.
             f"  $app = {_ps(p.app_dir)}; $src = {_ps(p.payload)}; $alt = Join-Path $app '.update-alt'",
-            "  function Mv($a, $b) { if ([IO.Directory]::Exists($a)) { [IO.Directory]::Move($a, $b) } "
+            "  function Umbenennen($a, $b) { if ([IO.Directory]::Exists($a)) { [IO.Directory]::Move($a, $b) } "
             "else { [IO.File]::Move($a, $b) } }",
-            "  function Back($a, $b) { for ($k = 1; $k -le 20; $k++) { try { Mv $a $b; return } "
+            "  function Zurueck($a, $b) { for ($k = 1; $k -le 20; $k++) { try { Umbenennen $a $b; return } "
             "catch { $m = $_.Exception.Message; Start-Sleep -Milliseconds 500 } }; L ('Zurueck fehlgeschlagen: ' + $m) }",
             "  if (Test-Path -LiteralPath $alt) { Remove-Item -LiteralPath $alt -Recurse -Force "
             "-ErrorAction SilentlyContinue }",
@@ -403,14 +404,14 @@ def helper_script(p: Prepared, pid: int, log_file: Path, wait_s: int = 180) -> s
             "    try {",
             "      foreach ($n in $names) {",
             "        $t = Join-Path $app $n",
-            "        if (Test-Path -LiteralPath $t) { Mv $t (Join-Path $alt $n); $old += $n }",
-            "        Mv (Join-Path $src $n) $t; $new += $n",
+            "        if (Test-Path -LiteralPath $t) { Umbenennen $t (Join-Path $alt $n); $old += $n }",
+            "        Umbenennen (Join-Path $src $n) $t; $new += $n",
             "      }",
             "      $ok = $true; L 'Dateien ersetzt'",
             "    } catch {",
             "      L ('Versuch ' + $i + ': ' + $_.Exception.Message)",
-            "      foreach ($n in $new) { Back (Join-Path $app $n) (Join-Path $src $n) }",
-            "      foreach ($n in $old) { Back (Join-Path $alt $n) (Join-Path $app $n) }",
+            "      foreach ($n in $new) { Zurueck (Join-Path $app $n) (Join-Path $src $n) }",
+            "      foreach ($n in $old) { Zurueck (Join-Path $alt $n) (Join-Path $app $n) }",
             "      Start-Sleep -Seconds 1",
             "    }",
             "  }",
