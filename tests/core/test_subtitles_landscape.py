@@ -38,7 +38,7 @@ def test_presets_and_settings_per_format():
     d.style.font, d.style.bold = "Meine", True
     assert T.TikTokSettings.from_json(json.loads(json.dumps(d.to_json())), T.QUER) == d
     ass = T.build_ass([S.Word(0, 1, "a")], d.style, play=(1920, 1080))
-    assert "PlayResX: 1920" in ass and "Style: TT,Meine,88," in ass and ",-1,0,0,0,100,100,0,0,1," in ass
+    assert "PlayResX: 1920" in ass and "Style: TT,Meine,79," in ass and ",-1,0,0,0,100,100,0,0,1," in ass
 
 
 @needs_ff
@@ -124,19 +124,45 @@ def test_positions_and_sizes():
     assert (st.font, st.color, st.outline_color, st.size_short) == ("Verdana", "#FFFFFF", "#000000", 2 * st.size)
     words = S.spread_words("unten. kurz. rechts. KOBE!", 0, 4)
     words[1].pos, words[2].pos, words[3].look = "zentriert", "rechts", "kobe"
-    low, mid, right, kobe = _events(words, st)
-    assert "\\an5\\pos(960,928)" in low and "\\fs" not in low.replace("\\fsc", "")
-    assert "\\an5\\pos(960,540)\\fs176\\bord12.0" in mid
+    low, mid, right, kobe, kobe2 = _events(words, st)
+    assert "\\an5\\pos(960,982)" in low and "\\fs" not in low.replace("\\fsc", "")
+    assert "\\an5\\pos(960,540)\\fs158\\bord6.6" in mid
     assert "\\an6\\pos(1862,540)" in right and ",960,57,0,," in right
     assert "\\pos(960,540)\\fs" in kobe and "\\bord" in kobe
     size = int(kobe.split("\\fs")[1].split("\\")[0])
-    assert 3 * st.size < size <= 540
+    assert kobe.endswith("}KO") and kobe2.endswith("}BE!")
+    assert 1100 < size <= 1444                                        # Großbuchstaben bis 80 % der Bildhöhe
     assert float(kobe.split("\\bord")[1].split("\\")[0]) == pytest.approx(st.outline * size / st.size, abs=0.1)
     long = S.spread_words("das ist ein ziemlich langer Text in der Mitte", 0, 3)
     for w in long:
         w.pos = "zentriert"
-    assert all("\\fs176" not in e for e in _events(long, st))         # lange Texte bleiben klein
+    assert all("\\fs158" not in e for e in _events(long, st))         # lange Texte bleiben klein
     assert "\\pos(540,1305)" in _events([S.Word(0, 1, "a", pos="unten")], T.SubStyle(), (1080, 1920))[0]
+
+
+def test_kobe_in_two_syllables_like_in_the_episodes():
+    st = T.PRESETS_QUER["CS2 Standard"]
+    ko, be = _events([S.Word(1, 3, "Kobe", "kobe")], st)
+    assert "0:00:01.00,0:00:01.40," in ko and "0:00:01.40,0:00:03.00," in be
+    assert "\\fs1436\\bord60.0" in ko and "\\fs1436\\bord60.0" in be  # gemessen: 864 px hoch, Umriss 60 px
+    ko, be = _events([S.Word(1, 1.4, "KOBE", "kobe")], st)                # kurz gesagt: beide Silben gleich lang
+    assert "0:00:01.00,0:00:01.20," in ko and "0:00:01.20,0:00:01.40," in be
+    assert len(_events([S.Word(1, 3, "KOBELN", "kobe")], st)) == 1
+    assert len(_events([S.Word(1, 3, "Kobe")], st)) == 1                 # nur mit der Farbe KOBE
+    assert len(_events([S.Word(0, 1, "KOBE", "kobe")], T.SubStyle(), (1080, 1920))) == 2
+
+
+def test_standard_text_appears_at_once():
+    w = [S.Word(0, 1, "hallo")]
+    assert "\\t(" not in _events(w, T.PRESETS_QUER["CS2 Standard"])[0]
+    assert "\\t(" in _events(w, T.PRESETS_QUER["Klassisch"])[0]
+
+
+def test_old_estimated_standard_is_replaced_but_own_style_stays():
+    old = {"font": "Verdana", "size": 88, "size_short": 176, "outline": 6.0, "pos_y": 0.86, "enabled": False}
+    st = T.TikTokSettings.from_json({"preset": "CS2 Standard", "style": old}, T.QUER).style
+    assert st == T.replace(T.PRESETS_QUER["CS2 Standard"], enabled=False)
+    assert T.TikTokSettings.from_json({"preset": "Eigener Stil", "style": old}, T.QUER).style.size == 88
 
 
 def test_position_is_saved_and_kept(tmp_path):
