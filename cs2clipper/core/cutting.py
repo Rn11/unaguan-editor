@@ -20,6 +20,7 @@ Gemessen (tests/core/test_cut_accuracy.py): framegenau trifft Start und Ende
 auf das Bild genau, Ton zu Bild < 2 ms, auch bei MKV-Quellen.
 Puffer vor/nach dem Clip, größer bei ungefähren Zeiten (~). Vorhandene Clips
 werden übersprungen.
+Clips mit Bild-Zoom (``CutOptions.zooms``, siehe :mod:`.zoom`) werden immer neu kodiert.
 Export: ``<ausgabe>/<Videoname>/<Videoname>_hh-mm-ss_kommentar.ext`` – nach Name
 sortiert liegen die Clips in zeitlicher Reihenfolge (auch in Vegas), und ein neu eingetragener
 Clip ändert die Namen der anderen nicht. „Vielleicht“-Clips bekommen standardmäßig die
@@ -44,6 +45,7 @@ from .fsutil import DirCache, replace_retry
 from .matching import GroupMatch, VideoFile
 from .notes import Clip, VideoGroup, fmt
 from .tools import require_tool, subprocess_kwargs
+from .zoom import ZoomBook, ZoomStep, describe, filter_chain
 
 # Gründe, warum ein Clip nicht geschnitten wird
 SKIP_EXISTS = "vorhanden"
@@ -83,6 +85,7 @@ class CutOptions:
     output_root: Path | None = None   # Standard: <Ordner des Videos>/clips
     crf: int | None = None            # None = nach ``fast`` (hoch: 16, schnell: 21)
     preset: str | None = None         # libx264, None = nach ``fast`` (hoch: medium, schnell: superfast)
+    zooms: ZoomBook | None = None     # Bild-Zooms (Chat, Killfeed, Minimap) einrechnen, None = keine
 
     @property
     def effective_mode(self) -> str:
@@ -116,6 +119,10 @@ class CutJob:
     preroll: float = 0.0
     folder: Path | None = None  # Clip-Ordner des Videos (ohne Vielleicht-Unterordner)
     previous: Path | None = None  # erneut schneiden: die schon vorhandene Clipdatei
+    zooms: list[ZoomStep] = field(default_factory=list)  # Bild-Zooms (Zeiten in der Aufnahme)
+
+    def zoom_filter(self, width: int, height: int) -> str:
+        return filter_chain(self.zooms, self.start, self.duration, width, height) if self.zooms else ""
 
     def command(self, ffmpeg: str | Path, tmp_output: Path | None = None, opts: CutOptions | None = None,
                 *, accurate: bool | None = None, encoder: str | None = None,
@@ -126,11 +133,13 @@ class CutJob:
         src = src or SourceInfo()
         out = str(tmp_output or self.output)
         base = [str(ffmpeg), "-hide_banner", "-nostdin", "-loglevel", "error", "-y"]
+        zoom = self.zoom_filter(src.width, src.height) if accurate else ""
         if accurate and not precise:
             # Klassisch (Rückfall): genaues Vorspulen ohne -copyts. Bildgenau, Ton bei
             # MKV-Quellen ca. 13 ms versetzt (unhörbar).
             return base + ["-ss", f"{self.start:.3f}", "-i", str(self.source), "-t", f"{self.duration:.3f}",
-                           "-map", "0:v:0", "-map", "0:a?", "-fps_mode", "passthrough", *encoder_args(encoder or "libx264", opts),
+                           "-map", "0:v:0", "-map", "0:a?", *(["-vf", zoom] if zoom else []),
+                           "-fps_mode", "passthrough", *encoder_args(encoder or "libx264", opts),
                            "-c:a", "aac", "-b:a", opts.audio_bitrate, out]
         if accurate:
             # Grob vorspulen, dann per trim/atrim auf absolute Zeitstempel schneiden
@@ -144,7 +153,8 @@ class CutJob:
                            # fps: Zeitstempel auf das Bildraster der Quelle legen (MKV speichert nur
                            # Millisekunden); sonst verwirft ffmpeg 7 bei MP4 das letzte Bild
                            "-vf", f"trim=start={a:.6f}:end={b:.6f},setpts=PTS-STARTPTS"
-                                  + (f",fps=fps={src.frame_rate}:round=near" if src.frame_rate else ""),
+                                  + (f",fps=fps={src.frame_rate}:round=near" if src.frame_rate else "")
+                                  + (f",{zoom}" if zoom else ""),
                            "-af", f"atrim=start={a:.6f}:end={b:.6f},asetpts=PTS-STARTPTS",
                            "-fps_mode", "passthrough", *encoder_args(encoder or "libx264", opts),
                            # -t nur als Sicherheitsnetz, das genaue Ende setzt trim
@@ -195,6 +205,8 @@ class SourceInfo:
     video_start: float = 0.0    # start_time des Videostroms
     format_start: float = 0.0   # start_time der Datei (frühester Strom)
     frame_rate: str = ""        # r_frame_rate des Videos, z.B. "60/1" ("" = unbekannt)
+    width: int = 0              # Bildgröße (0 = unbekannt)
+    height: int = 0
 
 
 def eval_fraction(fr: str) -> float:
@@ -223,12 +235,13 @@ def source_info(path: Path, ffprobe: str | Path) -> SourceInfo:
     info = SourceInfo()
     try:
         r = subprocess.run([str(ffprobe), "-v", "error", "-of", "json", "-show_entries",
-                            "format=start_time:stream=codec_type,start_time,r_frame_rate", str(path)],
+                            "format=start_time:stream=codec_type,start_time,r_frame_rate,width,height", str(path)],
                            capture_output=True, text=True, timeout=60, **subprocess_kwargs())
         data = json.loads(r.stdout or "{}")
         info.format_start = float(data.get("format", {}).get("start_time") or 0.0)
         v = next((st for st in data.get("streams", []) if st.get("codec_type") == "video"), {})
         info.video_start = float(v.get("start_time") or info.format_start)
+        info.width, info.height = int(v.get("width") or 0), int(v.get("height") or 0)
         fr = str(v.get("r_frame_rate") or "")
         if re.fullmatch(r"[1-9]\d*/[1-9]\d*", fr) and eval_fraction(fr) <= 1000:
             info.frame_rate = fr
@@ -455,7 +468,7 @@ def plan_group(group: VideoGroup, video: VideoFile | Path | None, opts: CutOptio
                     warnings.append(f"Ende {fmt(c.end)} hinter Videoende ({fmt(vf.duration)}), gekürzt")
                 end = vf.duration
         jobs.append(CutJob(group, c, vf.path, out, start, end - start, mode == MODE_ACCURATE, warnings,
-                           folder=folder))
+                           folder=folder, zooms=opts.zooms.steps(group, c) if opts.zooms else []))
     return CutPlan(jobs, skipped)
 
 
@@ -532,9 +545,14 @@ def run_job(job: CutJob, ffmpeg: str | Path | None = None, opts: CutOptions | No
     except Exception:  # ffprobe fehlt: ohne Keyframe-Prüfung weiter
         fp = None
     src = source_info(job.source, fp) if fp else SourceInfo()
-    mode = MODE_ACCURATE if job.accurate else opts.effective_mode
+    zoomed = bool(job.zoom_filter(src.width, src.height))   # kopieren kann das Bild nicht ändern
+    mode = MODE_ACCURATE if job.accurate or zoomed else opts.effective_mode
     accurate = mode == MODE_ACCURATE
     note, preroll, seek = "", None, None
+    if zoomed:
+        note = f"mit Zoom: {describe(job.zooms)}"
+    elif job.zooms and not src.width:
+        note = "ohne Zoom, weil sich die Bildgröße des Videos nicht lesen ließ"
     if not accurate and fp:
         want = src.video_start + job.start          # gewünschter Start (Quell-Zeitstempel)
         kf, nxt = keyframes_around(job.source, want, fp, after=max(10.0, job.duration + 1))

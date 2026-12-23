@@ -9,11 +9,11 @@ from PySide6.QtGui import QColor, QKeySequence, QMouseEvent, QPainter, QPen, QSh
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QSplitter,
+    QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QSplitter,
     QVBoxLayout, QWidget,
 )
 
-from cs2clipper.core import state
+from cs2clipper.core import state, zoom
 
 from . import backend
 
@@ -36,6 +36,7 @@ COL_PROBLEM = QColor(230, 60, 60, 200)
 COL_REJECTED = QColor(150, 150, 150, 110)
 COL_PENDING = QColor(60, 200, 90, 150)
 COL_SELECTED = QColor(30, 30, 30)
+COL_ZOOM = QColor(190, 70, 220)
 EDGE_PX = 6
 MIN_VIEW = 10.0
 
@@ -57,6 +58,7 @@ class ClipTimeline(QWidget):
         self.duration = 0.0
         self.position = 0.0
         self.markers: list[Marker] = []
+        self.zooms: list[tuple[float, float]] = []  # Bild-Zooms (von, bis) als Streifen am unteren Rand
         self.selected = -1
         self.pending_start: float | None = None   # "Start gesetzt" für einen neuen Clip
         self.view: tuple[float, float] | None = None  # sichtbarer Ausschnitt (Zoom), None = alles
@@ -170,6 +172,9 @@ class ClipTimeline(QWidget):
             if i == self.selected:
                 p.setPen(QPen(COL_SELECTED, 3))
                 p.drawRect(r)
+        for a, b in self.zooms:
+            x0, x1 = self.x_for(a), self.x_for(b)
+            p.fillRect(QRectF(x0, h - 15, max(3.0, x1 - x0), 6), COL_ZOOM)
         if self.pending_start is not None:
             x0 = self.x_for(self.pending_start)
             x1 = self.x_for(max(self.position, self.pending_start))
@@ -277,6 +282,7 @@ class PlayerWidget(QWidget):
     undoRequested = Signal()
     discordRequested = Signal()                         # ausgewählten Clip für Discord exportieren
     tiktokRequested = Signal()                          # ausgewählten Clip im TikTok-Editor öffnen
+    zoomsChanged = Signal()                             # Bild-Zoom eines Clips oder Zoom-Bereiche geändert
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -362,6 +368,48 @@ class PlayerWidget(QWidget):
             edit.addWidget(b)
         edit.addStretch()
 
+        # Bild-Zoom des ausgewählten Clips (steht nicht in der Notizdatei, geht darum ohne Edit-Modus)
+        self.zoom_book: zoom.ZoomBook | None = None
+        self._zoom_loading = False
+        zrow = QHBoxLayout()
+        self.zoom_lbl = QLabel("Bild-Zoom:")
+        self.zoom_lbl.setToolTip("Fährt beim Schneiden an einen Bereich des Bildes heran. Steht im Kommentar „chat“,\n"
+                                 "„killfeed“ oder „minimap“, ist der Zoom schon eingestellt. Lila = Zoom in der Zeitleiste.")
+        self.zoom_sel = QComboBox()
+        self.zoom_sel.setToolTip("Welcher Zoom dieses Clips eingestellt wird")
+        self.zoom_area = QComboBox()
+        self.zoom_area.setToolTip("Auf welchen Bereich gezoomt wird")
+        self.zoom_offset = QDoubleSpinBox(minimum=-60, maximum=36000, singleStep=0.5, decimals=1, suffix=" s")
+        self.zoom_offset.setToolTip("Beginn, gezählt ab dem Start des Clips")
+        self.btn_zoom_here = QPushButton("Zoom beginnt hier")
+        self.btn_zoom_here.setToolTip("Beginn des Zooms auf die aktuelle Stelle im Video setzen")
+        self.zoom_duration = QDoubleSpinBox(minimum=zoom.MIN_DURATION, maximum=zoom.MAX_DURATION, singleStep=0.5,
+                                            decimals=1, suffix=" s")
+        self.zoom_duration.setToolTip("Wie lange der Zoom dauert (Heran- und Wegfahren eingerechnet)")
+        self.btn_zoom_add = QPushButton("+ Zoom")
+        self.btn_zoom_add.setToolTip("Weiteren Zoom an der aktuellen Stelle einfügen")
+        self.btn_zoom_auto = QPushButton("Automatisch")
+        self.btn_zoom_auto.setToolTip("Eigene Einstellung verwerfen, der Zoom richtet sich wieder nach dem Kommentar")
+        self.btn_zoom_areas = QPushButton("Bereiche …")
+        self.btn_zoom_areas.setToolTip("Festlegen, wo Chat, Killfeed und Minimap liegen, welche Wörter den Zoom auslösen\n"
+                                       "und wie lange er normalerweise dauert")
+        for wdg in (self.zoom_lbl, self.zoom_sel, self.zoom_area, QLabel("ab Clip-Start +"), self.zoom_offset,
+                    self.btn_zoom_here, QLabel("Dauer"), self.zoom_duration, self.btn_zoom_add, self.btn_zoom_auto,
+                    self.btn_zoom_areas):
+            zrow.addWidget(wdg)
+        zrow.addStretch()
+        for spin in (self.zoom_offset, self.zoom_duration):
+            spin.setKeyboardTracking(False)     # erst die fertige Zahl übernehmen, nicht jede Ziffer
+            spin.setFocusPolicy(Qt.StrongFocus)
+        self.zoom_sel.currentIndexChanged.connect(lambda _i: None if self._zoom_loading else self._show_zooms())
+        self.zoom_area.activated.connect(self._zoom_area_chosen)
+        self.zoom_offset.valueChanged.connect(self._zoom_times_changed)
+        self.zoom_duration.valueChanged.connect(self._zoom_times_changed)
+        self.btn_zoom_here.clicked.connect(self.zoom_from_here)
+        self.btn_zoom_add.clicked.connect(self.add_zoom)
+        self.btn_zoom_auto.clicked.connect(lambda: self._store_zooms(None))
+        self.btn_zoom_areas.clicked.connect(self.edit_zoom_areas)
+
         # Sichten der Vielleicht-Clips
         rev = QHBoxLayout()
         self.btn_review = QPushButton("„Vielleicht“-Clips sichten")
@@ -394,6 +442,7 @@ class PlayerWidget(QWidget):
         lv.addWidget(self.timeline)
         lv.addLayout(ctl)
         lv.addLayout(edit)
+        lv.addLayout(zrow)
         lv.addLayout(rev)
         split = QSplitter()
         split.addWidget(left)
@@ -457,6 +506,7 @@ class PlayerWidget(QWidget):
             self.shortcuts[key] = sc
         self.edit_mode = True
         self.set_edit_mode(False)
+        self._show_zooms()
 
     # ---- Laden
     def load(self, path: Path, group=None, duration: float | None = None) -> None:
@@ -522,6 +572,8 @@ class PlayerWidget(QWidget):
                     txt = "[x] " + txt
                 elif c.optional:
                     txt = "[?] " + txt
+                if self.zoom_book is not None and self.zoom_book.steps(group, c):
+                    txt += "  [Zoom]"
                 it = QListWidgetItem(txt)
                 it.setData(Qt.UserRole, float(min(c.start, c.end)))
                 if getattr(c, "rejected", False):
@@ -532,13 +584,16 @@ class PlayerWidget(QWidget):
                     it.setToolTip(c.warn or "Ende liegt vor dem Start")
                 self.clip_list.addItem(it)
         self.clip_list.blockSignals(False)
+        self._show_zooms(0)
 
     def select_row(self, row: int) -> None:
         self.clip_list.blockSignals(True)
+        other = row != self.clip_list.currentRow()
         self.clip_list.setCurrentRow(row)
         self.clip_list.blockSignals(False)
         self.timeline.selected = row
         self.timeline.update()
+        self._show_zooms(0 if other else None)
 
     def selected_clip(self):
         row = self.clip_list.currentRow()
@@ -826,6 +881,130 @@ class PlayerWidget(QWidget):
         c = self.selected_clip()
         if c is not None:
             self.timeline.zoom_to(min(c.start, c.end), max(c.start, c.end), max(10.0, abs(c.duration)))
+
+    # ---- Bild-Zoom
+    def set_zoom_book(self, book: zoom.ZoomBook) -> None:
+        self.zoom_book = book
+        self._refresh_zooms()
+
+    def _clip_zooms(self) -> list[zoom.Zoom]:
+        c = self.selected_clip()
+        return self.zoom_book.zooms(self.group, c) if c is not None and self.zoom_book is not None else []
+
+    def _refresh_zooms(self) -> None:
+        """Clipliste, Zeitleiste und Zoom-Zeile neu anzeigen, Auswahl bleibt."""
+        row, sel = self.clip_list.currentRow(), self.zoom_sel.currentIndex()
+        self._fill_clips(keep_selection=True)
+        if row >= 0:
+            self.select_row(row)
+        self._show_zooms(sel)
+
+    def _show_zooms(self, select: int | None = None) -> None:
+        """Zoom-Zeile für den ausgewählten Clip füllen. ``select`` = welcher seiner Zooms (None = wie jetzt)."""
+        clip, zooms = self.selected_clip(), self._clip_zooms()
+        i = max(0, min(self.zoom_sel.currentIndex() if select is None else select, len(zooms) - 1))
+        cur = zooms[i] if zooms else None
+        self._zoom_loading = True
+        try:
+            self.zoom_sel.clear()
+            self.zoom_sel.addItems([f"{n + 1} von {len(zooms)}" for n in range(len(zooms))])
+            self.zoom_sel.setCurrentIndex(i if zooms else -1)
+            self.zoom_area.clear()
+            self.zoom_area.addItem("Kein Zoom" if len(zooms) < 2 else "(diesen Zoom entfernen)", None)
+            for a in (self.zoom_book.areas if self.zoom_book is not None else []):
+                self.zoom_area.addItem(a.label, a.key)
+            if cur is not None:
+                k = self.zoom_area.findData(cur.area)
+                if k < 0:
+                    self.zoom_area.addItem(f"{cur.area} (gelöscht)", cur.area)
+                    k = self.zoom_area.count() - 1
+                self.zoom_area.setCurrentIndex(k)
+                self.zoom_offset.setValue(cur.start - clip.start)
+                self.zoom_duration.setValue(cur.duration)
+        finally:
+            self._zoom_loading = False
+        self.zoom_sel.setVisible(len(zooms) > 1)
+        for w in (self.zoom_area, self.btn_zoom_add):
+            w.setEnabled(clip is not None and self.zoom_book is not None)
+        for w in (self.zoom_offset, self.zoom_duration, self.btn_zoom_here):
+            w.setEnabled(cur is not None)
+        self.btn_zoom_auto.setEnabled(clip is not None and self.zoom_book is not None
+                                      and self.zoom_book.is_custom(self.group, clip))
+        self.timeline.zooms = [] if self.zoom_book is None or self.group is None else [
+            (s.start, s.start + s.duration) for c in self.group.clips if not getattr(c, "rejected", False)
+            for s in self.zoom_book.steps(self.group, c)]
+        self.timeline.update()
+
+    def _store_zooms(self, zooms: list[zoom.Zoom] | None, current: zoom.Zoom | None = None) -> None:
+        c = self.selected_clip()
+        if c is None or self.zoom_book is None:
+            return
+        if not self.zoom_book.set_zooms(self.group, c, zooms):
+            self.status.setText("Der Zoom konnte nicht gespeichert werden (Einstellungsordner nicht beschreibbar?).")
+        self._refresh_zooms()
+        if current is not None:
+            now = self._clip_zooms()
+            self._show_zooms(now.index(current) if current in now else 0)
+        self.zoomsChanged.emit()
+
+    def _zoom_area_chosen(self, _i: int) -> None:
+        key, zooms, i = self.zoom_area.currentData(), self._clip_zooms(), self.zoom_sel.currentIndex()
+        clip = self.selected_clip()
+        if clip is None or (key is None and not zooms):
+            return
+        if not zooms:
+            # neuer Zoom: an der aktuellen Stelle, wenn sie im Clip liegt, sonst am Clip-Start
+            t = self.position() if clip.start <= self.position() < clip.end else clip.start
+            zooms, i = [zoom.Zoom(key, t, self.zoom_book.duration)], 0
+        elif key is None:
+            zooms.pop(i)
+            self._store_zooms(zooms)
+            return
+        else:
+            zooms[i].area = key
+        self._store_zooms(zooms, zooms[i])
+
+    def _zoom_times_changed(self, _v: float) -> None:
+        zooms, i, clip = self._clip_zooms(), self.zoom_sel.currentIndex(), self.selected_clip()
+        if self._zoom_loading or clip is None or not (0 <= i < len(zooms)):
+            return
+        zooms[i].start = max(0.0, clip.start + self.zoom_offset.value())
+        zooms[i].duration = self.zoom_duration.value()
+        self._store_zooms(zooms, zooms[i])
+
+    def zoom_from_here(self) -> None:
+        zooms, i, clip = self._clip_zooms(), self.zoom_sel.currentIndex(), self.selected_clip()
+        if clip is None or not (0 <= i < len(zooms)) or not self._in_clip(clip):
+            return
+        zooms[i].start = round(self.position(), 1)
+        self._store_zooms(zooms, zooms[i])
+        self.status.setText(f"Zoom beginnt bei {backend.fmt(self.position())}.")
+
+    def add_zoom(self) -> None:
+        clip, zooms = self.selected_clip(), self._clip_zooms()
+        if clip is None or self.zoom_book is None or not self.zoom_book.areas or not self._in_clip(clip):
+            return
+        new = zoom.Zoom(self.zoom_area.currentData() or self.zoom_book.areas[0].key, round(self.position(), 1),
+                        self.zoom_book.duration)
+        self._store_zooms(zooms + [new], new)
+
+    def _in_clip(self, clip) -> bool:
+        if clip.start - 0.5 <= self.position() < clip.end:
+            return True
+        self.status.setText("Die aktuelle Stelle liegt nicht im ausgewählten Clip. Erst im Video dorthin springen.")
+        return False
+
+    def edit_zoom_areas(self) -> None:
+        from .zoom_areas import ZoomAreasDialog, grab_frame
+        if self.zoom_book is None:
+            return
+        self.player.pause()
+        dlg = ZoomAreasDialog(self.zoom_book, grab_frame(self.source, self.position()),
+                              self.zoom_area.currentData() or "", self)
+        if dlg.exec():
+            dlg.apply_to(self.zoom_book)
+            self._refresh_zooms()
+            self.zoomsChanged.emit()
 
     # ---- Sichten
     def set_review_mode(self, on: bool, text: str = "") -> None:

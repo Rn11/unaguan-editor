@@ -23,6 +23,7 @@ from pathlib import Path
 from .cutting import TIMEOUT, _ffprobe_for, _run_ffmpeg, eval_fraction, pick_encoder
 from .fsutil import replace_retry
 from .tools import ToolNotFound, require_tool, subprocess_kwargs
+from .zoom import ZoomStep, filter_chain
 
 DISCORD_MB = 20
 #: Anteil der Zielgröße, der tatsächlich genutzt wird (Rest = Sicherheitsabstand)
@@ -157,7 +158,7 @@ def _video_codec_args(encoder: str, kbps: int) -> list[str]:
 
 
 def build_command(ffmpeg: str | Path, src: Path, out: Path, props: VideoProps, s: Settings,
-                  encoder: str, start: float | None = None) -> list[str]:
+                  encoder: str, start: float | None = None, zoom: str = "") -> list[str]:
     """Ein Durchgang mit mittlerer Bitrate (ABR). Bewusst kein Zwei-Pass: ffmpeg 6/7 bricht
     mit fps-Filter + Tonmischung im 2. Durchgang ab ("Incomplete MB-tree stats") und hängt dann."""
     base = [str(ffmpeg), "-hide_banner", "-nostdin", "-loglevel", "error", "-y"]
@@ -166,7 +167,7 @@ def build_command(ffmpeg: str | Path, src: Path, out: Path, props: VideoProps, s
         base += ["-ss", f"{start:.3f}", "-i", str(src), "-t", f"{props.duration:.3f}"]
     else:
         base += ["-i", str(src)]
-    vf = []
+    vf = [zoom] if zoom else []
     if s.fps:
         vf.append(f"fps={s.fps:g}")
     if s.height:
@@ -207,11 +208,11 @@ def _same_length(src: Path, out: Path, start: float | None, duration: float | No
 def compress(src: str | Path, output: str | Path | None = None, target_mb: float = DISCORD_MB, *,
              ffmpeg: str | Path | None = None, encoder: str = "auto", overwrite: bool = False,
              start: float | None = None, duration: float | None = None,
-             cancel: threading.Event | None = None) -> CompressResult:
+             cancel: threading.Event | None = None, zooms: list[ZoomStep] | None = None) -> CompressResult:
     """Komprimiert ``src`` auf höchstens ``target_mb`` MB. Wirft nie (Fehler im Ergebnis).
 
     Mit ``start``/``duration`` wird nur dieser Abschnitt (Sekunden) direkt aus der Aufnahme
-    genommen, ohne vorher einen Clip zu schneiden.
+    genommen, ohne vorher einen Clip zu schneiden. ``zooms``: Bild-Zooms (Zeiten in ``src``).
     """
     src = Path(src)
     out = Path(output) if output else output_for(src)
@@ -230,6 +231,7 @@ def compress(src: str | Path, output: str | Path | None = None, target_mb: float
             if props.duration <= 0:
                 raise CompressError("Der Abschnitt liegt hinter dem Ende des Videos.")
         s = choose_settings(props, target_mb)
+        zoom = filter_chain(zooms or [], start or 0.0, props.duration, props.width, props.height)
         out.parent.mkdir(parents=True, exist_ok=True)
         tmp = out.with_name(out.stem + ".teil.mp4")
         enc = pick_encoder(ff, encoder)
@@ -237,7 +239,7 @@ def compress(src: str | Path, output: str | Path | None = None, target_mb: float
         last_err = ""
         for attempt in range(4):
             # Zeitlimit großzügig (langsame CPU), ffmpeg kann bei kaputten Dateien hängen
-            ok, err = _run_ffmpeg(build_command(ff, src, tmp, props, s, enc, start), tmp, cancel,
+            ok, err = _run_ffmpeg(build_command(ff, src, tmp, props, s, enc, start, zoom), tmp, cancel,
                                   max(180.0, props.duration * 20))
             if not ok:
                 if err == "abgebrochen":
