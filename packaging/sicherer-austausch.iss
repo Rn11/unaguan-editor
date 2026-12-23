@@ -8,6 +8,8 @@
 [UninstallDelete]
 Type: files; Name: "{app}\selftest.log"
 Type: filesandordirs; Name: "{app}\_internal"
+Type: filesandordirs; Name: "{app}\_internal.alt"
+Type: files; Name: "{app}\{#ExeName}.alt"
 Type: filesandordirs; Name: "{app}\.update-neu"
 Type: filesandordirs; Name: "{app}\.update-alt"
 
@@ -15,10 +17,19 @@ Type: filesandordirs; Name: "{app}\.update-alt"
 var
   AustauschOffen: Boolean;
 
-function Loesche(const Pfad: String): Boolean;
+// Virenscanner halten gerade benutzte Dateien oft kurz fest, darum mehrere Versuche.
+procedure Loesche(const Pfad: String);
+var
+  I: Integer;
 begin
-  Result := True;
-  if DirExists(Pfad) or FileExists(Pfad) then Result := DelTree(Pfad, True, True, True);
+  for I := 1 to 20 do
+  begin
+    if DirExists(Pfad) then DelTree(Pfad, True, True, True)
+    else if FileExists(Pfad) then DeleteFile(Pfad)      // DelTree löscht nur Ordner bzw. Muster
+    else Exit;
+    if DirExists(Pfad) or FileExists(Pfad) then Sleep(250);
+  end;
+  if DirExists(Pfad) or FileExists(Pfad) then Log('Nicht geloescht: ' + Pfad);
 end;
 
 procedure Beiseite(const Pfad: String);

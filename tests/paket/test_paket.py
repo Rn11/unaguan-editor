@@ -253,6 +253,7 @@ def test_setup_over_old_release(old, tmp_path):
     assert run_setup(SETUP) == 0
     assert installations() == [("HKLM", str(INSTALLED))]
     assert digest(INSTALLED / EXE) == new_exe_digest() and selftest(INSTALLED) == 0
+    assert not list(INSTALLED.glob("*.alt"))
     assert own.exists(), "eigene Datei des Nutzers gelöscht"
     assert before == INSTALLED or not (before / EXE).exists()
     own.unlink()
