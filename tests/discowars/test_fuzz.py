@@ -16,7 +16,7 @@ from xml.sax.saxutils import quoteattr
 import pytest
 
 hypothesis = pytest.importorskip("hypothesis")
-from hypothesis import HealthCheck, given, settings  # noqa: E402
+from hypothesis import HealthCheck, example, given, settings  # noqa: E402
 from hypothesis import strategies as st  # noqa: E402
 
 from discowars import model as M  # noqa: E402
