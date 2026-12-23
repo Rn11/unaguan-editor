@@ -70,7 +70,7 @@ def write(p: Path, text: str) -> None:
 def reload(win, qtbot, notes, text):
     write(notes, text)
     win.notes_watcher.check_now()
-    qtbot.waitUntil(lambda: win.docs[0].text() == text, timeout=10000)
+    qtbot.waitUntil(lambda: win.docs[0].lines == text.splitlines(), timeout=10000)   # Windows schreibt \r\n
 
 
 # --------------------------------------------------------------------------- Änderungen von außen
@@ -143,7 +143,7 @@ def test_reload_while_dialog_is_open(win, qtbot, notes, monkeypatch, what):
     monkeypatch.setattr(QInputDialog, "getText", dialog)
     if what == "Zeile":
         win.edit_line(win.docs[0], 2)
-        assert win.docs[0].text() == outside            # nicht die falsche Zeile ersetzt
+        assert win.docs[0].lines == outside.splitlines()            # nicht die falsche Zeile ersetzt
         assert "Nicht geändert" in win.statusBar().currentMessage()
     else:
         win.create_clip(9, 10)
@@ -178,7 +178,7 @@ def test_missing_notes_file_comes_back(win, qtbot, notes, monkeypatch):
     assert len(told) == 1                               # nur einmal melden
     text = NOTES + "0:09\t0:10\tfünfter\n"
     notes.write_text(text, encoding="utf-8")
-    qtbot.waitUntil(lambda: win.docs[0].text() == text, timeout=10000)
+    qtbot.waitUntil(lambda: win.docs[0].lines == text.splitlines(), timeout=10000)   # Windows schreibt \r\n
 
 
 def test_parse_worker_always_finishes(monkeypatch):
