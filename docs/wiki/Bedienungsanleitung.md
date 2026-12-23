@@ -350,6 +350,8 @@ Damit bekommt ein Clip fertige Untertitel, ohne dass du sie im Schnittprogramm v
 
 **Reiter Stil:** Vorlage **Klassisch** (Standard, weiße Zeile mit schwarzer Kontur) oder eine der bunten Vorlagen. Schrift, Größe, Fett, Kursiv, Buchstabenabstand, Farben, Kontur, Schatten, Kasten und Position sind einzeln einstellbar. Die Größe gilt bei 1080 Zeilen Bildhöhe und wird für andere Auflösungen umgerechnet. Hoch- und Querformat merken sich ihren Stil getrennt, der Text gilt für beide.
 
+**Farbe für einzelne Zeilen** (auch im TikTok-Editor): Im Reiter **Untertitel** eine oder mehrere Zeilen markieren und unten bei **Farbe der markierten Zeilen** auswählen: Weiß, Gelb/Lila (Kobe), Rot (Fail, Tod), Gold (Ace, Clutch), Hellblau (Mitspieler) oder Grün (Geld, Eco). So wird zum Beispiel nur der Satz zum Granaten-Kill gelb-lila. Schrift, Größe und Position bleiben wie im Stil, **wie im Stil** nimmt die Farbe wieder weg. Soll der ganze Clip gelb-lila sein, nimm im Reiter **Stil** die Vorlage **Kobe (Gelb/Lila)**.
+
 **Eigene Schrift** (auch im TikTok-Editor):
 - **Schriftdatei laden …** nimmt eine TTF- oder OTF-Datei.
 - **Installierte Schrift …** zeigt alle Schriften auf deinem PC mit Beispieltext und Suche.

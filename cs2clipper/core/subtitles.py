@@ -21,9 +21,14 @@ class Word:
     start: float
     end: float
     text: str
+    look: str = ""      # Farbe dieser Zeile (Schlüssel in tiktok.LOOKS), leer = wie im Stil
 
     def to_json(self) -> list:
-        return [round(self.start, 3), round(self.end, 3), self.text]
+        return [round(self.start, 3), round(self.end, 3), self.text] + ([self.look] if self.look else [])
+
+    @classmethod
+    def from_json(cls, v: list) -> Word:
+        return cls(float(v[0]), float(v[1]), str(v[2]), str(v[3]) if len(v) > 3 else "")
 
 
 @dataclass
@@ -38,6 +43,10 @@ class Cue:
     @property
     def end(self) -> float:
         return self.words[-1].end if self.words else 0.0
+
+    @property
+    def look(self) -> str:
+        return self.words[0].look if self.words else ""
 
     @property
     def text(self) -> str:
@@ -158,7 +167,7 @@ def group_words(words: list[Word], max_words: int = 3, max_chars: int = 20,
                 max_gap: float = 0.7) -> list[Cue]:
     """Wörter zu kurzen Einblendungen zusammenfassen (TikTok-typisch 1–4 Wörter).
 
-    Neue Einblendung bei: Wortzahl erreicht, zu viele Zeichen, Sprechpause oder Satzende.
+    Neue Einblendung bei: Wortzahl erreicht, zu viele Zeichen, Sprechpause, Satzende oder andere Farbe.
     """
     max_words = max(1, int(max_words))
     cues: list[Cue] = []
@@ -168,7 +177,8 @@ def group_words(words: list[Word], max_words: int = 3, max_chars: int = 20,
             chars = sum(len(x.text) + 1 for x in cur) + len(w.text)
             gap = w.start - cur[-1].end
             sentence_end = cur[-1].text[-1:] in ".!?…"
-            if len(cur) >= max_words or (chars > max_chars and len(cur) >= 1) or gap > max_gap or sentence_end:
+            if len(cur) >= max_words or (chars > max_chars and len(cur) >= 1) or gap > max_gap \
+                    or sentence_end or w.look != cur[-1].look:
                 cues.append(Cue(cur))
                 cur = []
         cur.append(w)
@@ -182,8 +192,12 @@ def retext_cue(cue: Cue, new_text: str) -> Cue:
     Zeiten, sonst werden die neuen Wörter auf die Zeit der Einblendung verteilt."""
     parts = new_text.split()
     if len(parts) == len(cue.words):
-        return Cue([Word(w.start, w.end, p) for w, p in zip(cue.words, parts)])
-    return Cue(spread_words(new_text, cue.start, cue.end))
+        return Cue([Word(w.start, w.end, p, cue.look) for w, p in zip(cue.words, parts)])
+    return recolor_cue(Cue(spread_words(new_text, cue.start, cue.end)), cue.look)
+
+
+def recolor_cue(cue: Cue, look: str) -> Cue:
+    return Cue([Word(w.start, w.end, w.text, look) for w in cue.words])
 
 
 def _srt_time(t: float) -> str:
@@ -215,8 +229,8 @@ def save_words(path: Path, words: list[Word], start: float | None = None, durati
 def load_words(path: Path) -> list[Word]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return [Word(float(a), float(b), str(t)) for a, b, t in data.get("words") or []]
-    except (OSError, ValueError, TypeError):
+        return [Word.from_json(v) for v in data.get("words") or []]
+    except (OSError, ValueError, TypeError, LookupError):
         return []
 
 
@@ -235,13 +249,13 @@ def load_clip_words(paths: list[Path], start: float, duration: float) -> tuple[l
     for _t, p in sorted(stamped, reverse=True):
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
-            words = [Word(float(a), float(b), str(t)) for a, b, t in data["words"]]
+            words = [Word.from_json(v) for v in data["words"]]
             old_start, old_dur = data.get("start"), data.get("duration")
             if old_start is None or old_dur is None:        # Datei aus einer älteren Version
                 return shift(words, 0.0, duration), (0.0, duration)
             off = float(old_start) - start
             return shift(words, off, duration), (max(0.0, off), min(duration, off + float(old_dur)))
-        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        except (OSError, ValueError, TypeError, LookupError, AttributeError):
             continue
     return [], None
 
@@ -264,7 +278,7 @@ def shift(words: list[Word], offset: float, length: float | None = None) -> list
         s, e = w.start + offset, w.end + offset
         if e <= 0 or (length is not None and s >= length):
             continue
-        out.append(Word(max(0.0, s), e if length is None else min(e, length), w.text))
+        out.append(Word(max(0.0, s), e if length is None else min(e, length), w.text, w.look))
     return out
 
 
