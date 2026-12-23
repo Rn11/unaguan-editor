@@ -21,6 +21,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass, replace
+from functools import lru_cache
 
 from . import state
 from .notes import Clip, VideoGroup, fmt, vkey
@@ -124,17 +125,26 @@ def set_default_duration(seconds: float) -> bool:
 # --------------------------------------------------------------------------- Stichwörter
 
 
+@lru_cache(maxsize=512)
 def _word_re(word: str) -> re.Pattern:
     body = r"[\s\-_]*".join(re.escape(p) for p in re.split(r"[\s\-_]+", word) if p)
     # „voice chat“ ist kein Text im Bild
     return re.compile(rf"(?<!voice)(?<!voice[\s\-_])(?<!\w){body}(?!\w)", re.I)
 
 
+@lru_cache(maxsize=512)
+def _keyword_res(keywords: str) -> tuple[re.Pattern, ...]:
+    words = (re.sub(r"\s+", " ", k).strip() for k in keywords.split(","))
+    return tuple(_word_re(w) for w in words if w)
+
+
 def find_areas(comment: str, areas: Iterable[Area]) -> list[Area]:
     """Bereiche, deren Stichwort (als ganzes Wort) im Kommentar steht, in der Reihenfolge des Textes."""
+    if not comment:
+        return []
     hits = []
     for a in areas:
-        pos = [m.start() for w in a.words() if (m := _word_re(w).search(comment or ""))]
+        pos = [m.start() for rx in _keyword_res(a.keywords) if (m := rx.search(comment))]
         if pos:
             hits.append((min(pos), a))
     return [a for _p, a in sorted(hits, key=lambda h: h[0])]
