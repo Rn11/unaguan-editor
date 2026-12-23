@@ -560,7 +560,8 @@ def parse_xml(text: str, persons: list[Person] | None = None) -> Vorgabe:
 _TIME_TOKEN = re.compile(r"^\[?(\d+(?::\d+){0,2}(?:[.,]\d+)?)s?\]?$")
 #: Text-Editor: auch Zeiten vor 0:00 („-0:05,00“, entstehen beim Verschieben aller Zeiten)
 _SIGNED_TIME_TOKEN = re.compile(r"^\[?-?(\d+(?::\d+){0,2}(?:[.,]\d+)?)s?\]?$")
-_META_LINE = re.compile(r"^\s*([A-Za-zÄÖÜäöüß_ -]+?)\s*[:=]\s*(.*)$")
+# Leerraum steckt in der ersten Gruppe: zwei überlappende Wiederholungen brauchen bei langen Lücken ewig
+_META_LINE = re.compile(r"^([A-Za-zÄÖÜäöüß_\s-]+)[:=]\s*(.*)$")
 _CONF_RE = re.compile(r"(?<!\\)\((\d{1,3})\s*%\)|(?<!\\)\[(\d{1,3})\s*%\]")
 #: Markennamen wie „A|B“ oder „Schoko (70 %)“ werden mit \ davor geschrieben, damit sie nicht als
 #: Notiz bzw. Sicherheit gelesen werden
