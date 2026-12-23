@@ -14,7 +14,7 @@ import json
 import re
 from pathlib import Path
 
-from .model import DEFAULT_LAYERS, Person, Project, clean_text, write_json
+from .model import DEFAULT_LAYERS, Person, Project, clean_text, sanitize, write_json
 
 PRESET_FORMAT = "discowars-vorlage"
 PRESET_VERSION = 1
@@ -98,7 +98,7 @@ def validate_preset(d) -> dict:
         if "style_options" in d:
             if not isinstance(d["style_options"], dict):
                 raise ValueError("„style_options“ muss eine Zuordnung sein")
-            out["style_options"] = dict(d["style_options"])
+            out["style_options"] = sanitize(d["style_options"])     # ohne Unendlich/NaN
         if "layers" in d:
             if not isinstance(d["layers"], dict):
                 raise ValueError("„layers“ muss eine Zuordnung sein")
