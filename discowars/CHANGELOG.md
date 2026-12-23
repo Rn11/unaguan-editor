@@ -3,6 +3,17 @@
 Jeder Abschnitt `## <Version>` wird Release-Notiz und (gekürzt) Discord-Nachricht. Erster Satz
 jedes Punkts: was neu ist und kurz, wie es geht.
 
+## Unveröffentlicht
+
+Installation und Updates zuverlässiger.
+
+- **Update hält schlechtes Internet aus:** Reißt die Verbindung beim Herunterladen ab, lädt der Editor an derselben Stelle weiter, statt von vorn zu beginnen. Ohne Internet, bei voller Festplatte oder wenn GitHub gestört ist, steht im Fenster jetzt auf Deutsch, was los ist.
+- **Ein misslungenes Update macht nichts mehr kaputt:** Ist beim Aktualisieren eine Datei gesperrt oder das Setup bricht ab, bleibt die bisherige Version vollständig erhalten. Vorher konnten alte und neue Dateien gemischt liegen bleiben.
+- **Noch offene Fenster:** Läuft der Editor ein zweites Mal, sagt das Update das vor dem Herunterladen. Beendet sich das Programm nicht, wird nichts ersetzt und kein zweites gestartet.
+- **Aufgeräumte Installation:** Beim Aktualisieren verschwinden veraltete Programmdateien, und nach dem Deinstallieren bleibt kein Rest im Programmordner.
+- **Einstellungen gehen nicht mehr verloren:** Ist die Einstellungsdatei kurz gesperrt, etwa vom Virenscanner, wird sie nicht mehr mit leeren Werten überschrieben. Eine beschädigte Datei bleibt als Kopie mit der Endung `.kaputt` erhalten.
+- **Update während der Arbeit:** Nach dem Speichern wird erst direkt vor dem Neustart gefragt. Änderungen, die während des Herunterladens entstanden sind, gingen vorher verloren.
+
 ## 0.5.0
 
 Viele Fehler behoben, dazu schnellerer Export und flüssigere Vorschau.

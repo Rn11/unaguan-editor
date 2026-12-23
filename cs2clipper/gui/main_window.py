@@ -2017,7 +2017,8 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Suche nach Updates …")
 
     def _update_result(self, info, manual: bool, error: str) -> None:
-        self.update_info = info
+        if info or not error:       # ohne Netz bleibt ein schon gefundenes Update anklickbar
+            self.update_info = info
         if info:
             if selfupdate.can_self_update(info, self.update_kind if self.update_kind != "source" else None):
                 action = '<a href="#install">Jetzt aktualisieren</a>'
@@ -2042,21 +2043,32 @@ class MainWindow(QMainWindow):
         else:
             QDesktopServices.openUrl(QUrl(href))
 
+    def _ready_for_update(self) -> bool:
+        """Darf die App fürs Update beendet werden? Fragt bei laufendem Schnitt, speichert Korrekturen."""
+        if self.cut_worker and self.cut_worker is not getattr(self, "_update_cut", None) and QMessageBox.question(
+                self, "Update", "Gerade wird geschnitten. Abbrechen und jetzt aktualisieren?") != QMessageBox.Yes:
+            return False
+        if self.dirty:
+            self.save_fixes()
+        return not self.dirty   # Speichern fehlgeschlagen -> lieber nicht beenden
+
     def install_update(self) -> None:
         """Ein Klick: herunterladen, Prüfsumme prüfen, App schließen, installieren, neu starten."""
         info = self.update_info
-        if info is None or self.update_installer.running:
+        if info is None:
             return
-        if self.cut_worker and QMessageBox.question(
-                self, "Update", "Gerade wird geschnitten. Abbrechen und jetzt aktualisieren?") != QMessageBox.Yes:
+        if self.update_installer.running:
+            if self.update_dialog is not None and self.update_dialog.wasCanceled():
+                self.statusBar().showMessage("Das vorige Update wird noch abgebrochen, gleich noch einmal klicken.", 8000)
             return
-        if self.dirty:
-            self.save_fixes()
-            if self.dirty:      # Speichern fehlgeschlagen -> lieber nicht beenden
-                return
+        if not self._ready_for_update():
+            return
+        self._update_cut = self.cut_worker      # dafür ist die Frage schon beantwortet
         dlg = QProgressDialog(f"Lade Version {info.version} herunter …", "Abbrechen", 0, 0, self)
         dlg.setWindowTitle("Update")
         dlg.setMinimumDuration(0)
+        dlg.setAutoReset(False)         # bleibt nach dem Download offen, bis alles ausgepackt ist
+        dlg.setAutoClose(False)
         dlg.canceled.connect(self.update_installer.cancel)
         self.update_dialog = dlg
         if self.update_kind == "setup":
@@ -2075,6 +2087,8 @@ class MainWindow(QMainWindow):
             extra = "\nZum Installieren fragt Windows danach nach Administratorrechten." \
                 if self.update_kind == "setup" else ""
             dlg.setLabelText(f"Lade Update herunter … {done / 1e6:.0f} von {total / 1e6:.0f} MB{extra}")
+            if done >= total:
+                dlg.setLabelText("Update wird geprüft und vorbereitet …" + extra)
 
     def _update_prepared(self, prepared, error: str) -> None:
         if self.update_dialog is not None:
@@ -2088,9 +2102,15 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Update", f"{error}\n\nDu kannst das Update auch von Hand laden: "
                                 f"{self.update_info.page if self.update_info else selfupdate.RELEASES_PAGE}")
             return
+        # Während des Downloads kann weitergearbeitet worden sein: vor dem Beenden noch einmal prüfen
+        if not self._ready_for_update():
+            selfupdate.discard(prepared)
+            self.statusBar().showMessage("Update abgebrochen.", 5000)
+            return
         try:
             self._launch_update(prepared)
         except (selfupdate.UpdateError, OSError) as e:
+            selfupdate.discard(prepared)
             QMessageBox.warning(self, "Update", f"Update konnte nicht gestartet werden:\n{e}")
             return
         self.statusBar().showMessage("Update wird installiert, die App startet gleich neu …")

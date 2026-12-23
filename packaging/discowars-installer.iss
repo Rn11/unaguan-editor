@@ -5,6 +5,7 @@
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
+#define ExeName "DiscoWars.exe"
 
 [Setup]
 AppId={{B3D5F0A2-6E41-4B7C-9A2E-8D1C5F7E3A64}
@@ -42,3 +43,5 @@ Name: "{autodesktop}\DiscoWars Overlay-Editor"; Filename: "{app}\DiscoWars.exe";
 
 [Run]
 Filename: "{app}\DiscoWars.exe"; Description: "{cm:LaunchProgram,DiscoWars Overlay-Editor}"; Flags: nowait postinstall skipifsilent
+
+#include "sicherer-austausch.iss"

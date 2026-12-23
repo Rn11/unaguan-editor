@@ -1,13 +1,16 @@
 # PyInstaller-Spec: onedir, Fenster-App. Aufruf aus dem Repo-Wurzelordner:
 #   pyinstaller packaging/cs2clipper.spec --noconfirm
 # Danach wird ffmpeg/ (ffmpeg, ffprobe, Lizenz) neben die exe kopiert.
+import os
 import shutil
 from pathlib import Path
 
 ROOT = Path(SPECPATH).parent
+# Nur der Pakettest setzt einen anderen Startpunkt (tests/paket/start_*.py)
+ENTRY = ROOT / os.environ["PAKETTEST_ENTRY"] if os.environ.get("PAKETTEST_ENTRY") else ROOT / "cs2clipper" / "__main__.py"
 
 a = Analysis(
-    [str(ROOT / "cs2clipper" / "__main__.py")],
+    [str(ENTRY)],
     pathex=[str(ROOT)],
     excludes=["tkinter"],
     # Schriften für die TikTok-Untertitel (SIL OFL)

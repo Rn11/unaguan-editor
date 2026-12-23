@@ -11,6 +11,8 @@ import json
 import logging
 import os
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +22,7 @@ log = logging.getLogger("cs2clipper")
 
 SETTINGS_FILE = "settings.json"
 LOG_FILE = "cs2clipper.log"
+_settings_lock = threading.RLock()
 
 
 def state_dir() -> Path:
@@ -32,16 +35,41 @@ def state_dir() -> Path:
     return Path(base) / "cs2clipper"
 
 
-def read_json(name: str) -> dict[str, Any]:
+def _load(name: str) -> dict[str, Any]:
+    """Wie ``read_json``, wirft aber ``OSError``, wenn die Datei da, aber nicht lesbar ist."""
     p = state_dir() / name
+    for i in range(6):
+        try:
+            raw = p.read_bytes()
+            break
+        except FileNotFoundError:
+            return {}
+        except PermissionError:         # Virenscanner o. Ä.: kurz danach geht es wieder
+            if i == 5:
+                raise
+            time.sleep(0.05)
     try:
-        data = json.loads(p.read_text(encoding="utf-8"))
-    except FileNotFoundError:
+        data = json.loads(raw.decode("utf-8-sig"))
+        if isinstance(data, dict):
+            return data
+        reason = "kein JSON-Objekt"
+    except ValueError as e:
+        reason = str(e)
+    log.warning("Zustandsdatei %s beschädigt, wird ignoriert: %s", p, reason)
+    if raw.strip():                     # beim nächsten Speichern wäre der Inhalt sonst endgültig weg
+        try:
+            p.with_name(p.name + ".kaputt").write_bytes(raw)
+        except OSError:
+            pass
+    return {}
+
+
+def read_json(name: str) -> dict[str, Any]:
+    try:
+        return _load(name)
+    except OSError as e:
+        log.warning("Zustandsdatei %s nicht lesbar, wird ignoriert: %s", state_dir() / name, e)
         return {}
-    except (OSError, ValueError) as e:
-        log.warning("Zustandsdatei %s nicht lesbar, wird ignoriert: %s", p, e)
-        return {}
-    return data if isinstance(data, dict) else {}
 
 
 def write_json(name: str, data: dict[str, Any]) -> bool:
@@ -53,7 +81,7 @@ def write_json(name: str, data: dict[str, Any]) -> bool:
         tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
         replace_retry(tmp, d / name, tries=6)
         return True
-    except OSError as e:
+    except (OSError, ValueError) as e:      # ValueError: nicht darstellbare Zeichen in Dateinamen
         log.warning("Zustandsdatei %s nicht schreibbar: %s", d / name, e)
         return False
 
@@ -63,9 +91,14 @@ def get_setting(key: str, default: Any = None) -> Any:
 
 
 def set_setting(key: str, value: Any) -> bool:
-    data = read_json(SETTINGS_FILE)
-    data[key] = value
-    return write_json(SETTINGS_FILE, data)
+    with _settings_lock:
+        try:
+            data = _load(SETTINGS_FILE)
+        except OSError as e:            # gerade nicht lesbar: nicht mit einer fast leeren Datei überschreiben
+            log.warning("Einstellung %s nicht gespeichert: %s", key, e)
+            return False
+        data[key] = value
+        return write_json(SETTINGS_FILE, data)
 
 
 def setup_logging() -> Path | None:

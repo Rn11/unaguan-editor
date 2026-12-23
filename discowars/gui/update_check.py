@@ -38,7 +38,7 @@ class UpdateChecker(QObject):
         try:
             info = self._check()
         except Exception as e:  # noqa: BLE001 – nie nach außen werfen, steht schon im Log
-            error = str(e) or type(e).__name__
+            error = updates.explain_error(e)
         self.running = False
         try:
             self.done.emit(info, manual, error)

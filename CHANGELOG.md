@@ -13,6 +13,17 @@ lang, bleibt von jedem Punkt nur der erste Satz übrig.
 Noch nicht veröffentlichte Änderungen sammeln sich unter `## Unveröffentlicht` (CI ignoriert diesen
 Abschnitt). Beim Erhöhen der Version wird die Überschrift durch die Versionsnummer ersetzt.
 
+## Unveröffentlicht
+
+**Behoben (Installation und Updates)**
+- **Update hält schlechtes Internet aus:** Reißt die Verbindung beim Herunterladen ab, lädt CS2 Clipper an derselben Stelle weiter, statt von vorn zu beginnen. Ohne Internet, bei voller Festplatte oder wenn GitHub gestört ist, steht im Fenster jetzt auf Deutsch, was los ist.
+- **Ein misslungenes Update macht nichts mehr kaputt:** Ist beim Aktualisieren eine Datei gesperrt oder das Setup bricht ab, bleibt die bisherige Version vollständig erhalten. Vorher konnten alte und neue Dateien gemischt liegen bleiben.
+- **Noch offene Fenster:** Läuft CS2 Clipper ein zweites Mal, sagt das Update das vor dem Herunterladen. Beendet sich das Programm nicht, wird nichts ersetzt und kein zweites gestartet.
+- **Aufgeräumte Installation:** Beim Aktualisieren verschwinden veraltete Programmdateien, und nach dem Deinstallieren bleibt kein Rest im Programmordner.
+- **Einstellungen gehen nicht mehr verloren:** Ist die Einstellungsdatei kurz gesperrt, etwa vom Virenscanner, wird sie nicht mehr mit leeren Werten überschrieben. Eine beschädigte Datei bleibt als Kopie mit der Endung `.kaputt` erhalten.
+- **Eigene Dateien im alten Programmordner sind sicher:** Beim Umzug von einer Installation bis Version 0.7 löscht das Setup nur noch das Programm selbst, nicht mehr Videos oder Clips, die im selben Ordner liegen.
+- **Update während der Arbeit:** Wurde während des Herunterladens ein Schnitt gestartet, fragt der CS2 Clipper vor dem Neustart nach, statt ihn abzubrechen.
+
 ## 0.11.0
 
 **Neu**

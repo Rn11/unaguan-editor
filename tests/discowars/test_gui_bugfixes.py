@@ -209,3 +209,32 @@ def test_video_dialog_adds_suffix(qtbot, tmp_path):
     d = VideoExportDialog(str(tmp_path / "kontrolle"), 0, 1)
     qtbot.addWidget(d)
     assert d.values()[0].endswith("kontrolle.mp4")
+
+
+def _prepared(tmp_path):
+    from discowars import updates
+    work = tmp_path / "arbeit"
+    work.mkdir()
+    return updates.Prepared("setup", "9.9.9", tmp_path, work / "s.exe", work)
+
+
+def test_update_asks_for_edits_made_during_download(win, tmp_path, monkeypatch):
+    """Während des Downloads geänderte Projekte gingen beim Neustart still verloren."""
+    launched = []
+    win._launch_update = launched.append
+    win.dirty = True
+    monkeypatch.setattr(win, "_ask_save", lambda: QMessageBox.StandardButton.Cancel)
+    p = _prepared(tmp_path)
+    win._update_prepared(p, "")
+    assert not launched and win.isVisible() and not p.work_dir.exists()
+
+
+def test_update_after_discard_asks_once_and_keeps_backup(win, tmp_path, monkeypatch):
+    asked, launched = [], []
+    win._launch_update = launched.append
+    win.dirty = True
+    monkeypatch.setattr(win, "_ask_save", lambda: asked.append(1) or QMessageBox.StandardButton.Discard)
+    discarded = []
+    monkeypatch.setattr(win.backups, "discarded", lambda: discarded.append(1))
+    win._update_prepared(_prepared(tmp_path), "")
+    assert launched and len(asked) == 1 and not win.isVisible() and discarded

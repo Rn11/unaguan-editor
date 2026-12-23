@@ -16,15 +16,19 @@ Ablauf (nur in der gepackten Windows-App):
 from __future__ import annotations
 
 import base64
+import errno
 import hashlib
 import http.client
 import logging
 import os
+import re
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
@@ -34,7 +38,7 @@ from typing import Callable
 
 from cs2clipper import __version__
 from cs2clipper.core import state
-from cs2clipper.core.updates import RELEASES_PAGE, Asset, UpdateInfo, is_newer  # noqa: F401
+from cs2clipper.core.updates import RELEASES_PAGE, Asset, UpdateInfo, explain_error, is_newer  # noqa: F401
 
 log = logging.getLogger("cs2clipper")
 
@@ -43,6 +47,9 @@ PENDING_KEY = "pending_update"
 UPDATE_LOG = "update.log"
 ALLOWED_HOSTS = ("github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com")
 CHUNK = 256 * 1024
+DOWNLOAD_TRIES = 5          # nach einem Abriss wird an derselben Stelle weitergeladen
+STAGING = ".update-neu"     # neue Dateien (ZIP-Variante), liegt im Programmordner
+WORK_PREFIX = "cs2clipper-update-"
 APP_ID = "{6C1E2F3A-8E2B-4C55-9B0D-2F4C1A7D5E91}"     # wie in packaging/installer.iss
 UNINSTALL_KEYS = tuple(rf"{hive}:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{APP_ID}_is1"
                        for hive in ("HKLM", "HKCU"))
@@ -111,6 +118,40 @@ def can_self_update(info: UpdateInfo | None, kind: str | None = None) -> bool:
     return False
 
 
+def other_instances(run=subprocess.run) -> int:
+    """Wie viele weitere Fenster der App laufen (nur Windows, im Zweifel 0)."""
+    if sys.platform != "win32":
+        return 0
+    try:
+        out = run(["tasklist", "/FI", f"IMAGENAME eq {EXE_NAME}", "/FO", "CSV", "/NH"], capture_output=True,
+                  stdin=subprocess.DEVNULL, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW).stdout
+    except (OSError, subprocess.SubprocessError):
+        return 0
+    pids = re.findall(rb'^"' + re.escape(EXE_NAME.encode()) + rb'","(\d+)"', out or b"", re.M | re.I)
+    return len({int(p) for p in pids} - {os.getpid()})
+
+
+def _check_ready(kind: str, directory: Path) -> None:
+    """Hindernisse melden, bevor etwas geladen bzw. die App beendet wird."""
+    if other_instances():
+        raise UpdateError("CS2 Clipper ist noch in einem weiteren Fenster offen. "
+                          "Bitte dort beenden und das Update noch einmal starten.")
+    if kind == "portable" and not is_writable(directory):
+        raise UpdateError(f"Keine Schreibrechte im Programmordner:\n{directory}\n\n"
+                          "Bitte die App in einen eigenen Ordner (z. B. Dokumente) entpacken "
+                          "oder die Setup-Version installieren.")
+
+
+def _check_space(directory: Path, need: int) -> None:
+    try:
+        free = shutil.disk_usage(directory).free
+    except OSError:
+        return
+    if need > free:
+        raise UpdateError(f"Zu wenig Speicherplatz für das Update: {need / 1e6:.0f} MB nötig, "
+                          f"{free / 1e6:.0f} MB frei in\n{directory}")
+
+
 # ------------------------------------------------------------------ Download
 def _check_url(url: str) -> None:
     u = urllib.parse.urlparse(url)
@@ -119,10 +160,12 @@ def _check_url(url: str) -> None:
         raise UpdateError(f"Unerwartete Download-Adresse, Update abgebrochen:\n{url}")
 
 
-def _open(url: str, timeout: float):
+def _open(url: str, timeout: float, start: int = 0):
     _check_url(url)
     req = urllib.request.Request(url, headers={"User-Agent": f"CS2Clipper/{__version__}",
                                                "Accept": "application/octet-stream"})
+    if start:
+        req.add_header("Range", f"bytes={start}-")
     resp = urllib.request.urlopen(req, timeout=timeout)  # noqa: S310 (nur https, Host geprüft)
     _check_url(resp.geturl())   # auch nach Weiterleitungen nur GitHub
     return resp
@@ -132,8 +175,11 @@ def expected_sha256(asset: Asset, sums_url: str = "", timeout: float = 20.0) -> 
     if asset.sha256:
         return asset.sha256
     if sums_url:
-        with _open(sums_url, timeout) as resp:
-            text = resp.read(200_000).decode("utf-8", "replace")
+        try:
+            with _open(sums_url, timeout) as resp:
+                text = resp.read(200_000).decode("utf-8", "replace")
+        except (OSError, http.client.HTTPException) as e:
+            raise UpdateError(f"Download fehlgeschlagen: {explain_error(e)}") from e
         for line in text.splitlines():
             parts = line.split()
             if len(parts) >= 2 and parts[-1].lstrip("*") == asset.name and len(parts[0]) == 64:
@@ -142,30 +188,63 @@ def expected_sha256(asset: Asset, sums_url: str = "", timeout: float = 20.0) -> 
                       "automatisch installiert. Bitte das Update von der Release-Seite laden.")
 
 
+def _give_up(e: BaseException) -> bool:
+    """Fehler, bei denen ein neuer Versuch nichts bringt (Datei fehlt, Datenträger voll, ...)."""
+    if isinstance(e, urllib.error.HTTPError):
+        return e.code < 500 and e.code not in (408, 429)
+    if isinstance(getattr(e, "reason", None), ssl.SSLCertVerificationError):
+        return True
+    return isinstance(e, OSError) and (e.errno == errno.ENOSPC or getattr(e, "winerror", None) in (39, 112))
+
+
 def download(asset: Asset, dest: Path, sha256: str, progress: Progress | None = None,
-             cancelled: Callable[[], bool] = lambda: False, timeout: float = 30.0) -> Path:
+             cancelled: Callable[[], bool] = lambda: False, timeout: float = 30.0, wait: float = 2.0) -> Path:
+    """Lädt ``asset`` nach ``dest`` und prüft die Prüfsumme. Reißt die Verbindung ab, wird an
+    derselben Stelle weitergeladen (``wait`` = Pause vor dem zweiten Versuch, danach länger)."""
     h = hashlib.sha256()
-    done = 0
+    done = total = fails = 0
     try:
-        with _open(asset.url, timeout) as resp, open(dest, "wb") as f:
-            total = int(resp.headers.get("Content-Length") or asset.size or 0)
+        with open(dest, "wb") as f:
             while True:
-                if cancelled():
-                    raise Cancelled("Abgebrochen.")
-                chunk = resp.read(CHUNK)
-                if not chunk:
-                    break
-                f.write(chunk)
-                h.update(chunk)
-                done += len(chunk)
-                if progress:
-                    progress(done, total)
+                before = done
+                try:
+                    with (_open(asset.url, timeout, done) if done else _open(asset.url, timeout)) as resp:
+                        if done and getattr(resp, "status", 200) != 206:    # Server kann nicht fortsetzen
+                            h, done = hashlib.sha256(), 0
+                        f.seek(done)
+                        f.truncate()
+                        length = int(resp.headers.get("Content-Length") or 0)
+                        total = done + length if length else asset.size
+                        while True:
+                            if cancelled():
+                                raise Cancelled("Abgebrochen.")
+                            chunk = resp.read(CHUNK)
+                            if not chunk:
+                                break
+                            f.write(chunk)
+                            h.update(chunk)
+                            done += len(chunk)
+                            if progress:
+                                progress(done, total)
+                    if not length or done >= total:
+                        break
+                    raise ConnectionError("Verbindung abgerissen")      # Ende vor dem Dateiende
+                except (OSError, http.client.HTTPException) as e:
+                    fails = 1 if done > before else fails + 1           # es ging voran: neu zählen
+                    if _give_up(e) or fails >= (DOWNLOAD_TRIES if done else 2):
+                        raise
+                    log.info("Download bei %d Bytes unterbrochen (%s), neuer Versuch", done, e)
+                    end = time.monotonic() + wait * fails
+                    while time.monotonic() < end:
+                        if cancelled():
+                            raise Cancelled("Abgebrochen.") from None
+                        time.sleep(0.1)
     except UpdateError:
         dest.unlink(missing_ok=True)
         raise
     except (OSError, http.client.HTTPException) as e:
         dest.unlink(missing_ok=True)
-        raise UpdateError(f"Download fehlgeschlagen: {e}") from e
+        raise UpdateError(f"Download fehlgeschlagen: {explain_error(e)}") from e
     if h.hexdigest() != sha256.lower():
         dest.unlink(missing_ok=True)
         raise UpdateError("Die heruntergeladene Datei ist beschädigt (Prüfsumme stimmt nicht). "
@@ -173,7 +252,7 @@ def download(asset: Asset, dest: Path, sha256: str, progress: Progress | None = 
     return dest
 
 
-def extract_zip(archive: Path, target: Path) -> Path:
+def extract_zip(archive: Path, target: Path, cancelled: Callable[[], bool] = lambda: False) -> Path:
     """Sicher auspacken (keine Pfade außerhalb von ``target``). Liefert den Ordner mit der exe."""
     root = target.resolve()
     try:
@@ -182,9 +261,14 @@ def extract_zip(archive: Path, target: Path) -> Path:
                 dest = (root / m.filename).resolve()
                 if dest != root and root not in dest.parents:
                     raise UpdateError(f"Ungültiger Pfad im Archiv: {m.filename}")
-            z.extractall(root)
+            for m in z.infolist():
+                if cancelled():
+                    raise Cancelled("Abgebrochen.")
+                z.extract(m, root)
     except zipfile.BadZipFile as e:
         raise UpdateError(f"ZIP-Datei ist beschädigt: {e}") from e
+    except OSError as e:
+        raise UpdateError(f"Update konnte nicht ausgepackt werden: {explain_error(e)}") from e
     hits = sorted(root.rglob(EXE_NAME), key=lambda p: len(p.parts))
     if not hits:
         raise UpdateError(f"{EXE_NAME} fehlt im Update-Archiv.")
@@ -199,18 +283,59 @@ def prepare(info: UpdateInfo, kind: str | None = None, directory: Path | None = 
     asset = info.setup if kind == "setup" else info.zip if kind == "portable" else None
     if asset is None:
         raise UpdateError("Für diese Installation gibt es keinen passenden Download.")
+    _check_ready(kind, directory)
+    _remove_old_work_dirs()
     sha = expected_sha256(asset, info.sums_url)
-    work = Path(tempfile.mkdtemp(prefix="cs2clipper-update-"))
     try:
+        work = Path(tempfile.mkdtemp(prefix=WORK_PREFIX))
+    except OSError as e:
+        raise UpdateError(f"Kein Platz für den Download: {explain_error(e)}") from e
+    staging = directory / STAGING
+    try:
+        _check_space(work, asset.size + 50_000_000)
         file = download(asset, work / Path(urllib.parse.urlparse(asset.url).path).name, sha,
                         progress, cancelled)
-        payload = file if kind == "setup" else extract_zip(file, work / "neu")
         if kind == "portable":
+            # Gleich in den Programmordner auspacken: Das Skript muss dann nur noch umbenennen.
+            shutil.rmtree(staging, ignore_errors=True)
+            _check_space(directory, _unpacked_size(file) + 50_000_000)
+            payload = extract_zip(file, staging, cancelled)
             file.unlink(missing_ok=True)
+        else:
+            payload = file
+        if cancelled():         # Abbrechen kam erst nach dem letzten Datenblock
+            raise Cancelled("Abgebrochen.")
     except BaseException:
         shutil.rmtree(work, ignore_errors=True)
+        if kind == "portable":
+            shutil.rmtree(staging, ignore_errors=True)
         raise
     return Prepared(kind, info.version, directory, payload, work)
+
+
+def _unpacked_size(archive: Path) -> int:
+    try:
+        with zipfile.ZipFile(archive) as z:
+            return sum(m.file_size for m in z.infolist())
+    except (OSError, zipfile.BadZipFile):
+        return 0                # meldet gleich extract_zip
+
+
+def _remove_old_work_dirs(max_age: float = 3600.0) -> None:
+    """Reste früherer Updates (App beim Download beendet) aus dem Temp-Ordner räumen."""
+    try:
+        for d in Path(tempfile.gettempdir()).glob(WORK_PREFIX + "*"):
+            if time.time() - d.stat().st_mtime > max_age:
+                shutil.rmtree(d, ignore_errors=True)
+    except OSError:
+        pass
+
+
+def discard(p: Prepared) -> None:
+    """Geladenes Update doch nicht installieren: Dateien wieder löschen."""
+    shutil.rmtree(p.work_dir, ignore_errors=True)
+    if p.kind == "portable":
+        shutil.rmtree(p.app_dir / STAGING, ignore_errors=True)
 
 
 # ------------------------------------------------------------------ Installieren
@@ -219,7 +344,7 @@ def _ps(s: str | Path) -> str:
     return "'" + str(s).replace("'", "''") + "'"
 
 
-def helper_script(p: Prepared, pid: int, log_file: Path) -> str:
+def helper_script(p: Prepared, pid: int, log_file: Path, wait_s: int = 180) -> str:
     exe = p.app_dir / EXE_NAME
     lines = [
         "$ErrorActionPreference = 'Stop'",
@@ -228,7 +353,10 @@ def helper_script(p: Prepared, pid: int, log_file: Path) -> str:
         "-Encoding UTF8 -ErrorAction SilentlyContinue }",
         f"$exe = {_ps(exe)}",
         f"L 'Update auf {p.version} ({p.kind}) startet, warte auf Ende der App (PID {pid})'",
-        f"try {{ Wait-Process -Id {pid} -Timeout 120 -ErrorAction SilentlyContinue }} catch {{}}",
+        f"$p = Get-Process -Id {pid} -ErrorAction SilentlyContinue",
+        # App läuft noch: nichts anfassen und keine zweite App starten
+        f"if ($p -and -not $p.WaitForExit({wait_s * 1000})) {{ L 'Fehler: Die App wurde nicht beendet, "
+        "Update abgebrochen'; exit 1 }",
         "Start-Sleep -Milliseconds 500",
         "$ok = $false",
         "try {",
@@ -257,15 +385,43 @@ def helper_script(p: Prepared, pid: int, log_file: Path) -> str:
         ]
     else:
         lines += [
-            "  for ($i = 1; $i -le 15 -and -not $ok; $i++) {",
-            f"    try {{ Copy-Item -Path (Join-Path {_ps(p.payload)} '*') -Destination {_ps(p.app_dir)} "
-            "-Recurse -Force; $ok = $true; L 'Dateien ersetzt' }",
-            "    catch { L ('Versuch ' + $i + ': ' + $_.Exception.Message); Start-Sleep -Seconds 1 }",
+            # Alt gegen neu nur umbenennen (.NET statt Move-Item: keine Platzhalter bei [ ] im Pfad).
+            # Klappt ein Teil nicht (Datei noch benutzt), kommt alles zurück: nie halb alt, halb neu.
+            f"  $app = {_ps(p.app_dir)}; $src = {_ps(p.payload)}; $alt = Join-Path $app '.update-alt'",
+            "  function Mv($a, $b) { if ([IO.Directory]::Exists($a)) { [IO.Directory]::Move($a, $b) } "
+            "else { [IO.File]::Move($a, $b) } }",
+            "  function Back($a, $b) { for ($k = 1; $k -le 20; $k++) { try { Mv $a $b; return } "
+            "catch { $m = $_.Exception.Message; Start-Sleep -Milliseconds 500 } }; L ('Zurueck fehlgeschlagen: ' + $m) }",
+            "  if (Test-Path -LiteralPath $alt) { Remove-Item -LiteralPath $alt -Recurse -Force "
+            "-ErrorAction SilentlyContinue }",
+            f"  if (Test-Path -LiteralPath $alt) {{ $alt = $alt + '-{pid}' }}",
+            "  [void][IO.Directory]::CreateDirectory($alt)",
+            "  $names = @(Get-ChildItem -LiteralPath $src -Force | Sort-Object PSIsContainer -Descending | "
+            "ForEach-Object { $_.Name })",
+            "  for ($i = 1; $i -le 20 -and -not $ok; $i++) {",
+            "    $old = @(); $new = @()",
+            "    try {",
+            "      foreach ($n in $names) {",
+            "        $t = Join-Path $app $n",
+            "        if (Test-Path -LiteralPath $t) { Mv $t (Join-Path $alt $n); $old += $n }",
+            "        Mv (Join-Path $src $n) $t; $new += $n",
+            "      }",
+            "      $ok = $true; L 'Dateien ersetzt'",
+            "    } catch {",
+            "      L ('Versuch ' + $i + ': ' + $_.Exception.Message)",
+            "      foreach ($n in $new) { Back (Join-Path $app $n) (Join-Path $src $n) }",
+            "      foreach ($n in $old) { Back (Join-Path $alt $n) (Join-Path $app $n) }",
+            "      Start-Sleep -Seconds 1",
+            "    }",
             "  }",
+            "  if (-not $ok) { L 'Fehler: Programmdateien sind noch in Benutzung, bisherige Version bleibt' }",
+            "  Remove-Item -LiteralPath $alt -Recurse -Force -ErrorAction SilentlyContinue",
+            f"  Remove-Item -LiteralPath {_ps(p.app_dir / STAGING)} -Recurse -Force -ErrorAction SilentlyContinue",
         ]
     lines += [
         "} catch { L ('Fehler: ' + $_.Exception.Message) }",
-        "try { Start-Process -FilePath $exe -WorkingDirectory (Split-Path -Parent $exe); "
+        "try { $si = New-Object Diagnostics.ProcessStartInfo $exe; $si.UseShellExecute = $true; "
+        "$si.WorkingDirectory = [IO.Path]::GetDirectoryName($exe); [void][Diagnostics.Process]::Start($si); "
         "L ('App neu gestartet: ' + $exe) }",
         "catch { L ('App-Start fehlgeschlagen: ' + $_.Exception.Message) }",
         f"Start-Sleep -Seconds 3; Remove-Item -LiteralPath {_ps(p.work_dir)} -Recurse -Force "
@@ -279,6 +435,29 @@ def encode_command(script: str) -> str:
     return base64.b64encode(script.encode("utf-16-le")).decode("ascii")
 
 
+def _clean_env() -> dict[str, str]:
+    """Umgebung ohne die Einträge des PyInstaller-Starters: Die neu gestartete App soll nicht
+    die Pfade der alten Version erben."""
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("_PYI_", "_MEIPASS"))}
+    base = getattr(sys, "_MEIPASS", None)
+    if base:
+        for k in ("QT_PLUGIN_PATH", "QML2_IMPORT_PATH"):
+            if base.lower() in env.get(k, "").lower():
+                env.pop(k)
+        env["PATH"] = os.pathsep.join(d for d in env.get("PATH", "").split(os.pathsep)
+                                      if not d.lower().startswith(base.lower()))
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    return env
+
+
+def _set_dll_directory(path: str | None) -> None:
+    """Kindprozesse erben den DLL-Suchpfad der gepackten App. PowerShell würde sonst DLLs aus
+    dem Programmordner laden und genau die Dateien sperren, die es ersetzen soll."""
+    if sys.platform == "win32" and getattr(sys, "frozen", False):
+        import ctypes
+        ctypes.windll.kernel32.SetDllDirectoryW(ctypes.c_wchar_p(path))
+
+
 def launch(p: Prepared, pid: int | None = None, popen=subprocess.Popen) -> Path:
     """Startet das Hilfsskript (die App muss sich danach selbst beenden). Liefert den Log-Pfad."""
     log_file = state.state_dir() / UPDATE_LOG
@@ -287,18 +466,20 @@ def launch(p: Prepared, pid: int | None = None, popen=subprocess.Popen) -> Path:
         log_file.unlink(missing_ok=True)
     except OSError:
         pass
-    if p.kind == "portable" and not is_writable(p.app_dir):
-        raise UpdateError(f"Keine Schreibrechte im Programmordner:\n{p.app_dir}\n\n"
-                          "Bitte die App in einen eigenen Ordner (z. B. Dokumente) entpacken "
-                          "oder die Setup-Version installieren.")
+    _check_ready(p.kind, p.app_dir)
     script = helper_script(p, pid or os.getpid(), log_file)
     flags = 0
     if sys.platform == "win32":
         flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
-    popen(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-           "-WindowStyle", "Hidden", "-EncodedCommand", encode_command(script)],
-          creationflags=flags, close_fds=True, cwd=str(p.work_dir),
-          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # Arbeitsordner nicht im Ordner des Downloads, sonst lässt der sich am Ende nicht löschen
+    _set_dll_directory(None)
+    try:
+        popen(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+               "-WindowStyle", "Hidden", "-EncodedCommand", encode_command(script)],
+              creationflags=flags, close_fds=True, cwd=tempfile.gettempdir(), env=_clean_env(),
+              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    finally:
+        _set_dll_directory(getattr(sys, "_MEIPASS", None))
     state.set_setting(PENDING_KEY, {"version": p.version, "from": __version__, "time": time.time()})
     log.info("Update auf %s gestartet (%s, %s)", p.version, p.kind, p.app_dir)
     return log_file

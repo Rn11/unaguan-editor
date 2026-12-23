@@ -32,6 +32,7 @@ Unter Linux brauchen die Oberflächen-Tests zusätzlich
 | `gui-tests.yml` | Oberfläche des CS2 Clippers |
 | `ci.yml` | Windows-Build, Selbsttest und Release des CS2 Clippers |
 | `discowars.yml` | Tests, Build, Selbsttest und Release des DiscoWars-Editors |
+| Job `pakettest` in `ci.yml` und `discowars.yml` | Echte ZIP und echtes Setup: Start, Update aus der App, Abbruch, Installation über alte Versionen (`tests/paket/`). Releases warten darauf. |
 | `wiki-sync.yml` | Überträgt `docs/wiki/` ins GitHub-Wiki |
 
 ## Releases

@@ -6,9 +6,9 @@ name: DiscoWars Overlay-Editor
 on:
   push:
     branches: [main]
-    paths: ["discowars/**", "tests/discowars/**", "packaging/discowars*", "scripts/fetch_ffmpeg.py", ".github/workflows/discowars.yml"]
+    paths: ["discowars/**", "tests/discowars/**", "packaging/discowars*", "packaging/*.iss", "tests/paket/**", "scripts/fetch_ffmpeg.py", ".github/workflows/discowars.yml"]
   pull_request:
-    paths: ["discowars/**", "tests/discowars/**", "packaging/discowars*", "scripts/fetch_ffmpeg.py", ".github/workflows/discowars.yml"]
+    paths: ["discowars/**", "tests/discowars/**", "packaging/discowars*", "packaging/*.iss", "tests/paket/**", "scripts/fetch_ffmpeg.py", ".github/workflows/discowars.yml"]
   workflow_dispatch:
 
 jobs:
@@ -91,9 +91,53 @@ jobs:
             dist/SHA256SUMS.txt
           if-no-files-found: error
 
+  # Echte ZIP und echtes Setup: starten, aus der App heraus aktualisieren, abbrechen, über alte
+  # Versionen installieren. Ein kaputter Update-Weg käme sonst erst beim Nutzer heraus, und dem
+  # hilft dann auch kein Folge-Release mehr. Deshalb wartet das Release auf diesen Job.
+  pakettest:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: actions/download-artifact@v4
+        with:
+          name: DiscoWars-${{ needs.build.outputs.version }}
+          path: neu
+      - name: Test-exe bauen (gibt sich als Version 0.0.1 aus)
+        env:
+          PAKETTEST_ENTRY: tests/paket/start_discowars.py
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r packaging/discowars-requirements.txt pytest pyinstaller
+          pyinstaller packaging/discowars.spec --noconfirm --distpath alt
+      - name: Frühere Setups laden
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          foreach ($t in 'discowars-v0.1.0', 'discowars-v0.4.0') { gh release download $t --pattern "*Setup*.exe" --dir alte-setups --repo ${{ github.repository }} }
+      - name: Pakettest
+        env:
+          PAKETTEST_APP: discowars
+          PAKETTEST_DIR: neu
+          PAKETTEST_ALT_APP: alt/DiscoWars
+          PAKETTEST_ALTE_SETUPS: alte-setups
+        run: |
+          $env:PAKETTEST_VERSION = python -c "import discowars; print(discowars.__version__)"
+          python -m pytest tests/paket -v -s -p no:cacheprovider
+
   release:
     if: needs.build.outputs.release == 'true'
-    needs: build
+    needs: [build, pakettest]
     runs-on: ubuntu-latest
     permissions:
       contents: write

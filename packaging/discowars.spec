@@ -1,17 +1,20 @@
 # PyInstaller-Spec für den DiscoWars Overlay-Editor (Schwester-Tool, unabhängig von CS2 Clipper).
 #   pyinstaller packaging/discowars.spec --noconfirm
 # Ergebnis: dist/DiscoWars/DiscoWars.exe (+ ffmpeg/ falls im Repo-Wurzelordner vorhanden).
+import os
 import shutil
 from pathlib import Path
 
 ROOT = Path(SPECPATH).parent
+# Nur der Pakettest setzt einen anderen Startpunkt (tests/paket/start_*.py)
+ENTRY = ROOT / os.environ["PAKETTEST_ENTRY"] if os.environ.get("PAKETTEST_ENTRY") else ROOT / "packaging" / "discowars_launcher.py"
 PKG = ROOT / "discowars"
 
 datas = [(str(p), "discowars/fonts") for p in sorted((PKG / "fonts").iterdir()) if p.is_file()]
 datas += [(str(PKG / "Overlays_einfuegen.cs"), "discowars")]
 
 a = Analysis(
-    [str(ROOT / "packaging" / "discowars_launcher.py")],
+    [str(ENTRY)],
     pathex=[str(ROOT)],
     datas=datas,
     hiddenimports=["discowars.gui.app", "discowars.cli", "discowars.selftest"],
