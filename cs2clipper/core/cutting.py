@@ -37,7 +37,9 @@ import subprocess
 import sys
 import threading
 import time
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Iterable
 
@@ -183,6 +185,7 @@ class Skipped:
 class CutPlan:
     jobs: list[CutJob]
     skipped: list[Skipped]
+    all_jobs: list[CutJob] = field(default_factory=list)   # ``jobs`` und die Aufträge schon vorhandener Clips
 
     @property
     def existing(self) -> list[Skipped]:
@@ -407,6 +410,7 @@ def gpu_failed(ffmpeg: str | Path, err: str = "") -> None:
 _SAFE_RE = re.compile(r"[^\w\- ]+", re.UNICODE)
 
 
+@lru_cache(maxsize=50_000)
 def safe_name(s: str, maxlen: int = 40) -> str:
     s = _SAFE_RE.sub("", s).strip()
     s = re.sub(r"\s+", "_", s)
@@ -464,6 +468,7 @@ def plan_group(group: VideoGroup, video: VideoFile | Path | None, opts: CutOptio
     exists = exists or DirCache().exists
     clips = list(group.clips if clips is None else clips)
     jobs: list[CutJob] = []
+    all_jobs: list[CutJob] = []
     skipped: list[Skipped] = []
     if group.star and not opts.include_starred:
         skipped += [Skipped(group, c, SKIP_STARRED, "Video ist mit * markiert (schon in Vegas)") for c in clips]
@@ -499,6 +504,7 @@ def plan_group(group: VideoGroup, video: VideoFile | Path | None, opts: CutOptio
             name, n = f"{base}_{n}", n + 1
         used.add(name.lower())
         out = sub / (name + ext)
+        hit = None
         if not opts.overwrite:
             # auch die andere Ablage prüfen (Unterordner <-> Anmerkung), sonst würde ein
             # schon geschnittener Vielleicht-Clip nach dem Umschalten doppelt geschnitten
@@ -512,7 +518,6 @@ def plan_group(group: VideoGroup, video: VideoFile | Path | None, opts: CutOptio
             hit = next((h for o in (out, other) if o is not None and (h := existing_output(o, exists))), None)
             if hit is not None:
                 skipped.append(Skipped(group, c, SKIP_EXISTS, "Clip existiert schon", hit))
-                continue
         pa = opts.buffer_approx if c.start_appr else opts.buffer
         pe = opts.buffer_approx if c.end_appr else opts.buffer
         start = max(0.0, c.start - pa)
@@ -520,16 +525,20 @@ def plan_group(group: VideoGroup, video: VideoFile | Path | None, opts: CutOptio
         warnings = []
         if vf.duration is not None:
             if c.start >= vf.duration:
-                skipped.append(Skipped(group, c, SKIP_BEYOND_END,
-                                       f"Start {fmt(c.start)} liegt hinter dem Videoende ({fmt(vf.duration)})"))
+                if hit is None:
+                    skipped.append(Skipped(group, c, SKIP_BEYOND_END,
+                                           f"Start {fmt(c.start)} liegt hinter dem Videoende ({fmt(vf.duration)})"))
                 continue
             if end > vf.duration:
                 if c.end > vf.duration + 1:
                     warnings.append(f"Ende {fmt(c.end)} hinter Videoende ({fmt(vf.duration)}), gekürzt")
                 end = vf.duration
-        jobs.append(CutJob(group, c, vf.path, out, start, end - start, mode == MODE_ACCURATE, warnings,
-                           folder=folder, zooms=opts.zooms.steps(group, c) if opts.zooms else []))
-    return CutPlan(jobs, skipped)
+        job = CutJob(group, c, vf.path, out, start, end - start, mode == MODE_ACCURATE, warnings,
+                     folder=folder, zooms=opts.zooms.steps(group, c) if opts.zooms else [])
+        all_jobs.append(job)
+        if hit is None:
+            jobs.append(job)
+    return CutPlan(jobs, skipped, all_jobs)
 
 
 def plan(matches: Iterable[GroupMatch], opts: CutOptions | None = None) -> CutPlan:
@@ -591,6 +600,24 @@ def _run_ffmpeg(cmd: list[str], tmp: Path, cancel: threading.Event | None,
     discard(tmp)
     msg = err.decode("utf-8", "replace").strip() or f"ffmpeg Rückgabewert {proc.returncode}"
     return False, msg[-2000:]
+
+
+#: Beim gleichzeitigen Schneiden immer nur ein Clip auf einmal neu kodieren: ein Encoder lastet
+#: Prozessor oder Grafikkarte schon allein aus.
+_encode_lock = threading.Lock()
+
+
+@contextmanager
+def _encode_turn(cancel: threading.Event | None):
+    """Wartet, bis kein anderer Clip mehr kodiert wird. Nach einem Abbruch geht es sofort weiter."""
+    while not (got := _encode_lock.acquire(timeout=0.25)):
+        if cancel is not None and cancel.is_set():
+            break
+    try:
+        yield
+    finally:
+        if got:
+            _encode_lock.release()
 
 
 def output_length(path: Path, ffprobe: str | Path) -> float | None:
@@ -678,9 +705,10 @@ def run_job(job: CutJob, ffmpeg: str | Path | None = None, opts: CutOptions | No
         # Sicherheitsnetz gegen Hänger. Framegenau darf höchstens 30x so lange dauern wie der Clip (min. 2 min),
         # Kopieren hängt nur am Laufwerk (min. 10 min für langsame Netzlaufwerke).
         limit = max(120.0, job.duration * 30) if accurate else max(600.0, job.duration * 20)
-        return _run_ffmpeg(job.command(ff, tmp, opts, accurate=accurate, encoder=enc, src=src,
-                                       copy_seek=None if accurate else seek, precise=precise, input_seek=in_seek),
-                           tmp, cancel, limit)
+        cmd = job.command(ff, tmp, opts, accurate=accurate, encoder=enc, src=src,
+                          copy_seek=None if accurate else seek, precise=precise, input_seek=in_seek)
+        with _encode_turn(cancel) if accurate else nullcontext():
+            return _run_ffmpeg(cmd, tmp, cancel, limit)
 
     in_seek = None
     ok, err = False, ""

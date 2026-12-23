@@ -20,8 +20,9 @@ import re
 import shutil
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, NamedTuple
 
 from .fsutil import replace_retry
 
@@ -314,6 +315,41 @@ def split_lines(text: str) -> list[str]:
     return lines
 
 
+class _Time(NamedTuple):
+    """Eine Zeitangabe in einer Notizzeile."""
+    start: int                  # Zeichenbereich in der Zeile (mit ~)
+    end: int
+    seconds: int
+    approx: bool
+    span: tuple[int, int]       # nur die Ziffern
+    valid: bool                 # Minuten/Sekunden unter 60
+
+
+class _Line(NamedTuple):
+    """Was in einer Notizzeile steht, unabhängig von den Zeilen drumherum."""
+    header: tuple[str, str, bool] | None
+    prefix_len: int = 0
+    marked: bool = False
+    rejected: bool = False
+    optional: bool = False
+    times: tuple[_Time, ...] = ()
+
+
+# Nach jeder Änderung im Player wird die ganze Datei neu eingelesen, dabei sind fast alle Zeilen gleich.
+@lru_cache(maxsize=50_000)
+def _read_line(line: str) -> _Line:
+    h = _is_header(line)
+    if h:
+        return _Line(h)
+    m = PREFIX_RE.match(line)
+    times = []
+    for t in TIME_RE.finditer(line):
+        span = _digits_span(t)
+        times.append(_Time(t.start(), t.end(), *parse_time_match(t), span,
+                           _valid_time_text(line[span[0]:span[1]]) is not None))
+    return _Line(None, m.end(), bool(m.group(1)), bool(m.group(2)), bool(m.group(3)), tuple(times))
+
+
 def parse_text(text: str, source: str = FREITEXT) -> NotesDoc:
     if text.startswith("﻿"):
         text = text[1:]
@@ -332,9 +368,9 @@ def parse_text(text: str, source: str = FREITEXT) -> NotesDoc:
         s = line.strip()
         if not s:
             continue
-        h = _is_header(line)
-        if h:
-            raw, note, star = h
+        header, prefix_len, marked, rejected, optional, times = _read_line(line)
+        if header:
+            raw, note, star = header
             name = normalize_name(raw)
             cur = VideoGroup(name=name, raw=raw, note=note, star=star, line=ln, source=source)
             groups.append(cur)
@@ -345,17 +381,10 @@ def parse_text(text: str, source: str = FREITEXT) -> NotesDoc:
                       Fix(ln, line, new_line, f"'{raw}' → '{name}'"))
             continue
 
-        m_prefix = PREFIX_RE.match(line)
-        prefix_len = m_prefix.end()
-        marked = bool(m_prefix.group(1))
-        rejected = bool(m_prefix.group(2))
-        optional = bool(m_prefix.group(3))
-        times = list(TIME_RE.finditer(line))
-
-        if len(times) < 2 or times[0].start() > prefix_len + 1:
+        if len(times) < 2 or times[0].start > prefix_len + 1:
             if cur is not None:
                 cur.notes.append(s)
-            if times and times[0].start() <= prefix_len + 1:
+            if times and times[0].start <= prefix_len + 1:
                 issue(ln, cur.name if cur else "", HINWEIS, "einzelzeit",
                       f"Nur eine Zeit gefunden, nicht als Clip übernommen: {s}")
             elif UNREADABLE_TIME_RE.match(line[prefix_len:]) or TIMEISH_RE.match(line[prefix_len:]):
@@ -372,26 +401,22 @@ def parse_text(text: str, source: str = FREITEXT) -> NotesDoc:
                   "Clips ohne vorherigen Videonamen – werden einem Video per Plausibilität zugeordnet")
 
         t0, t1 = times[0], times[1]
-        (st, st_appr), (en, en_appr) = parse_time_match(t0), parse_time_match(t1)
-        comment = line[t1.end():].strip()
+        comment = line[t1.end:].strip()
         comment = comment.lstrip("]").strip()
-        comment_offset = t1.end()
+        comment_offset = t1.end
 
         alt_start: list[int] = []
         alt_end: list[int] = []
-        alt_matches = []
-        for m in times[2:]:
-            before = line[max(comment_offset, m.start() - 15):m.start()].lower()
-            t, _ = parse_time_match(m)
+        for t in times[2:]:
+            before = line[max(comment_offset, t.start - 15):t.start].lower()
             is_end = "bis" in before
-            (alt_end if is_end else alt_start).append(t)
-            alt_matches.append(m)
+            (alt_end if is_end else alt_start).append(t.seconds)
 
-        clip = Clip(nr=len(cur.clips) + 1, start=st, end=en, start_appr=st_appr, end_appr=en_appr,
+        clip = Clip(nr=len(cur.clips) + 1, start=t0.seconds, end=t1.seconds,
+                    start_appr=t0.approx, end_appr=t1.approx,
                     optional=optional, marked=marked, comment=comment, line=ln,
                     alt_start=alt_start, alt_end=alt_end, rejected=rejected)
-        clip._spans = (_digits_span(t0), _digits_span(t1),  # type: ignore[attr-defined]
-                       [(parse_time_match(m)[0], _digits_span(m)) for m in alt_matches])  # type: ignore[attr-defined]
+        clip._times = times  # type: ignore[attr-defined]
         cur.clips.append(clip)
 
     # ----- Prüfungen mit Kontext (Nachbarclips, Nachbarvideos)
@@ -400,10 +425,12 @@ def parse_text(text: str, source: str = FREITEXT) -> NotesDoc:
             prev_c = g.clips[i - 1] if i > 0 else None
             next_c = g.clips[i + 1] if i + 1 < len(g.clips) else None
             line = lines[c.line - 1]
-            s0, s1, salt = c._spans  # type: ignore[attr-defined]
-            for label, span in (("Start", s0), ("Ende", s1)):
-                txt = line[span[0]:span[1]]
-                if _valid_time_text(txt) is None:
+            t0, t1, *others = c._times  # type: ignore[attr-defined]
+            s0, s1 = t0.span, t1.span
+            for label, time in (("Start", t0), ("Ende", t1)):
+                if not time.valid:
+                    span = time.span
+                    txt = line[span[0]:span[1]]
                     c.bad_time = True
                     msg = f"{label} '{txt}' ist keine gültige Zeit (Minuten/Sekunden über 59)"
                     c.warnings.append(msg)
@@ -418,7 +445,8 @@ def parse_text(text: str, source: str = FREITEXT) -> NotesDoc:
                 issue(c.line, g.display_name, FEHLER, "ende_vor_start", msg + " – Clip wird nicht geschnitten",
                       fixes[0] if fixes else None, fixes[1:4])
             lo, hi = min(c.start, c.end), max(c.start, c.end)
-            for t, span in salt:
+            for other in others:
+                t, span = other.seconds, other.span
                 if not (lo <= t <= hi):
                     msg = f"Zeit {fmt(t)} im Kommentar liegt außerhalb des Clips ({fmt(c.start)}–{fmt(c.end)})"
                     c.warnings.append(msg)
@@ -450,8 +478,8 @@ def parse_text(text: str, source: str = FREITEXT) -> NotesDoc:
 
     for g in groups:
         for c in g.clips:
-            if hasattr(c, "_spans"):
-                del c._spans
+            if hasattr(c, "_times"):
+                del c._times
     if not any(g.clips for g in groups):
         if not any(x.strip() for x in lines):
             issue(1, "", WARNUNG, "leer", "Die Notizen sind leer – keine Clips gefunden")

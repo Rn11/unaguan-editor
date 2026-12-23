@@ -289,7 +289,7 @@ def test_garbage_in_state_files_never_stops_the_start(qtbot, name, warnings):
             (state.state_dir() / name).write_text(json.dumps(data), encoding="utf-8")
             w = MainWindow()
             try:
-                w.restore_session()
+                w.show_and_restore()
                 w.last_dir("last_video_dir")
             except Exception as e:
                 raise AssertionError(f"{name}: {f} = {g!r}") from e
