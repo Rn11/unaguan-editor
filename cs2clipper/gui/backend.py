@@ -15,7 +15,7 @@ from pathlib import Path
 
 from cs2clipper.core.cut_times import CutTimes  # noqa: F401
 from cs2clipper.core.known import KnownClips  # noqa: F401
-from cs2clipper.core import compress, cutting, edit, matching, state, tools, vegas  # noqa: F401
+from cs2clipper.core import compress, cutting, edit, matching, state, tools, vegas, zoom  # noqa: F401
 from cs2clipper.core.cutting import (  # noqa: F401
     SKIP_EXISTS, CutJob, CutOptions, CutPlan, DirCache, existing_output,
 )
@@ -255,7 +255,7 @@ def compress_job(job: CutJob, target_mb: float, cancel: threading.Event | None =
         if not job.source.exists():
             return "fehler", f"Video {job.source.name} nicht mehr vorhanden (verschoben oder gelöscht?)"
         r = compress.compress(job.source, discord_output(job), target_mb, start=job.start, duration=job.duration,
-                              overwrite=overwrite, cancel=cancel)
+                              overwrite=overwrite, cancel=cancel, zooms=job.zooms)
     except tools.ToolNotFound as e:
         return "fehler", str(e)
     except Exception as e:  # noqa: BLE001

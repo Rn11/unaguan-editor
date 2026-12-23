@@ -666,12 +666,14 @@ class TikTokEditor(QDialog):
         words = list(self.words)
         sets = self.current_settings()
         src, start, props, ff = self.job.source, self.job.start, self.props, self.ffmpeg
+        zooms, dur = self.job.zooms, self.job.duration
         h = max(480, min(1280, self.preview.height()))
         if self.quer:           # breites Bild: die Breite begrenzt
             h = max(360, min(1080, int(self.preview.width() * props.height / max(1, props.width))))
 
         def work(_p, _c):
-            return tiktok.preview_frame(src, start + t, t, words, sets, props=props, ffmpeg=ff, height=h)
+            return tiktok.preview_frame(src, start + t, t, words, sets, props=props, ffmpeg=ff, height=h,
+                                        zooms=zooms, duration=dur)
 
         wk = FuncWorker(work)
         wk.done.connect(self._preview_done)
@@ -926,7 +928,7 @@ class TikTokEditor(QDialog):
 
         def work(_progress, cancel):
             return tiktok.export(job.source, out, words, sets, start=job.start, duration=job.duration,
-                                 ffmpeg=ff, encoder=enc, cancel=cancel)
+                                 ffmpeg=ff, encoder=enc, cancel=cancel, zooms=job.zooms)
 
         self._run(work, self._exported, f"Exportiere {out.name} …")
 

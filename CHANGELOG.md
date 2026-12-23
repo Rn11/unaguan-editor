@@ -13,9 +13,16 @@ lang, bleibt von jedem Punkt nur der erste Satz übrig.
 Noch nicht veröffentlichte Änderungen sammeln sich unter `## Unveröffentlicht` (CI ignoriert diesen
 Abschnitt). Beim Erhöhen der Version wird die Überschrift durch die Versionsnummer ersetzt.
 
-## Unveröffentlicht
+## 0.11.0
 
 **Neu**
+- **Automatischer Zoom auf Chat, Killfeed und Minimap:** Steht `chat`, `killfeed` oder `minimap` im Kommentar eines
+  Clips, fährt das Bild beim Schneiden für 3 Sekunden dorthin. Beginn und Dauer stellst du im Player in der Zeile
+  **Bild-Zoom** ein. Abschalten lässt es sich im Tab Schneiden mit dem Haken **Bild-Zoom einrechnen**.
+- **Zoom-Bereiche selbst festlegen:** Im Player auf **Bereiche …** klicken und das Rechteck auf dem eigenen Bild an
+  die richtige Stelle ziehen. Dort lassen sich auch die auslösenden Wörter, die Standarddauer und eigene Bereiche einstellen.
+- **Zoom nachträglich geändert?** Schon geschnittene Clips sind dann im Tab Schneiden gelb („Zoom geändert“), der Knopf
+  **Geänderte** hakt sie zum Neuschneiden an.
 - **Untertitel für normale Clips im Querformat:** Clip im Tab Timestamps oder im Player auswählen, **Untertitel …**
   klicken, Text automatisch erkennen lassen und exportieren. Größe, Bildrate und Tonspuren der Aufnahme bleiben
   erhalten. Das Video liegt im Ordner `untertitel`, daneben eine SRT-Datei.

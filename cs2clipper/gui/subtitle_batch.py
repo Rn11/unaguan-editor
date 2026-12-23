@@ -42,7 +42,7 @@ def run(job, settings: tiktok.TikTokSettings, model: str, lang: str, encoder: st
                 return "ohne Sprache", "Keine Sprache erkannt, kein Video erzeugt."
             subtitles.save_words(words_file(out), words, job.start, job.duration)
         r = tiktok.export(job.source, out, words, settings, start=job.start, duration=job.duration, ffmpeg=ff,
-                          encoder=encoder, cancel=cancel)
+                          encoder=encoder, cancel=cancel, zooms=job.zooms)
         if r.ok:
             return "neu", f"{r.output}  ({r.note})"
         return ("abgebrochen" if r.error == "abgebrochen" else "fehler"), r.error

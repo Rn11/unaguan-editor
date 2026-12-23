@@ -119,6 +119,7 @@ class MainWindow(QMainWindow):
         self.cut_worker: CutWorker | None = None
         self.known = backend.KnownClips.load()           # Clips vom letzten Lauf
         self.cut_times = backend.CutTimes.load()          # mit welchen Zeiten die Clips geschnitten wurden
+        self.zoom_book = backend.zoom.ZoomBook.load()     # Bild-Zooms (Bereiche, eigene Zeiten je Clip)
         self.new_ids: set[int] = set()                    # id(clip) der neuen Clips
         self._clip_cache: list[tuple] | None = None       # Inhalt der Clip-Tabelle (für schnelles Neu-Einlesen)
         self._group_sig: list[tuple] = []                  # Gruppen-Stand der letzten Zuordnung
@@ -152,6 +153,8 @@ class MainWindow(QMainWindow):
         self.player.undoRequested.connect(self.undo_edit)
         self.player.discordRequested.connect(self.export_player_discord)
         self.player.tiktokRequested.connect(self.tiktok_player)
+        self.player.set_zoom_book(self.zoom_book)
+        self.player.zoomsChanged.connect(self._zooms_changed)
         self.player.subtitlesRequested.connect(self.subtitles_player)
         self.tabs.currentChanged.connect(self._tab_changed)
         self.setAcceptDrops(True)
@@ -1119,8 +1122,15 @@ class MainWindow(QMainWindow):
             return
         lines, rejected = backend.apply_fixes(doc, [fix])
         if not rejected:
-            g = self.player.group.name
-            self._edit_doc(doc, lines, f"{g} Clip {clip.nr}: {fix.description}", clip.line)
+            group = self.player.group
+            zooms = self.zoom_book.zooms(group, clip) if self.zoom_book.is_custom(group, clip) else None
+            if self._edit_doc(doc, lines, f"{group.name} Clip {clip.nr}: {fix.description}", clip.line) \
+                    and zooms is not None:
+                # eigener Zoom unter den neuen Zeiten merken, sonst ginge er verloren, wenn erst der
+                # Start und danach das Ende geändert wird
+                new = next((c for c in self.player.group.clips if c.line == clip.line), None)
+                if new is not None:
+                    self.zoom_book.set_zooms(self.player.group, new, zooms)
 
     def create_clip(self, start: float, end: float) -> None:
         group = self.player.group
@@ -1151,6 +1161,11 @@ class MainWindow(QMainWindow):
             self.review_current = None
             self.review_done = max(0, self.review_done - 1)
             self._review_next()
+
+    def _zooms_changed(self) -> None:
+        self._plan_stale = True
+        if self.tabs.currentIndex() == 4:
+            self._update_plan()
 
     # ---- Sichten der Vielleicht-Clips
     def _review_queue(self) -> list[tuple[int, backend.VideoGroup, backend.Clip]]:
@@ -1266,6 +1281,11 @@ class MainWindow(QMainWindow):
         self.opt_maybe_subdir = QCheckBox("„Vielleicht“-Clips stattdessen in eigenen Unterordner „vielleicht“")
         self.opt_maybe_subdir.setToolTip("Wie vor Version 0.6.0. Schon geschnittene Clips werden in beiden Ablagen erkannt.")
         self.opt_maybe.toggled.connect(self.opt_maybe_subdir.setEnabled)
+        self.opt_zoom = QCheckBox("Bild-Zoom einrechnen (automatisch bei „chat“, „killfeed“, „minimap“ im Kommentar)")
+        self.opt_zoom.setChecked(True)
+        self.opt_zoom.setToolTip("Das Video fährt für ein paar Sekunden an den Bereich heran. Beginn, Dauer und Bereiche\n"
+                                 "stellst du im Tab „Player“ ein. Clips mit Zoom werden immer neu kodiert (dauert länger\n"
+                                 "als Kopieren). Die Aufnahme selbst bleibt unverändert.")
         self.opt_starred = self.include_starred  # derselbe Schalter wie auf Seite 1
         self.opt_vegas = QCheckBox("VEGAS-Importliste je Video anlegen (Datei > Importieren > EDL-Textdatei)")
         self.opt_vegas.setChecked(True)
@@ -1290,7 +1310,7 @@ class MainWindow(QMainWindow):
         browse.clicked.connect(self._choose_out_dir)
         for wdg in (self.opt_buffer, self.opt_buffer_appr):
             wdg.valueChanged.connect(self._update_plan)
-        for wdg in (self.opt_exact, self.opt_maybe, self.opt_maybe_subdir, self.include_starred):
+        for wdg in (self.opt_exact, self.opt_maybe, self.opt_maybe_subdir, self.opt_zoom, self.include_starred):
             wdg.toggled.connect(self._update_plan)
         self.opt_exact.toggled.connect(lambda on: self.opt_fallback.setEnabled(not on))
         self.out_dir.textChanged.connect(self._update_plan)
@@ -1311,6 +1331,7 @@ class MainWindow(QMainWindow):
         starred.toggled.connect(self.include_starred.setChecked)
         self.include_starred.toggled.connect(starred.setChecked)
         form.addRow(starred)
+        form.addRow(self.opt_zoom)
         form.addRow(self.opt_vegas)
         drow = QHBoxLayout()
         drow.addWidget(self.opt_discord)
@@ -1329,15 +1350,16 @@ class MainWindow(QMainWindow):
         # Auswahl der Clips: einzelne Clips schneiden, Fertige ausblenden, nochmal schneiden
         self._cut_rows: list = []                 # (CutJob, schon geschnitten?) je Tabellenzeile
         self._changed: dict[int, tuple] = {}      # id(clip) -> alte Zeiten: seit dem Schneiden geändert
+        self._zoom_changed: set[int] = set()      # id(clip): Zoom seit dem Schneiden geändert
         self._cut_choice: dict[tuple, bool] = {}  # Haken, die der Nutzer selbst gesetzt hat
         self.cut_table = _table(["Schneiden", "Video", "Nr", "Start", "Ende", "Kommentar", "Erledigt"])
         self.cut_table.setToolTip("Haken = wird geschnitten. Schon geschnittene Clips haben keinen Haken;\n"
                                   "mit Haken werden sie noch einmal geschnitten (überschreiben oder als neue Fassung).\n"
-                                  "Gelb = geschnitten, aber die Zeiten in der Notiz sind inzwischen andere.")
+                                  "Gelb = geschnitten, aber die Zeiten in der Notiz oder der Zoom sind inzwischen andere.")
         self.cut_table.itemChanged.connect(self._cut_item_changed)
         self.hide_done = QCheckBox("Fertige Clips ausblenden")
         self.hide_done.setToolTip("Clips, die schon geschnitten sind, nicht in der Liste zeigen (Übersicht).\n"
-                                  "Clips mit geänderten Zeiten bleiben sichtbar.")
+                                  "Clips mit geänderten Zeiten oder geändertem Zoom bleiben sichtbar.")
         self.hide_done.setChecked(True)
         self.hide_done.toggled.connect(self._update_plan)
         sel_row = QHBoxLayout()
@@ -1349,7 +1371,7 @@ class MainWindow(QMainWindow):
             b.clicked.connect(fn)
             sel_row.addWidget(b)
         self.changed_btn = QPushButton("Geänderte")
-        self.changed_btn.setToolTip("Nur die Clips anhaken, deren Zeiten seit dem Schneiden geändert wurden")
+        self.changed_btn.setToolTip("Nur die Clips anhaken, deren Zeiten oder Zoom seit dem Schneiden geändert wurden")
         self.changed_btn.setEnabled(False)
         self.changed_btn.clicked.connect(lambda: self.set_cut_selection("geändert"))
         sel_row.addWidget(self.changed_btn)
@@ -1396,7 +1418,8 @@ class MainWindow(QMainWindow):
                                   optional_in_subdir=self.opt_maybe_subdir.isChecked(),
                                   keyframe_fallback=self.opt_fallback.currentData() or "reencode",
                                   fast=self.opt_fast.isChecked(),
-                                  include_starred=self.include_starred.isChecked(), output_root=out)
+                                  include_starred=self.include_starred.isChecked(), output_root=out,
+                                  zooms=self.zoom_book if self.opt_zoom.isChecked() else None)
 
     def current_plan(self) -> backend.Plan:
         return backend.plan_cuts(self.assignments, self.cut_options())
@@ -1417,13 +1440,16 @@ class MainWindow(QMainWindow):
         new_ids = {id(j.clip) for j in plan.jobs}
         files = {id(c): p for p, c in plan.existing_files}
         self._changed = changed = self.cut_times.check(plan.existing_files)
+        self._zoom_changed = zoom_changed = self.cut_times.check_zooms(
+            (files[id(j.clip)], j.clip, backend.zoom.signature(j.zooms))
+            for j in everything.jobs if id(j.clip) in files) if opts.zooms is not None else set()
         self._plan_skipped = plan.skipped
         rows = []
         n_done_hidden = 0
         for job in everything.jobs:
             done = id(job.clip) not in new_ids
             job.previous = files.get(id(job.clip))
-            if done and id(job.clip) not in changed and self.hide_done.isChecked() and not self._cut_choice.get(self._cut_key(job), False):
+            if done and id(job.clip) not in changed and id(job.clip) not in zoom_changed and self.hide_done.isChecked() and not self._cut_choice.get(self._cut_key(job), False):
                 n_done_hidden += 1
                 continue
             rows.append((job, done))
@@ -1438,18 +1464,24 @@ class MainWindow(QMainWindow):
             on = self._cut_choice.get(self._cut_key(job), not done)
             check.setCheckState(Qt.Checked if on else Qt.Unchecked)
             was = changed.get(id(c))
+            rezoom = id(c) in zoom_changed
             marks = (["geschnitten"] if done else []) + (["Zeiten geändert"] if was else [])
+            marks += ["Zoom geändert"] if rezoom else []
             marks += self._export_marks(job, exists)
             tip = str(job.previous or job.output)
             if was:
                 tip += (f"\nGeschnitten mit {backend.fmt(was[0])}–{backend.fmt(was[1])}, "
                         f"in der Notiz steht jetzt {backend.fmt(c.start)}–{backend.fmt(c.end)}.")
+            zooms = backend.zoom.describe(job.zooms)
+            if zooms:
+                tip += f"\nZoom: {zooms}"
             vals = [("* " if job.group.star else "") + job.group.name, c.nr, backend.fmt(c.start), backend.fmt(c.end),
-                    ("[vielleicht] " if c.optional else "") + c.comment, ", ".join(marks)]
+                    ("[vielleicht] " if c.optional else "") + c.comment
+                    + (f"  [Zoom: {', '.join(z.label for z in job.zooms)}]" if zooms else ""), ", ".join(marks)]
             t.setItem(r, 0, check)
             for col, v in enumerate(vals, start=1):
-                it = _item(v, tip=tip if col == 6 or was else "")
-                if was:
+                it = _item(v, tip=tip if col == 6 or was or rezoom or (zooms and col == 5) else "")
+                if was or rezoom:
                     _tint(it, BG_WARN)
                 elif done:
                     it.setForeground(QBrush(t.palette().placeholderText().color()))
@@ -1461,7 +1493,7 @@ class MainWindow(QMainWindow):
         self._cut_rows = rows
         self._existing_total = len(everything.jobs) - len(plan.jobs)
         self._n_done_hidden = n_done_hidden
-        self.changed_btn.setEnabled(bool(changed))
+        self.changed_btn.setEnabled(bool(changed or zoom_changed))
         self._update_plan_label()
 
     @staticmethod
@@ -1494,6 +1526,10 @@ class MainWindow(QMainWindow):
         if self._existing_total:
             txt += f", {self._existing_total} schon vorhanden"
             txt += (" (ausgeblendet)" if self._n_done_hidden else " (ohne Haken werden sie übersprungen)")
+        n_zoom = len(self._zoom_changed - set(self._changed))
+        if n_zoom:
+            txt += (f". Bei {n_zoom} geschnittenen Clip{'s' if n_zoom > 1 else ''} ist der Zoom jetzt anders eingestellt "
+                    "(gelb, mit „Geänderte“ anhaken und neu schneiden)")
         if self._changed:
             n = len(self._changed)
             txt += (f". Bei {n} geschnittenen Clips" if n > 1 else ". Bei 1 geschnittenen Clip")
@@ -1511,13 +1547,14 @@ class MainWindow(QMainWindow):
         self._update_plan_label()
 
     def set_cut_selection(self, what: str) -> None:
-        """„alle“, „keine“, „neu“ (nur noch nicht geschnittene) oder „geändert“ (Zeiten seit dem
-        Schneiden geändert) anhaken."""
+        """„alle“, „keine“, „neu“ (nur noch nicht geschnittene) oder „geändert“ (Zeiten oder
+        Zoom seit dem Schneiden geändert) anhaken."""
         self._cut_choice = {}
         if what != "neu":
             for job, _done in self._cut_rows:
                 self._cut_choice[self._cut_key(job)] = (what == "alle" or what == "geändert"
-                                                        and id(job.clip) in self._changed)
+                                                        and (id(job.clip) in self._changed
+                                                             or id(job.clip) in self._zoom_changed))
         self._update_plan()
 
     def cut_only(self, picks: list) -> int:
@@ -1647,7 +1684,7 @@ class MainWindow(QMainWindow):
             self.log.appendPlainText(f"FEHLER {job.group.name} Clip {job.clip.nr} (Zeile {job.clip.line}): {msg}")
         elif status == "neu":
             self.log.appendPlainText(f"neu: {msg}")
-            self.cut_times.cut(job.output, job.clip, job.previous)
+            self.cut_times.cut(job.output, job.clip, job.previous, backend.zoom.signature(job.zooms))
             if "neu kodiert, damit" in msg:     # siehe cutting.run_job
                 self._keyframe_reencodes = getattr(self, "_keyframe_reencodes", 0) + 1
 
@@ -1868,9 +1905,12 @@ class MainWindow(QMainWindow):
         self.progress.setValue(0)
         self._discord_open = open_folder
         self._discord_folder = backend.discord_output(jobs[0]).parent
+        # Name und Länge verraten einen geänderten Zoom nicht, darum hier vergleichen
+        rezoomed = {id(j) for j in jobs if not self.cut_times.has_zoom(backend.discord_output(j),
+                                                                       backend.zoom.signature(j.zooms))}
         self.cut_worker = w = CutWorker(jobs, self.cut_options(), label="Discord: ",
-                                        runner=lambda job, cancel: backend.compress_job(job, mb, cancel,
-                                                                                            overwrite))
+                                        runner=lambda job, cancel: backend.compress_job(
+                                            job, mb, cancel, overwrite or id(job) in rezoomed))
         w.progress.connect(self._cut_progress)
         w.jobDone.connect(self._discord_job_done)
         w.finished.connect(self._discord_finished)
@@ -1885,6 +1925,7 @@ class MainWindow(QMainWindow):
             self.log.appendPlainText(f"FEHLER Discord {where}{msg}")
         elif status == "neu":
             self.log.appendPlainText(f"Discord: {msg}")
+            self.cut_times.set_zoom(backend.discord_output(job), backend.zoom.signature(job.zooms))
         elif status == "vorhanden":
             self.log.appendPlainText(f"Discord: schon vorhanden: {msg}")
 
@@ -2155,7 +2196,8 @@ class MainWindow(QMainWindow):
             free_text=self.free_text.toPlainText(), out_dir=self.out_dir.text(),
             options={"buffer": self.opt_buffer.value(), "buffer_approx": self.opt_buffer_appr.value(),
                      "exact": self.opt_exact.isChecked(), "maybe": self.opt_maybe.isChecked(),
-                     "fast": self.opt_fast.isChecked(), "fallback": self.opt_fallback.currentData(),
+                     "fast": self.opt_fast.isChecked(), "zoom": self.opt_zoom.isChecked(),
+                     "fallback": self.opt_fallback.currentData(),
                      "maybe_subdir": self.opt_maybe_subdir.isChecked(),
                      "starred": self.include_starred.isChecked(), "auto_reload": self.auto_reload.isChecked(),
                      "only_loaded": self.only_loaded.isChecked(), "clip_columns": self.clip_columns_state()},
@@ -2184,7 +2226,7 @@ class MainWindow(QMainWindow):
         if i >= 0:
             self.opt_fallback.setCurrentIndex(i)
         for box, key in ((self.opt_exact, "exact"), (self.opt_maybe, "maybe"), (self.opt_fast, "fast"),
-                         (self.opt_maybe_subdir, "maybe_subdir"), (self.only_loaded, "only_loaded"),
+                         (self.opt_maybe_subdir, "maybe_subdir"), (self.opt_zoom, "zoom"), (self.only_loaded, "only_loaded"),
                          (self.include_starred, "starred"), (self.auto_reload, "auto_reload")):
             if isinstance(o.get(key), bool):
                 box.setChecked(o[key])

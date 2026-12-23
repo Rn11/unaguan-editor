@@ -35,6 +35,7 @@ from .cutting import TIMEOUT, CutOptions, _ffprobe_for, _run_ffmpeg, encoder_arg
 from .fsutil import replace_retry
 from .subtitles import Cue, Word, group_words, to_srt
 from .tools import require_tool, subprocess_kwargs
+from .zoom import ZoomStep, filter_chain
 
 OUT_W, OUT_H = 1080, 1920
 SUBDIR = "tiktok"
@@ -140,13 +141,16 @@ def play_size(fmt: str, props: VideoProps) -> tuple[int, int]:
 
 
 def video_filter(props: VideoProps, f: Framing, ass_name: str | None = None, fonts: str | None = None,
-                 fps: float | None = None, fmt: str = HOCH) -> str:
-    """Filtergraph (für ``-filter_complex``) von ``[0:v]`` nach ``[v]``."""
+                 fps: float | None = None, fmt: str = HOCH, zoom: str = "") -> str:
+    """Filtergraph (für ``-filter_complex``) von ``[0:v]`` nach ``[v]``. ``zoom``: siehe
+    :func:`.zoom.filter_chain`, nur im Querformat (im Hochformat bestimmt ``f`` den Ausschnitt)."""
     if fmt == QUER:
-        # H.264 mit 4:2:0 braucht gerade Kantenlängen. Weitere Bildfilter gehören vor die Untertitel.
+        # H.264 mit 4:2:0 braucht gerade Kantenlängen.
         chain = "[0:v]crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0"
         if 0 < props.fps <= 300:    # festes Bildraster (MKV rundet auf ms), exakt auch bei 60000/1001
             chain += f",fps={Fraction(props.fps).limit_denominator(1001)}"
+        if zoom:                    # vor den Untertiteln, damit der Text nicht mitgezoomt wird
+            chain += f",{zoom}"
         if ass_name:
             chain += f",ass={ass_name}" + (f":fontsdir={fonts}" if fonts else "")
         return chain + ",format=yuv420p[v]"
@@ -447,7 +451,7 @@ def _audio_args(props: VideoProps, fmt: str = HOCH) -> tuple[list[str], list[str
 
 def build_command(ffmpeg: str | Path, src: Path, out: Path, props: VideoProps, settings: TikTokSettings,
                   encoder: str, start: float | None, duration: float, has_subs: bool,
-                  opts: CutOptions | None = None) -> list[str]:
+                  opts: CutOptions | None = None, zoom: str = "") -> list[str]:
     cmd = [str(ffmpeg), "-hide_banner", "-nostdin", "-loglevel", "error", "-y"]
     if start is not None:
         cmd += ["-ss", f"{start:.3f}"]
@@ -455,7 +459,7 @@ def build_command(ffmpeg: str | Path, src: Path, out: Path, props: VideoProps, s
     quer = settings.fmt == QUER
     fps = 60.0 if props.fps > 60.5 and not quer else None
     vf = video_filter(props, settings.framing, "untertitel.ass" if has_subs else None,
-                      "fonts" if has_subs else None, fps, settings.fmt)
+                      "fonts" if has_subs else None, fps, settings.fmt, zoom)
     afc, aargs = _audio_args(props, settings.fmt)
     o = opts or CutOptions(fast=False)
     venc = encoder_args(encoder, o)
@@ -465,8 +469,9 @@ def build_command(ffmpeg: str | Path, src: Path, out: Path, props: VideoProps, s
 
 def export(src: str | Path, output: str | Path, words: list[Word], settings: TikTokSettings, *,
            start: float | None = None, duration: float | None = None, ffmpeg: str | Path | None = None,
-           encoder: str = "auto", cancel: threading.Event | None = None, write_srt: bool = True) -> TikTokResult:
-    """Video mit eingebrannten Untertiteln schreiben. Wirft nie."""
+           encoder: str = "auto", cancel: threading.Event | None = None, write_srt: bool = True,
+           zooms: list[ZoomStep] | None = None) -> TikTokResult:
+    """Video mit eingebrannten Untertiteln schreiben. Wirft nie. ``zooms`` (Zeiten in ``src``) nur im Querformat."""
     src, out = Path(src), Path(output)
     wd = None
     try:
@@ -484,9 +489,11 @@ def export(src: str | Path, output: str | Path, words: list[Word], settings: Tik
         out.parent.mkdir(parents=True, exist_ok=True)
         tmp = out.with_name(out.stem + ".teil.mp4")
         enc = pick_encoder(ff, encoder)
+        zoom = filter_chain(zooms or [], start or 0.0, props.duration, props.width, props.height)
         last = ""
         for _ in range(2):
-            cmd = build_command(ff, src, tmp.resolve(), props, settings, enc, start, props.duration, bool(wd.ass))
+            cmd = build_command(ff, src, tmp.resolve(), props, settings, enc, start, props.duration, bool(wd.ass),
+                                zoom=zoom)
             ok, err = _run_ffmpeg_cwd(cmd, tmp, cancel, max(240.0, props.duration * 25), wd.dir)
             if ok:
                 try:
@@ -547,7 +554,7 @@ def _run_ffmpeg_cwd(cmd: list[str], tmp: Path, cancel, timeout: float, cwd: Path
 
 def preview_frame(src: str | Path, t_src: float, t_sub: float, words: list[Word], settings: TikTokSettings, *,
                   props: VideoProps | None = None, ffmpeg: str | Path | None = None,
-                  height: int = 960) -> bytes:
+                  height: int = 960, zooms: list[ZoomStep] | None = None, duration: float = 1e6) -> bytes:
     """Ein Vorschaubild (PNG) genau so, wie es im Export aussieht.
 
     ``t_src`` = Sekunde in der Quelle, ``t_sub`` = dieselbe Stelle relativ zum Clip-Anfang
@@ -558,7 +565,8 @@ def preview_frame(src: str | Path, t_src: float, t_sub: float, words: list[Word]
     wd = _Workdir(words, settings.style, None, play_size(settings.fmt, props))
     try:
         vf = video_filter(props, settings.framing, wd.ass, "fonts" if wd.ass else None,
-                          fmt=settings.fmt)
+                          fmt=settings.fmt,
+                          zoom=filter_chain(zooms or [], t_src - t_sub, duration, props.width, props.height))
         vf = vf.replace(",format=yuv420p[v]", f",scale=-2:{height}:flags=bicubic[v]")
         # Bildzeit auf die Untertitel-Zeit setzen, damit libass die richtige Zeile zeigt
         vf = vf.replace("[0:v]", f"[0:v]setpts=PTS-STARTPTS+{max(0.0, t_sub):.3f}/TB,", 1)
