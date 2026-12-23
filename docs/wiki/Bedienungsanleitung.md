@@ -254,7 +254,7 @@ Die Übersicht gibt es auch in der App: Menü **Hilfe → Tastenkürzel …** od
 **Welche Clips geschnitten werden:** Die Liste unter den Einstellungen zeigt alle Clips der zugeordneten Videos. Angehakt = wird geschnitten. Standardmäßig sind alle noch nicht geschnittenen Clips angehakt.
 
 - **Einzelne Clips schneiden:** Haken setzen oder wegnehmen, mit **Alle**, **Keine** und **Nur neue** geht es schneller. Oder im Tab **Timestamps** Clips markieren, Rechtsklick → **Nur diesen Clip schneiden …**. Die App wechselt hierher und hakt nur diese an.
-- **Fertige Clips ausblenden** (Standard: an): Schon geschnittene Clips stehen nicht in der Liste, so bleibt sie übersichtlich. Haken weg, dann siehst du alle. Die Spalte **Erledigt** zeigt, was es zu einem Clip schon gibt: `geschnitten`, `Zeiten geändert`, `Discord`, `TikTok`.
+- **Fertige Clips ausblenden** (Standard: an): Schon geschnittene Clips stehen nicht in der Liste, so bleibt sie übersichtlich. Haken weg, dann siehst du alle. Die Spalte **Erledigt** zeigt, was es zu einem Clip schon gibt: `geschnitten`, `Zeiten geändert`, `Discord`, `TikTok`, `Untertitel`.
 - **Zeiten geändert:** Hast du bei einem schon geschnittenen Clip danach das Ende geändert, passt die Datei nicht mehr zur Notiz. Solche Clips sind gelb und bleiben immer in der Liste. Zeig mit der Maus darauf, um die alten und neuen Zeiten zu sehen. **Geänderte** hakt nur diese Clips an, dann **Schneiden starten**. Änderst du den Start, gilt der Clip als neu und wird ohnehin geschnitten (die alte Datei bleibt liegen).
 - **Noch einmal schneiden:** Hake einen schon geschnittenen Clip an (vorher „Fertige Clips ausblenden“ ausschalten). Beim Start fragt die App: **Überschreiben** ersetzt die alte Datei, **Als neue Fassung** lässt sie stehen und speichert die neue mit `_fassung2` (3, 4 …) im Namen. So kannst du z. B. beide Einstellungen von „Wenn kein Keyframe am Start liegt“ vergleichen.
 
@@ -314,6 +314,27 @@ Gameplay ist im Querformat (16:9), aufs Handy gehört Hochformat (9:16). Der Tik
 - Tipp: Bei TikTok liegen unten Name und Beschreibung und rechts die Knöpfe. Untertitel daher ins untere Drittel, aber nicht ganz nach unten.
 
 **Exportieren:** **Als Hochformat-Video exportieren**. Ergebnis: `clips/<Video>/tiktok/<Clipname>.mp4` (1080x1920, H.264, Tonspuren zusammengemischt) und daneben `<Clipname>.srt`. Die Einstellungen merkt sich die App für den nächsten Clip.
+
+### Untertitel im normalen Querformat
+
+Damit bekommt ein Clip fertige Untertitel, ohne dass du sie im Schnittprogramm von Hand setzt. Größe, Bildrate und Tonspuren der Aufnahme bleiben erhalten.
+
+- **Ein Clip:** Im Tab **Timestamps** den Clip markieren und **Untertitel …** klicken (oder Rechtsklick). Im **Player** gibt es denselben Knopf für den rechts ausgewählten Clip. Im Reiter **Untertitel** auf **Untertitel erzeugen** klicken, Text kurz durchlesen, Fehler per Doppelklick korrigieren und **Video mit Untertiteln exportieren**. Online-KI und SRT-Import gehen genauso wie beim TikTok-Editor (siehe oben).
+- **Mehrere Clips auf einmal:** Im Tab **Timestamps** mehrere Clips markieren (Strg oder Shift) und **Untertitel …** klicken. Die App erkennt bei allen nacheinander die Sprache und schreibt die Videos im zuletzt eingestellten Stil. Clips ohne Sprache lässt sie aus. Danach kurz ansehen: Falsche Wörter korrigierst du am einzelnen Clip und exportierst ihn neu. Korrigierter Text bleibt auch bei einem weiteren Durchlauf erhalten.
+
+![Untertitel im Querformat: Text](images/13_untertitel_text.png)
+
+**Reiter Stil:** Vorlage **Klassisch** (Standard, weiße Zeile mit schwarzer Kontur) oder eine der bunten Vorlagen. Schrift, Größe, Fett, Kursiv, Buchstabenabstand, Farben, Kontur, Schatten, Kasten und Position sind einzeln einstellbar. Die Größe gilt bei 1080 Zeilen Bildhöhe und wird für andere Auflösungen umgerechnet. Hoch- und Querformat merken sich ihren Stil getrennt, der Text gilt für beide.
+
+**Eigene Schrift** (auch im TikTok-Editor):
+- **Schriftdatei laden …** nimmt eine TTF- oder OTF-Datei.
+- **Installierte Schrift …** zeigt alle Schriften auf deinem PC mit Beispieltext und Suche.
+
+Die App merkt sich eine Kopie der Schrift, sie steht danach mit dem Zusatz „(eigene)“ in der Liste.
+
+![Untertitel im Querformat: Stil](images/14_untertitel_stil.png)
+
+**Ablage:** `clips/<Video>/untertitel/<Clipname>.mp4` und daneben `<Clipname>.srt`.
 
 ### Clips in VEGAS Pro importieren
 

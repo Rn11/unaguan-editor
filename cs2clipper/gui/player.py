@@ -276,6 +276,7 @@ class PlayerWidget(QWidget):
     reviewRequested = Signal(str)                       # "start", "ja", "nein", "weiter", "stopp"
     undoRequested = Signal()
     discordRequested = Signal()                         # ausgewählten Clip für Discord exportieren
+    subtitlesRequested = Signal()                       # ausgewählten Clip im Untertitel-Editor öffnen
     tiktokRequested = Signal()                          # ausgewählten Clip im TikTok-Editor öffnen
 
     def __init__(self, parent=None):
@@ -379,6 +380,11 @@ class PlayerWidget(QWidget):
         self.btn_discord.setToolTip("Den ausgewählten Clip zusätzlich komprimiert speichern (Ordner „discord“)")
         self.btn_discord.clicked.connect(self.discordRequested)
         rev.addWidget(self.btn_discord)
+        self.btn_subs = QPushButton("Untertitel …")
+        self.btn_subs.setToolTip("Den ausgewählten Clip im normalen Querformat mit Untertiteln versehen "
+                                 "(automatisch erkannt, Schrift einstellbar)")
+        self.btn_subs.clicked.connect(self.subtitlesRequested)
+        rev.addWidget(self.btn_subs)
         self.btn_tiktok = QPushButton("Für TikTok …")
         self.btn_tiktok.setToolTip("Den ausgewählten Clip im Hochformat (9:16) mit Untertiteln für TikTok, "
                                    "YouTube Shorts oder Reels aufbereiten")

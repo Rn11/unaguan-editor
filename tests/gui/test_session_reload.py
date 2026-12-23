@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from PySide6.QtWidgets import QMessageBox
 
+from cs2clipper.core.fsutil import replace_retry
 from cs2clipper.gui import session
 from cs2clipper.gui.main_window import MainWindow
 
@@ -229,7 +230,7 @@ def test_atomic_replace_and_toggle(make_win, notes, qtbot):
     w.auto_reload.setChecked(False)
     tmp = notes.with_name("notizen.txt.tmp")
     tmp.write_text(NOTES + "0:20\t0:25\tfünfter\n", encoding="utf-8")
-    os.replace(tmp, notes)                                  # wie viele Editoren speichern
+    replace_retry(tmp, notes)                               # wie viele Editoren speichern
     qtbot.wait(300)
     assert w.clip_table.rowCount() == 3                     # ausgeschaltet: nichts passiert
     w.auto_reload.setChecked(True)                          # beim Einschalten nachholen

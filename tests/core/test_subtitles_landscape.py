@@ -1,0 +1,90 @@
+"""Untertitel im Querformat (volle Größe der Aufnahme) und mit eigener Schrift."""
+import json
+import os
+import shutil
+import subprocess
+
+import pytest
+
+from cs2clipper.core import fonts
+from cs2clipper.core import subtitles as S
+from cs2clipper.core import tiktok as T
+from cs2clipper.core.compress import VideoProps, video_props
+
+FF = shutil.which("ffmpeg")
+needs_ff = pytest.mark.skipif(not (FF and shutil.which("ffprobe")), reason="ffmpeg fehlt")
+
+
+@pytest.fixture(scope="module")
+def clip(tmp_path_factory):
+    p = tmp_path_factory.mktemp("quer") / "a.mkv"
+    subprocess.run([FF, "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=gray:s=1280x720:r=60000/1001:d=4",
+                    "-f", "lavfi", "-i", "sine=f=440:d=4", "-f", "lavfi", "-i", "sine=f=880:d=4",
+                    "-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "libx264", "-preset", "ultrafast",
+                    "-c:a", "aac", str(p)], check=True)
+    return p
+
+
+def test_play_size_follows_aspect():
+    assert T.play_size(T.QUER, VideoProps(1, 2560, 1440)) == (1920, 1080)
+    assert T.play_size(T.QUER, VideoProps(1, 1280, 960)) == (1440, 1080)
+    assert T.play_size(T.HOCH, VideoProps(1, 2560, 1440)) == (1080, 1920)
+
+
+def test_presets_and_settings_per_format():
+    d = T.TikTokSettings.from_json(None, T.QUER)
+    assert d.preset == T.DEFAULT_PRESET_QUER and d.style == T.PRESETS_QUER[d.preset] and d.fmt == T.QUER
+    assert all(s.size < T.PRESETS[n].size for n, s in T.PRESETS_QUER.items() if n in T.PRESETS)
+    d.style.font, d.style.bold = "Meine", True
+    assert T.TikTokSettings.from_json(json.loads(json.dumps(d.to_json())), T.QUER) == d
+    ass = T.build_ass([S.Word(0, 1, "a")], d.style, play=(1920, 1080))
+    assert "PlayResX: 1920" in ass and "Style: TT,Meine,70," in ass and ",-1,0,0,0,100,100,0,0,1," in ass
+
+
+@needs_ff
+def test_export_keeps_size_fps_and_audio_tracks(clip, tmp_path):
+    out = T.output_for(tmp_path / "vielleicht" / "c.mkv", T.QUER)
+    r = T.export(clip, out, S.spread_words("Was für ein Clutch", 0.2, 2.5), T.TikTokSettings.default(T.QUER),
+                 start=0.5, duration=3.0, ffmpeg=FF, encoder="libx264")
+    assert r.ok, r.error
+    p = video_props(out, shutil.which("ffprobe"))
+    assert (p.width, p.height, p.audio_streams) == (1280, 720, 2)
+    assert p.fps == pytest.approx(60000 / 1001) and 2.95 < p.duration < 3.1
+    assert "Was für ein Clutch" in out.with_suffix(".srt").read_text(encoding="utf-8")
+
+
+@needs_ff
+def test_custom_font_is_really_used(clip, tmp_path):
+    """Eine umbenannte Schrift, die sonst nirgends installiert ist, muss das Bild ändern."""
+    raw = (T.FONTS_DIR / "Bangers-Regular.ttf").read_bytes()
+    for enc in ("utf-16-be", "latin-1"):
+        raw = raw.replace("Bangers".encode(enc), "Xqzzers".encode(enc))
+    src = tmp_path / "x.ttf"
+    src.write_bytes(raw)
+    words = [S.Word(0, 3, "CLUTCH")]
+
+    def shot(font):
+        s = T.TikTokSettings.default(T.QUER)
+        s.style.font = font
+        return T.preview_frame(clip, 1.0, 1.0, words, s, ffmpeg=FF, height=360)
+    name = fonts.font_name(src)
+    assert "Xqzzers" in name
+    before = shot(name)                     # noch nicht hinzugefügt: Ersatzschrift
+    fonts.add_font(src)
+    assert shot(name) != before
+    assert shot(name) == shot("Bangers")    # dieselben Buchstabenformen
+
+
+def test_words_follow_changed_clip(tmp_path):
+    a, b = tmp_path / "a.json", tmp_path / "b.json"
+    assert S.load_clip_words([a, b], 0, 5) == ([], None)
+    S.save_words(b, [S.Word(1, 2, "alt")])
+    os.utime(b, (1, 1))
+    assert S.load_clip_words([a, b], 7, 5)[1] == (0.0, 5)           # alte Datei ohne Bereich
+    S.save_words(a, [S.Word(1, 2, "eins"), S.Word(8, 9, "zwei")], 100.0, 10.0)
+    words, cov = S.load_clip_words([b, a], 98.0, 20.0)               # früher und länger, neuere Datei gilt
+    assert [(w.start, w.text) for w in words] == [(3, "eins"), (10, "zwei")] and cov == (2.0, 12.0)
+    merged = S.merge_new(words, cov, [S.Word(0, 1, "neu"), S.Word(3, 4, "ains"), S.Word(15, 16, "ende")])
+    assert [w.text for w in merged] == ["neu", "eins", "zwei", "ende"]
+    a.write_text("[kaputt", encoding="utf-8")
+    assert [w.text for w in S.load_clip_words([a, b], 0, 5)[0]] == ["alt"]
