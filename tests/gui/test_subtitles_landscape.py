@@ -100,5 +100,12 @@ def test_color_selected_lines(win, qtbot, video_dir, notes_file, tmp_path):  # n
     assert [w.text for w in tiktok_editor.load_job_words(ed.job)[0] if w.look == "kobe"] == ["KOBE", "jetzt!"]
     ed.cues.selectRow(1)
     assert ed.look.currentData() == "kobe"
+    ed.line_pos.setCurrentIndex(ed.line_pos.findData("rechts"))
+    ed._line_pos_chosen()                           # Farbe und Position nacheinander, Markierung bleibt
+    assert [(w.look, w.pos) for w in ed.words if w.pos] == [("kobe", "rechts")] * 2
+    assert "[Rechts]" in ed.cues.item(1, 0).text() and ed.cues.selectedIndexes()
+    ed._pos_preset("rechts")
+    st = ed.current_settings().style
+    assert (st.side, st.pos_y, st.font) == ("rechts", 0.5, "Verdana") and ed.preset.currentText() == "Eigener Stil"
     qtbot.waitUntil(lambda: not ed.busy, timeout=20000)
     ed.close()
