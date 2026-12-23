@@ -98,6 +98,8 @@ class TextEditorPanel(QWidget):
         self._setting = False
         self._applying = False
         self._last: V.Vorgabe | None = None
+        self._last_key = None           # Text und Personen, aus denen _last entstanden ist
+        self._stale = False             # Projekt geändert, während ein anderer Reiter offen war
         self._base = ""                 # Projektstand (als Text), auf dem der getippte Text beruht
 
         v = QVBoxLayout(self)
@@ -189,6 +191,7 @@ class TextEditorPanel(QWidget):
             return
         if force:
             self._timer.stop()
+        self._stale = False
         text = V.to_text(self.project)
         self._base = text
         if text == self.edit.toPlainText():
@@ -213,7 +216,25 @@ class TextEditorPanel(QWidget):
         """Vom Hauptfenster nach jeder Projektänderung aufgerufen."""
         if self._timer.isActive() or self._applying:
             return                       # eigene Übernahme bzw. gleich wird ohnehin übernommen
-        self.reload(force=False)
+        self._reload_when_shown()
+
+    def _reload_when_shown(self):
+        """Text neu erzeugen, bei verdecktem Reiter erst beim Anzeigen (sonst bremst er jede Änderung)."""
+        if self.window().isVisible() and not self.isVisible():
+            self._stale = True
+        else:
+            self.reload()
+
+    def showEvent(self, ev):
+        super().showEvent(ev)
+        if self._stale:
+            self.reload()
+
+    def history_step(self):
+        """Nach Rückgängig/Wiederholen: das Projekt gilt, noch nicht übernommener Text wird verworfen.
+        Alles andere hat ``project_changed`` schon erledigt."""
+        if self.has_pending_edits():
+            self.reload(force=True)
 
     # ------------------------------------------------------------ Prüfen / Übernehmen
     def _on_changed(self):
@@ -224,8 +245,11 @@ class TextEditorPanel(QWidget):
             self._timer.start()
 
     def _validate(self) -> V.Vorgabe:
-        v = V.parse_text(self.edit.toPlainText(), self.project.persons)
-        self._last = v
+        text = self.edit.toPlainText()
+        key = (text, tuple((p.key, p.name) for p in self.project.persons))
+        if self._last is None or key != self._last_key:
+            self._last, self._last_key = V.parse_text(text, self.project.persons), key
+        v = self._last
         self.errors.clear()
         sels = []
         for ln, msg in v.errors:
@@ -284,6 +308,7 @@ class TextEditorPanel(QWidget):
             ok = self.apply_fn(v)
         finally:
             self._applying = False
+        self._last_key = None             # Projekt und Vorgabe teilen sich jetzt evtl. Objekte: neu lesen
         if ok:
             self._synced_text = text
             self._base = V.to_text(self.project)

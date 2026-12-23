@@ -53,13 +53,22 @@ class Timeline:
         self.ende = next((e.t for e in ev if e.kind == "ende"), math.inf)
         self.rangwechsel = [e.t for e in ev if e.kind == "punkte"]
         self.tests = [e.t for e in ev if e.kind == "test"]
+        self._test_nr = [e.product for e in ev if e.kind == "test"]
         self.first_test = self.tests[0] if self.tests else None
         self.last_t = max(self.times) if self.times else 0.0
-        win = []
+        self._cache: dict = {}
+        self._verlauf: dict = {}        # (Produkt, Person) -> (Zeiten, Punkte)
         for e in ev:
             if e.kind == "punkte":
-                s, _ = self.punkte(e.t + 0.01)
-                if all(s.get((e.product, w)) is not None for w in self.persons):
+                zeiten, pkt = self._verlauf.setdefault((e.product, e.person), ([], []))
+                zeiten.append(e.t)
+                pkt.append(e.points)
+        win = []
+        erste = {k: v[0][0] for k, v in self._verlauf.items()}
+        for e in ev:
+            if e.kind == "punkte":
+                # haben alle Personen dieses Produkt (bis 0,01 s danach) bewertet?
+                if all(erste.get((e.product, w), math.inf) <= e.t + 0.01 for w in self.persons):
                     win.append([e.t + 0.6, e.t + project.table_seconds])
         if self.ende < math.inf:
             last = max([e.t for e in ev if e.kind in ("aufloesung", "tabelle")] + [self.ende])
@@ -76,36 +85,49 @@ class Timeline:
     def _upto(self, t):
         return self.ev[:bisect.bisect_right(self.times, t)]
 
+    def _merken(self, art: str, t, fn):
+        """Zustand bei ``t``, gemerkt bis zum nächsten Ereignis (Ergebnis nicht verändern!)."""
+        i = bisect.bisect_right(self.times, t)
+        out = self._cache.get((art, i))
+        if out is None:
+            out = fn(self.ev[:i])
+            if len(self._cache) > 64:
+                self._cache.clear()
+            self._cache[(art, i)] = out
+        return out
+
     def punkte(self, t):
         """({(produkt, person): punkte}, {(produkt, person): zeit der letzten Änderung})"""
-        s, chg = {}, {}
-        for e in self._upto(t):
-            if e.kind == "punkte":
-                s[(e.product, e.person)] = e.points
-                chg[(e.product, e.person)] = e.t
-        return s, chg
+        def fn(ev):
+            s, chg = {}, {}
+            for e in ev:
+                if e.kind == "punkte":
+                    s[(e.product, e.person)] = e.points
+                    chg[(e.product, e.person)] = e.t
+            return s, chg
+        return self._merken("punkte", t, fn)
 
     def verlauf(self, p, w, t):
-        return [e.points for e in self._upto(t) if e.kind == "punkte" and e.product == p and e.person == w]
+        zeiten, pkt = self._verlauf.get((p, w), ((), ()))
+        return list(pkt[:bisect.bisect_right(zeiten, t)])
 
     def namen(self, t):
-        return {e.product: (e.text, e.t) for e in self._upto(t) if e.kind == "aufloesung"}
+        return self._merken("namen", t, lambda ev: {e.product: (e.text, e.t) for e in ev if e.kind == "aufloesung"})
 
     def aktuell(self, t):
         if t >= self.ende:
             return None
-        cur = None
-        for e in self._upto(t):
-            if e.kind == "test":
-                cur = (e.product, e.t)
-        return cur
+        i = bisect.bisect_right(self.tests, t)
+        return (self._test_nr[i - 1], self.tests[i - 1]) if i else None
 
     def rangliste(self, t):
-        s, chg = self.punkte(t)
-        ps = [p for p in self.products if any((p, w) in s for w in self.persons)]
-        tot = {p: sum(s.get((p, w), 0) for w in self.persons) for p in ps}
-        order = sorted(ps, key=lambda p: (-tot[p], self._pidx[p]))
-        return order, s, tot, chg
+        def fn(_ev):
+            s, chg = self.punkte(t)
+            ps = [p for p in self.products if any((p, w) in s for w in self.persons)]
+            tot = {p: sum(s.get((p, w), 0) for w in self.persons) for p in ps}
+            order = sorted(ps, key=lambda p: (-tot[p], self._pidx[p]))
+            return order, s, tot, chg
+        return self._merken("rangliste", t, fn)
 
     def sichtbar(self, t):
         """0..1 Deckkraft der Tabelle."""
@@ -119,7 +141,8 @@ class Timeline:
 
     def zeilen(self, t):
         """Zustand aller Tabellenzeilen inkl. Animation (für alle Stile gleich)."""
-        last = max([x for x in self.rangwechsel if x <= t], default=-99)
+        i = bisect.bisect_right(self.rangwechsel, t)
+        last = self.rangwechsel[i - 1] if i else -99
         prog = ease_io((t - last) / RANK_ANIM)
         prev_order = self.rangliste(last - 0.01)[0]
         order, s, tot, chg = self.rangliste(t)

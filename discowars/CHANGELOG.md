@@ -3,6 +3,12 @@
 Jeder Abschnitt `## <Version>` wird Release-Notiz und (gekürzt) Discord-Nachricht. Erster Satz
 jedes Punkts: was neu ist und kurz, wie es geht.
 
+## Unveröffentlicht
+
+- **Export deutlich schneller:** Overlay-Paket und Kontrollvideo entstehen je nach Stil etwa 1,4- bis 3-mal so schnell, am meisten beim Kassenbon und bei der Kreidetafel. Bilder und Dateien sind dabei genau dieselben wie vorher.
+- **Flüssigere Vorschau:** Die Kreidetafel ist beim Abspielen und Bearbeiten etwa 4-mal so schnell gezeichnet, die übrigen Stile meist 2- bis 3-mal. Das hilft besonders bei vielen Produkten.
+- **Große Projekte reagieren schneller:** Punkte eintragen, Einstellungen ändern und Rückgängig warten nicht mehr auf den Text-Editor, solange er nicht zu sehen ist.
+
 ## 0.5.0
 
 Viele Fehler behoben, dazu schnellerer Export und flüssigere Vorschau.

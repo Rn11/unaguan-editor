@@ -437,7 +437,7 @@ class MainWindow(QMainWindow):
         cur = self._snapshot()
         self._redo.append((label, cur))
         self._after_history_step(cur, d)
-        self.text_panel.reload(force=True)
+        self.text_panel.history_step()
         self.notify(f"Rückgängig: {label}")
 
     def redo(self):
@@ -449,7 +449,7 @@ class MainWindow(QMainWindow):
         cur = self._snapshot()
         self._undo.append((label, cur))
         self._after_history_step(cur, d)
-        self.text_panel.reload(force=True)
+        self.text_panel.history_step()
         self.notify(f"Wiederholt: {label}")
 
     def _after_history_step(self, before: dict, after: dict):

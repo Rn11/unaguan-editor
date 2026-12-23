@@ -75,6 +75,42 @@ def layer_intervals(project: Project, start: float | None = None, end: float | N
 
 
 # ---------------------------------------------------------------- PNG schreiben
+def _quantize(img: Image.Image, box: tuple[int, int, int, int]) -> Image.Image:
+    """Auf 256 Farben (mit Alpha) reduzieren, ohne den leeren Rest um ``box`` (belegter Teil) mitzurechnen.
+
+    Ergebnis wie ``img.quantize(256, FASTOCTREE)``: Das Verfahren ordnet Farben nach Häufigkeit. Der Ausschnitt
+    behält deshalb so viel leeren Rand, dass „durchsichtig“ wie im ganzen Bild die häufigste Farbe bleibt.
+    """
+    def reduce(im):
+        return im.quantize(256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE)
+    W, H = img.size
+    x0, y0, x1, y1 = box
+    need = 2 * (x1 - x0) * (y1 - y0) + 1
+    # erst nach den Seiten, dann nach oben/unten erweitern
+    w = min(W, max(x1 - x0, math.ceil(need / (y1 - y0))))
+    h = min(H, max(y1 - y0, math.ceil(need / w)))
+    if w * h < need or w * h > 0.8 * W * H:
+        return reduce(img)
+    left, top = min(x0, W - w), min(y0, H - h)
+    part = img.crop((left, top, left + w, top + h))
+    # Fast durchsichtige Pixel (Schattenrand) teilen sich die Farbe mit dem leeren Hintergrund. Im ganzen Bild
+    # überwiegt der Hintergrund, der Mittelwert ist 0 – im Ausschnitt wäre er es vielleicht nicht.
+    if 31 * sum(part.getchannel("A").histogram()[1:32]) >= W * H - w * h:
+        return reduce(img)
+    q = reduce(part)
+    corner = next(((x, y) for x in (0, w - 1) for y in (0, h - 1)
+                   if not (x0 <= x + left < x1 and y0 <= y + top < y1)), None)
+    if corner is None:          # Rand liegt rundum, Ecken sind dann immer frei – nur zur Sicherheit
+        return reduce(img)
+    leer = q.getpixel(corner)
+    pal = q.getpalette("RGBA")
+    pal[4 * leer:4 * leer + 4] = [0, 0, 0, 0]
+    out = Image.new("P", img.size, leer)
+    out.putpalette(pal, "RGBA")
+    out.paste(q, (left, top))
+    return out
+
+
 class _Png:
     """PNG-Daten eines Bildes; wird es mehrfach geschrieben (gleiche Bilder in Folge), nur einmal kodiert."""
 
@@ -87,8 +123,9 @@ class _Png:
         with self.lock:
             if self.img is not None:
                 img, buf = self.img, io.BytesIO()
-                if img.getbbox() is not None:
-                    img = img.quantize(256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE)
+                box = img.getbbox()
+                if box is not None:
+                    img = _quantize(img, box)
                 img.save(buf, "PNG", compress_level=6)
                 self.data, self.img = buf.getvalue(), None
         Path(path).write_bytes(self.data)
@@ -195,11 +232,12 @@ def export_package(project: Project, out_dir, progress: Progress | None = None, 
                     else:
                         img = Image.new("RGBA", size, (0, 0, 0, 0))
                         R._draw_layer(img, st, t, name)
-                        raw = img.tobytes()
-                        if raw == prev_raw:
-                            img, h = prev_img, prev_h
-                        elif img.getbbox() is None:
+                        box = img.getbbox()
+                        raw = (box, img.crop(box).tobytes()) if box else None     # nur der belegte Teil zählt
+                        if raw is None:
                             img, h = blank, blank_h
+                        elif raw == prev_raw:
+                            img, h = prev_img, prev_h
                         else:
                             last_h += 1
                             h = last_h
