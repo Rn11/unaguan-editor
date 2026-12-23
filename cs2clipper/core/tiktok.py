@@ -30,9 +30,12 @@ from fractions import Fraction
 from pathlib import Path
 
 from . import fonts
-from .compress import VideoProps, video_props
-from .cutting import TIMEOUT, CutOptions, _ffprobe_for, _run_ffmpeg, encoder_args, pick_encoder
-from .fsutil import replace_retry
+from .compress import SHORT_TOLERANCE, VideoProps, clamp_duration, lead_filters, video_props
+from .cutting import (CutOptions, _ffprobe_for, _part_file, _run_ffmpeg, decode_seek, encoder_args, gpu_failed,
+                      output_length, pick_encoder, short_note)
+from .errors import CANCELLED, NO_PICTURE, explain_ffmpeg_error, retry_useless
+from .fsutil import discard, replace_retry
+from .notes import describe_os_error
 from .subtitles import Cue, Word, group_words, to_srt
 from .tools import require_tool, subprocess_kwargs
 from .zoom import ZoomStep, filter_chain
@@ -436,31 +439,36 @@ class _Workdir:
         shutil.rmtree(self.dir, ignore_errors=True)
 
 
-def _audio_args(props: VideoProps, fmt: str = HOCH) -> tuple[list[str], list[str]]:
-    """(Teil für filter_complex, Ausgabe-Argumente)."""
+def _audio_args(props: VideoProps, fmt: str = HOCH, lead: str = "") -> tuple[list[str], list[str]]:
+    """(Teil für filter_complex, Ausgabe-Argumente). ``lead``: Filter, der den Vorlauf wegschneidet."""
+    af = ["-af", lead] if lead else []
     if fmt == QUER:         # wie beim Schneiden: Spiel und Mikro bleiben getrennte Spuren
-        return [], ["-map", "0:a?", "-c:a", "aac", "-b:a", "320k"] if props.audio_streams else []
+        return [], ["-map", "0:a?", *af, "-c:a", "aac", "-b:a", "320k"] if props.audio_streams else []
     if props.audio_streams > 1:
         ins = "".join(f"[0:a:{i}]" for i in range(props.audio_streams))
-        return ([f"{ins}amix=inputs={props.audio_streams}:duration=longest:normalize=0[a]"],
+        return ([f"{ins}amix=inputs={props.audio_streams}:duration=longest:normalize=0"
+                 + (f",{lead}" if lead else "") + "[a]"],
                 ["-map", "[a]", "-c:a", "aac", "-b:a", "192k", "-ac", "2"])
     if props.audio_streams == 1:
-        return [], ["-map", "0:a:0", "-c:a", "aac", "-b:a", "192k", "-ac", "2"]
+        return [], ["-map", "0:a:0", *af, "-c:a", "aac", "-b:a", "192k", "-ac", "2"]
     return [], []
 
 
 def build_command(ffmpeg: str | Path, src: Path, out: Path, props: VideoProps, settings: TikTokSettings,
                   encoder: str, start: float | None, duration: float, has_subs: bool,
-                  opts: CutOptions | None = None, zoom: str = "") -> list[str]:
+                  opts: CutOptions | None = None, zoom: str = "", seek: float | None = None) -> list[str]:
     cmd = [str(ffmpeg), "-hide_banner", "-nostdin", "-loglevel", "error", "-y"]
     if start is not None:
-        cmd += ["-ss", f"{start:.3f}"]
+        cmd += ["-ss", f"{start if seek is None else seek:.3f}"]
     cmd += ["-i", str(src), "-t", f"{duration:.3f}"]
     quer = settings.fmt == QUER
     fps = 60.0 if props.fps > 60.5 and not quer else None
     vf = video_filter(props, settings.framing, "untertitel.ass" if has_subs else None,
                       "fonts" if has_subs else None, fps, settings.fmt, zoom)
-    afc, aargs = _audio_args(props, settings.fmt)
+    lead_v, lead_a = lead_filters(start, seek)
+    if lead_v:
+        vf = vf.replace("[0:v]", f"[0:v]{lead_v},", 1)
+    afc, aargs = _audio_args(props, settings.fmt, lead_a)
     o = opts or CutOptions(fast=False)
     venc = encoder_args(encoder, o)
     return cmd + ["-filter_complex", ";".join([vf] + afc), "-map", "[v]", *venc, *aargs,
@@ -478,78 +486,59 @@ def export(src: str | Path, output: str | Path, words: list[Word], settings: Tik
         if not src.exists():
             raise TikTokError(f"{src.name} nicht gefunden (verschoben oder gelöscht?).")
         ff = ffmpeg or require_tool("ffmpeg")
-        props = video_props(src, _ffprobe_for(ff))
-        if start is not None:
-            props.duration = max(0.0, min(duration or props.duration, props.duration - start))
-        elif duration:
-            props.duration = min(duration, props.duration)
+        fp = _ffprobe_for(ff)
+        props = video_props(src, fp)
+        props.duration = clamp_duration(props.duration, start, duration)
         if props.duration <= 0:
             raise TikTokError("Der Abschnitt liegt hinter dem Ende des Videos.")
         wd = _Workdir(words, settings.style, props.duration, play_size(settings.fmt, props))
         out.parent.mkdir(parents=True, exist_ok=True)
-        tmp = out.with_name(out.stem + ".teil.mp4")
+        tmp = _part_file(out)
+        seek = decode_seek(src, start, fp) if start is not None else None
         enc = pick_encoder(ff, encoder)
         zoom = filter_chain(zooms or [], start or 0.0, props.duration, props.width, props.height)
-        last = ""
+        gpu_err = ""
         for _ in range(2):
-            cmd = build_command(ff, src, tmp.resolve(), props, settings, enc, start, props.duration, bool(wd.ass),
-                                zoom=zoom)
-            ok, err = _run_ffmpeg_cwd(cmd, tmp, cancel, max(240.0, props.duration * 25), wd.dir)
-            if ok:
-                try:
-                    replace_retry(tmp, out)
-                except OSError:
-                    tmp.unlink(missing_ok=True)
-                    raise
-                if write_srt and words:
-                    out.with_suffix(".srt").write_text(to_srt(cues_for(words, settings.style, settings.fmt)), encoding="utf-8")
-                size = out.stat().st_size
-                dims = (f"{props.width // 2 * 2}x{props.height // 2 * 2}" if settings.fmt == QUER
-                        else f"{OUT_W}x{OUT_H}")
-                return TikTokResult(True, out, note=f"{size / 1e6:.1f} MB, {dims}".replace(".", ","))
-            if err == "abgebrochen":
-                return TikTokResult(False, error="abgebrochen")
-            last = "ffmpeg hat sich aufgehängt" if err == TIMEOUT else err
-            if enc == "libx264":
+            cmd = build_command(ff, src.absolute(), tmp.resolve(), props, settings, enc, start, props.duration,
+                                bool(wd.ass), zoom=zoom, seek=seek)
+            ok, err = _run_ffmpeg(cmd, tmp, cancel, max(240.0, props.duration * 25), cwd=wd.dir)
+            if ok or enc == "libx264" or err == NO_PICTURE or retry_useless(err):
                 break
-            enc = "libx264"   # GPU-Encoder versagt: mit CPU nochmal
-        return TikTokResult(False, error=f"Export fehlgeschlagen: {last}")
+            enc, gpu_err = "libx264", err   # GPU-Encoder versagt: mit CPU nochmal
+        if not ok:
+            return TikTokResult(False, error=CANCELLED if err == CANCELLED
+                                else f"Export fehlgeschlagen: {explain_ffmpeg_error(err)}")
+        if gpu_err:
+            gpu_failed(ff, gpu_err)
+        length = output_length(tmp, fp)
+        if length is not None and length < 0.05:
+            discard(tmp)
+            return TikTokResult(False, error=f"Export fehlgeschlagen: {NO_PICTURE}")
+        try:
+            replace_retry(tmp, out)
+        except OSError:
+            discard(tmp)
+            raise
+        dims = (f"{props.width // 2 * 2}x{props.height // 2 * 2}" if settings.fmt == QUER else f"{OUT_W}x{OUT_H}")
+        note = f"{out.stat().st_size / 1e6:.1f} MB, {dims}".replace(".", ",")
+        if length is not None and props.duration - length > SHORT_TOLERANCE:
+            note += "; " + short_note(length, props.duration)
+        if write_srt and words:
+            srt = out.with_suffix(".srt")
+            try:
+                srt.write_text(to_srt(cues_for(words, settings.style, settings.fmt)), encoding="utf-8")
+            except OSError as e:        # das Video ist trotzdem fertig
+                note += f"; ohne SRT-Datei: {describe_os_error(e, srt)}"
+        return TikTokResult(True, out, note=note)
     except TikTokError as e:
         return TikTokResult(False, error=str(e))
     except OSError as e:
-        return TikTokResult(False, error=f"Datei konnte nicht geschrieben werden: {e}")
+        return TikTokResult(False, error=describe_os_error(e, e.filename2 or e.filename or out))
     except Exception as e:  # noqa: BLE001 - nie die Oberfläche abstürzen lassen
         return TikTokResult(False, error=f"Unerwarteter Fehler: {e}")
     finally:
         if wd:
             wd.close()
-
-
-def _run_ffmpeg_cwd(cmd: list[str], tmp: Path, cancel, timeout: float, cwd: Path) -> tuple[bool, str]:
-    import time
-
-    from .cutting import _kill_tree
-    try:
-        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
-                                cwd=str(cwd), **subprocess_kwargs())
-    except OSError as e:
-        return False, f"ffmpeg konnte nicht gestartet werden: {e}"
-    t0 = time.monotonic()
-    while True:
-        try:
-            _, err = proc.communicate(timeout=0.25)
-            break
-        except subprocess.TimeoutExpired:
-            timed_out = time.monotonic() - t0 > timeout
-            if timed_out or (cancel is not None and cancel.is_set()):
-                _kill_tree(proc)
-                tmp.unlink(missing_ok=True)
-                return False, TIMEOUT if timed_out else "abgebrochen"
-    if proc.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
-        return True, ""
-    tmp.unlink(missing_ok=True)
-    msg = (err or b"").decode("utf-8", "replace").strip() or f"ffmpeg Rückgabewert {proc.returncode}"
-    return False, msg[-2000:]
 
 
 def preview_frame(src: str | Path, t_src: float, t_sub: float, words: list[Word], settings: TikTokSettings, *,
@@ -561,7 +550,9 @@ def preview_frame(src: str | Path, t_src: float, t_sub: float, words: list[Word]
     (in dieser Zeit stehen die Wörter)."""
     ff = ffmpeg or require_tool("ffmpeg")
     src = Path(src)
-    props = props or video_props(src, _ffprobe_for(ff))
+    fp = _ffprobe_for(ff)
+    props = props or video_props(src, fp)
+    seek = decode_seek(src, max(0.0, t_src), fp)
     wd = _Workdir(words, settings.style, None, play_size(settings.fmt, props))
     try:
         vf = video_filter(props, settings.framing, wd.ass, "fonts" if wd.ass else None,
@@ -569,9 +560,10 @@ def preview_frame(src: str | Path, t_src: float, t_sub: float, words: list[Word]
                           zoom=filter_chain(zooms or [], t_src - t_sub, duration, props.width, props.height))
         vf = vf.replace(",format=yuv420p[v]", f",scale=-2:{height}:flags=bicubic[v]")
         # Bildzeit auf die Untertitel-Zeit setzen, damit libass die richtige Zeile zeigt
-        vf = vf.replace("[0:v]", f"[0:v]setpts=PTS-STARTPTS+{max(0.0, t_sub):.3f}/TB,", 1)
-        cmd = [str(ff), "-hide_banner", "-nostdin", "-loglevel", "error", "-ss", f"{max(0.0, t_src):.3f}",
-               "-i", str(src), "-filter_complex", vf, "-map", "[v]", "-frames:v", "1", "-f", "image2pipe",
+        lead = lead_filters(max(0.0, t_src), seek)[0]
+        vf = vf.replace("[0:v]", f"[0:v]{lead + ',' if lead else ''}setpts=PTS-STARTPTS+{max(0.0, t_sub):.3f}/TB,", 1)
+        cmd = [str(ff), "-hide_banner", "-nostdin", "-loglevel", "error", "-ss", f"{seek:.3f}",
+               "-i", str(src.absolute()), "-filter_complex", vf, "-map", "[v]", "-frames:v", "1", "-f", "image2pipe",
                "-c:v", "png", "pipe:1"]
         r = subprocess.run(cmd, capture_output=True, timeout=60, cwd=str(wd.dir), stdin=subprocess.DEVNULL,
                            **subprocess_kwargs())

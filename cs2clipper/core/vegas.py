@@ -22,6 +22,8 @@ from pathlib import Path
 from typing import Iterable
 
 from .cutting import CutJob
+from .fsutil import discard, replace_retry
+from .notes import describe_os_error
 
 FIELDS = ["ID", "Track", "StartTime", "Length", "PlayRate", "Locked", "Normalized", "StretchMethod",
           "Looped", "OnRuler", "MediaType", "FileName", "Stream", "StreamStart", "StreamLength",
@@ -100,7 +102,13 @@ def write_edl(events: list[VegasEvent], path: str | Path, gap: float = 0.0, audi
         data = text.encode("cp1252")
     except UnicodeEncodeError:
         data = text.encode("utf-8-sig")
-    p.write_bytes(data)
+    tmp = p.with_name(p.name + ".teil")
+    try:
+        tmp.write_bytes(data)
+        replace_retry(tmp, p)
+    except OSError:         # voll oder gesperrt: die alte Liste bleibt ganz
+        discard(tmp)
+        raise
     return p
 
 
@@ -112,12 +120,21 @@ def write_group_edls(jobs: Iterable[CutJob], mode: str = "clips", gap: float = 0
     Mit ``ffprobe`` wird bei Jobs ohne bekannten Vorlauf (``preroll == 0``, z. B. neu geplant)
     an der Clipdatei gemessen, wie viel früher oder später sie beginnt.
     „Vielleicht“-Clips kommen in eine zweite Liste ``…_mit_vielleicht.txt``.
+    Ist eine Liste gesperrt, werden die übrigen trotzdem geschrieben, danach kommt der Fehler.
     """
     by_folder: dict[Path, list[CutJob]] = {}
     for j in jobs:
         folder = j.folder or j.output.parent
         by_folder.setdefault(folder, []).append(j)
-    written = []
+    written: list[Path] = []
+    failed: list[str] = []
+
+    def write(js: list[CutJob], path: Path) -> None:
+        try:
+            written.append(write_edl(events_from_jobs(js, mode), path, gap))
+        except OSError as e:
+            failed.append(describe_os_error(e, path))
+
     suffix = "_vegas" if mode == "clips" else "_vegas_original"
     for folder, js in by_folder.items():
         if mode == "clips" and only_existing:
@@ -129,9 +146,11 @@ def write_group_edls(jobs: Iterable[CutJob], mode: str = "clips", gap: float = 0
         sure = [j for j in js if not j.clip.optional]
         base = folder / f"{folder.name}{suffix}"
         if sure:
-            written.append(write_edl(events_from_jobs(sure, mode), base.with_name(base.name + ".txt"), gap))
+            write(sure, base.with_name(base.name + ".txt"))
         if len(sure) != len(js):
-            written.append(write_edl(events_from_jobs(js, mode), base.with_name(base.name + "_mit_vielleicht.txt"), gap))
+            write(js, base.with_name(base.name + "_mit_vielleicht.txt"))
+    if failed:
+        raise OSError("\n".join(failed) + (f"\n{len(written)} andere Liste(n) wurden geschrieben." if written else ""))
     return written
 
 
