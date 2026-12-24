@@ -22,6 +22,7 @@ from cs2clipper.core import selfupdate, state
 from cs2clipper.core import tiktok as tiktok_core
 
 from . import backend, folders, hint_marks, hotkeys, session, update_check
+from .autopilot import AutopilotTab
 from .notes_watch import NotesWatcher, ParseWorker
 from .player import PlayerWidget
 from .worker import CutWorker, ProbeWorker, ZoomSearchWorker, start_in_thread
@@ -213,6 +214,8 @@ class MainWindow(QMainWindow):
         self.player = PlayerWidget()
         self.tabs.addTab(self.player, "4  Player")
         self.tabs.addTab(self._build_cut(), "5  Schneiden")
+        self.autopilot = AutopilotTab(self)
+        self.tabs.addTab(self.autopilot, "6  Autopilot")
         self.player.video_box.currentIndexChanged.connect(self._player_video_changed)
         self.player.clipTimesRequested.connect(self.edit_clip_times)
         self.player.clipCreateRequested.connect(self.create_clip)
@@ -1133,6 +1136,8 @@ class MainWindow(QMainWindow):
         elif idx == 4 and self.cut_worker is None:
             # auch Clips erkennen, die inzwischen im Explorer gelöscht oder umbenannt wurden
             self._update_plan()
+        elif idx == 5:
+            self.autopilot.tab_shown()
 
     def _doc_of_group(self, group) -> backend.NotesDoc | None:
         for d in self.docs:
@@ -2556,6 +2561,7 @@ class MainWindow(QMainWindow):
         self._session_timer.stop()
         self.notes_watcher.stop()
         self.save_session()
+        self.autopilot.shutdown()
         if self.cut_worker:
             self.cut_worker.cancel()
         editors = [e for e in getattr(self, "_tiktok_editors", []) if isValid(e)]
@@ -2575,6 +2581,7 @@ class MainWindow(QMainWindow):
             except RuntimeError:  # schon gelöscht
                 pass
         self.player.player.stop()
+        self.autopilot.cleanup()
         super().closeEvent(ev)
 
     def _all_threads(self) -> list[QThread]:

@@ -133,14 +133,26 @@ def _read(cmd: list[str], cancel: threading.Event | None = None) -> bytes:
                 return b""
 
 
-def first_line(ffmpeg: Path | str, src: Path | str, rect: tuple[float, float, float, float], side: str,
-               start: float, end: float, cancel: threading.Event | None = None) -> tuple[bool, float | None]:
-    """(geprüft?, Sekunde der ersten neuen Zeile zwischen ``start`` und ``end`` oder None)."""
+def lines(ffmpeg: Path | str, src: Path | str, rect: tuple[float, float, float, float], side: str,
+          start: float, end: float, cancel: threading.Event | None = None) -> tuple[bool, list[float]]:
+    """(geprüft?, Sekunden aller neuen Zeilen zwischen ``start`` und ``end``). Eine Zeile zählt einmal, auch
+    wenn sie über mehrere Bilder hinweg als neu auffällt."""
     begin = max(0.0, start - MEMORY)
     cmd, w, h = command(ffmpeg, src, rect, begin, end + HOLD / FPS - begin)
     raw = _read(cmd, cancel)
     if not raw:
-        return False, None
-    hits = find_lines(_frames(raw, w, h), w, side, round((start - begin) * FPS))
-    t = begin + hits[0] / FPS if hits else None
-    return True, t if t is not None and t < end else None
+        return False, []
+    out: list[float] = []
+    last = -HOLD
+    for i in find_lines(_frames(raw, w, h), w, side, round((start - begin) * FPS)):
+        if i - last > 2 and (t := begin + i / FPS) < end:
+            out.append(t)
+        last = i
+    return True, out
+
+
+def first_line(ffmpeg: Path | str, src: Path | str, rect: tuple[float, float, float, float], side: str,
+               start: float, end: float, cancel: threading.Event | None = None) -> tuple[bool, float | None]:
+    """(geprüft?, Sekunde der ersten neuen Zeile zwischen ``start`` und ``end`` oder None)."""
+    ok, found = lines(ffmpeg, src, rect, side, start, end, cancel)
+    return ok, found[0] if found else None

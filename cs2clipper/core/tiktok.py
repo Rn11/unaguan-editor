@@ -533,11 +533,13 @@ class _Workdir:
     Laufwerksbuchstaben/Doppelpunkten im Filter, die unter Windows escaped werden müssten)."""
 
     def __init__(self, words: list[Word], style: SubStyle, duration: float | None,
-                 play: tuple[int, int] = (OUT_W, OUT_H)):
+                 play: tuple[int, int] = (OUT_W, OUT_H), ass_text: str | None = None):
+        """``ass_text``: fertige ASS-Datei statt der aus ``words`` gebauten."""
         self.dir = Path(tempfile.mkdtemp(prefix="cs2tiktok_"))
         self.ass = None
-        if style.enabled and words:
-            (self.dir / "untertitel.ass").write_text(build_ass(words, style, duration, play), encoding="utf-8")
+        if ass_text is not None or (style.enabled and words):
+            (self.dir / "untertitel.ass").write_text(
+                ass_text if ass_text is not None else build_ass(words, style, duration, play), encoding="utf-8")
             fdir = self.dir / "fonts"
             fdir.mkdir()
             for f in FONTS_DIR.glob("*.ttf"):

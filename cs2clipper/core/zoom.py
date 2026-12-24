@@ -257,12 +257,13 @@ class ZoomBook:
     def is_custom(self, group: VideoGroup, clip: Clip) -> bool:
         return self._find(group, clip) is not None
 
-    def automatic(self, group: VideoGroup, clip: Clip) -> list[Zoom]:
-        """Zooms aus dem Kommentar: an der gefundenen Stelle, sonst ab dem Clip-Start, nie überlappend."""
+    def automatic(self, group: VideoGroup, clip: Clip, durations: dict[str, float] | None = None) -> list[Zoom]:
+        """Zooms aus dem Kommentar: an der gefundenen Stelle, sonst ab dem Clip-Start, nie überlappend.
+        ``durations``: eigene Standarddauer je Bereich (Schlüssel wie :attr:`Area.key`)."""
         wanted = []
         for a, duration in find_zooms(clip.comment, self.areas):
             at = self.found.get(self._found_key(group, clip, a)) if self.detect else None
-            wanted.append((a, duration or self.duration, at))
+            wanted.append((a, duration or (durations or {}).get(a.key) or self.duration, at))
         out: list[Zoom] = []
         # Gefundene Stellen zuerst, der Rest füllt die Lücken
         for a, d, at in sorted(wanted, key=lambda w: (w[2] is None, w[2] or 0.0)):
@@ -274,6 +275,11 @@ class ZoomBook:
             if d >= MIN_DURATION:
                 out.append(Zoom(a.key, round(t, 3), round(d, 3)))
         return sorted(out, key=lambda z: z.start)
+
+    def found_at(self, group: VideoGroup, clip: Clip, key: str) -> float | None:
+        """Gefundene erste neue Zeile in diesem Bereich (None = keine oder noch nicht gesucht)."""
+        a = self.area(key)
+        return self.found.get(self._found_key(group, clip, a)) if a is not None and self.detect else None
 
     # ---- Beginn in der Aufnahme suchen
     @staticmethod

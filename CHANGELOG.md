@@ -13,6 +13,13 @@ lang, bleibt von jedem Punkt nur der erste Satz übrig.
 Noch nicht veröffentlichte Änderungen sammeln sich unter `## Unveröffentlicht` (CI ignoriert diesen
 Abschnitt). Beim Erhöhen der Version wird die Überschrift durch die Versionsnummer ersetzt.
 
+## Unveröffentlicht
+
+**Neu**
+- **Autopilot (Entwurf):** Der Tab „6 Autopilot“ macht aus deinen Notizen einen fertigen Schnittvorschlag für eine Folge.
+  Er wählt Clips aus, schneidet Pausen heraus und schlägt Zooms, Texte, Einstieg und Endkarte vor. Zu jedem Vorschlag
+  steht der Grund, alles lässt sich vor dem Rendern ansehen, abschalten und ändern.
+
 ## 0.13.1
 
 **Geändert**

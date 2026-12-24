@@ -136,6 +136,22 @@ im Filter). Schriften: `cs2clipper/assets/fonts` (OFL, auch in der PyInstaller-S
 / `CS2CLIPPER_WHISPER_DIR` für Tests. Echter Test nur in Windows-CI (`CS2CLIPPER_SPEECH_WAV`, Windows-TTS).
 GUI: `gui/tiktok_editor.py`, Einstellungen in Zustand `tiktok`, Wörter je Clip in `tiktok/<Name>.woerter.json`.
 
+## Autopilot (`autopilot.py`, `autopilot_audio.py`, `autopilot_render.py`)
+
+```python
+look = Analyzer(ffmpeg, ZoomBook.load())                    # misst Ton (Pausen) und Bild (neue Zeilen), merkt sich alles
+plan = build([Source(video, group, duration, audio_streams)], look, Options(minutes=10), RuleBook.load(), previous=alter_plan)
+plan.scenes                                                 # Reihenfolge der Folge, auch Ausgelassenes (on=False, reasons)
+scene.decisions                                             # Decision: rule, kind, why, level (3 sicher … 1 geraten), on, at, dur
+r = resolve(scene)                                          # Stücke mit Tempo, Zooms, Texte, Länge; out_time/source_time
+render_episode(plan, ordner);  render_vegas(plan, ordner)   # werfen nie -> RenderResult(ok, output, error, notes)
+```
+Regeln stehen in `RULES`, jede Entscheidung nennt ihre Regel und den Grund. Zeiten sind immer Sekunden der Aufnahme.
+START/ENDE gelten nur, solange die Grenze noch bei `base` liegt: Schaltet man „erst ab“ aus, wirkt auch die
+Feinkorrektur daran nicht mehr. Neu vorschlagen mit `previous` behält alles mit `changed=True`.
+Gerechnet wird je Szene eine Teildatei (Name = Prüfwert des Inhalts, bildgenau gleich lange Spuren, Ton als PCM), dann
+ohne Neukodieren zusammengefügt. Der Vorschlag steht in `autopilot.json` (Zustandsordner). GUI: `gui/autopilot.py`.
+
 ## VEGAS-Importliste (`vegas.py`)
 
 `write_group_edls(jobs, mode="clips"|"original", gap=0.0)` → je Video `<Video>_vegas[_original].txt`
