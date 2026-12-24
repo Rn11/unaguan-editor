@@ -201,6 +201,7 @@ class MainWindow(QMainWindow):
         self.review_skipped: set[tuple[str, int]] = set()
         self.review_current: tuple[str, int] | None = None
         self.review_done = 0
+        self.autopilot = None                              # Fenster mit dem Rohschnitt der Folge
         self._closing = False                              # Fenster wird/ist geschlossen
         self._ts_stale = False
         self._plan_stale = False                           # Clip-Liste in Tab 5 beim nächsten Zeigen neu
@@ -1543,6 +1544,11 @@ class MainWindow(QMainWindow):
         row.addWidget(self.progress, 1)
         row.addWidget(self.cut_open_btn)
         row.addWidget(self.vegas_orig_btn)
+        self.autopilot_btn = QPushButton("Autopilot: ganze Folge …")
+        self.autopilot_btn.setToolTip("Baut aus allen Clips einen Rohschnitt mit Einstieg, Zooms, Texten, Karten und Ende.\n"
+                                      "Du siehst und änderst alles auf einer Zeitleiste, bevor gerendert wird.")
+        self.autopilot_btn.clicked.connect(self.open_autopilot)
+        row.addWidget(self.autopilot_btn)
         lay.addLayout(row)
         lay.addWidget(split, 1)
         return w
@@ -2518,6 +2524,35 @@ class MainWindow(QMainWindow):
             self.log.appendPlainText("Keine VEGAS-Liste angelegt (keine passenden Clips).")
         return paths
 
+    # =================================================================== Autopilot
+    def open_autopilot(self) -> object | None:
+        """Rohschnitt der ganzen Folge aus allen zugeordneten Videos."""
+        from .autopilot import AutopilotWindow
+        old = self.autopilot
+        if old is not None and isValid(old):
+            if old.isVisible():
+                old.raise_()
+                old.activateWindow()
+                return old
+            if old.busy:
+                self.statusBar().showMessage("Der Autopilot räumt noch auf, bitte gleich noch einmal versuchen.")
+                return None
+            old.deleteLater()
+        opts = self.cut_options()
+        jobs, skipped = backend.episode_jobs(self.assignments, opts)
+        if not jobs:
+            self.statusBar().showMessage("Noch keine Clips für eine Folge: erst Videos und Notizen einlesen. "
+                                         + "; ".join(skipped[:3]))
+            return None
+        base = (opts.output_root or jobs[0][0].source.parent) / "folge"
+        try:
+            self.autopilot = AutopilotWindow(jobs, opts, base, self)
+        except Exception as e:  # noqa: BLE001 - z. B. ffmpeg fehlt
+            QMessageBox.warning(self, "Autopilot", f"Der Autopilot kann nicht starten: {e}")
+            return None
+        self.autopilot.show()
+        return self.autopilot
+
     # =================================================================== Drag & Drop
     def dragEnterEvent(self, ev) -> None:
         if ev.mimeData().hasUrls():
@@ -2561,6 +2596,8 @@ class MainWindow(QMainWindow):
         editors = [e for e in getattr(self, "_tiktok_editors", []) if isValid(e)]
         for ed in editors:
             ed.close()              # bricht Export/Spracherkennung ab
+        if self.autopilot is not None and isValid(self.autopilot):
+            self.autopilot.close()
         threads = self._all_threads()
         self._zoom_timer.stop()
         for th in threads:
@@ -2579,6 +2616,7 @@ class MainWindow(QMainWindow):
 
     def _all_threads(self) -> list[QThread]:
         editors = [e for e in getattr(self, "_tiktok_editors", []) if isValid(e)]
+        editors += [self.autopilot] if self.autopilot is not None and isValid(self.autopilot) else []
         return [t for t in self._threads + [t for ed in editors for t in ed.threads()] if isValid(t)]
 
     def hanging_threads(self) -> list[QThread]:

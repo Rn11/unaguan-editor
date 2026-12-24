@@ -13,6 +13,14 @@ lang, bleibt von jedem Punkt nur der erste Satz übrig.
 Noch nicht veröffentlichte Änderungen sammeln sich unter `## Unveröffentlicht` (CI ignoriert diesen
 Abschnitt). Beim Erhöhen der Version wird die Überschrift durch die Versionsnummer ersetzt.
 
+## Unveröffentlicht
+
+**Neu**
+- **Autopilot baut den Rohschnitt einer ganzen Folge:** Im Tab „Schneiden“ auf **Autopilot: ganze Folge …** klicken. Er
+  wählt einen starken Clip als Einstieg, legt Titel, Clips, Zwischenkarten und Endkarte auf eine Zeitleiste, setzt Zooms
+  und Texte aus den Notizen, passt Anfang und Ende an den Ton an und rafft lange Stille. Jede Szene sagt, warum sie so
+  aussieht. Mit Vorschau lässt sich alles ändern, danach gibt es ein fertiges Video oder ein Paket für VEGAS Pro.
+
 ## 0.13.1
 
 **Geändert**

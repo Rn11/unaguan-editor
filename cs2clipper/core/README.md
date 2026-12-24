@@ -136,6 +136,21 @@ im Filter). Schriften: `cs2clipper/assets/fonts` (OFL, auch in der PyInstaller-S
 / `CS2CLIPPER_WHISPER_DIR` für Tests. Echter Test nur in Windows-CI (`CS2CLIPPER_SPEECH_WAV`, Windows-TTS).
 GUI: `gui/tiktok_editor.py`, Einstellungen in Zustand `tiktok`, Wörter je Clip in `tiktok/<Name>.woerter.json`.
 
+## Autopilot (`episode.py`, `episode_render.py`, `episode_vegas.py`)
+
+```python
+m = Material(job, limit=Videolänge, streams=Tonspuren, env=episode.levels(ffmpeg, src, job.start, job.duration), words=[])
+ep = episode.plan([m, ...], Settings(minutes=10, tempo="normal"), (1920, 1080, "60/1"))   # reine Rechnung, ohne ffmpeg
+ep.shots, ep.unused                           # Szenen in Reihenfolge, Weggelassenes mit Grund; Shot.why = Begründung
+r = Renderer(arbeitsordner, ffmpeg);  r.render(ep, "folge.mp4", preview=False);  r.close()   # RenderError auf Deutsch
+episode_vegas.export(ep, ordner, r)           # C#-Skript, PNG-Texte und EDL
+```
+Zeiten von Texten, Zooms und Wörtern sind Sekunden der Aufnahme, bei Karten ab 0. Jede Szene wird einzeln gerechnet
+(MOV, H.264 + PCM, Bildzahl aus `Episode.frames`) und am Inhalt wiedererkannt, dann ohne Neukodieren verbunden. Alle
+Szenen brauchen denselben Encoder, sonst passen sie nicht aneinander. Bild und Ton: `tests/core/test_episode.py`
+misst Blitz und Piepser über mehrere Schnitte (Ton auf 12 ms, Bild auf ein halbes Bild genau).
+GUI: `gui/autopilot.py`, `gui/film_strip.py`, Stand in `folge_*.json`, Vorgaben in Einstellung `autopilot`.
+
 ## VEGAS-Importliste (`vegas.py`)
 
 `write_group_edls(jobs, mode="clips"|"original", gap=0.0)` → je Video `<Video>_vegas[_original].txt`

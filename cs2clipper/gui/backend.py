@@ -379,3 +379,15 @@ def vegas_lists(assignments: list[Assignment], opts: CutOptions, mode: str = "cl
     except Exception:  # noqa: BLE001  ohne ffprobe: Liste ohne Vorlauf-Korrektur
         ffprobe = None
     return vegas.write_group_edls(jobs, mode=mode, ffprobe=ffprobe)
+
+
+# --------------------------------------------------------------------------- Autopilot (Rohschnitt der Folge)
+
+
+def episode_jobs(assignments: list[Assignment], opts: CutOptions) -> tuple[list[tuple[CutJob, MediaInfo]], list[str]]:
+    """Alle Clips, aus denen eine Folge entstehen kann, dazu die Gründe für ausgelassene. Der Puffer ist hier
+    der Spielraum, in dem der Autopilot Anfang und Ende suchen darf."""
+    o = replace(opts, overwrite=True, include_optional=True, buffer=1.5, buffer_approx=3.0)
+    p = plan_cuts(assignments, o)
+    infos = {a.video: a.info for a in assignments}
+    return [(j, infos.get(j.source) or MediaInfo(j.source)) for j in p.jobs], p.skipped
