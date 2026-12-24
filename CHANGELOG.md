@@ -13,6 +13,14 @@ lang, bleibt von jedem Punkt nur der erste Satz übrig.
 Noch nicht veröffentlichte Änderungen sammeln sich unter `## Unveröffentlicht` (CI ignoriert diesen
 Abschnitt). Beim Erhöhen der Version wird die Überschrift durch die Versionsnummer ersetzt.
 
+## Unveröffentlicht
+
+**Neu**
+- **Der Autopilot schlägt Clips von selbst vor, auch ohne Notizen:** Im neuen Tab „Autopilot“ die Aufnahme wählen und
+  auf „Aufnahme auswerten“ klicken. Er findet eigene Kills und Tode im Killfeed und Stellen, an denen es laut wird, und
+  schlägt dafür Schnitte und Zooms vor, auf Wunsch auch Untertitel. Alles lässt sich ansehen und ändern. Erst
+  „Übernehmen“ trägt etwas in die Notizen ein. Die Auswertung läuft nur auf deinem PC.
+
 ## 0.13.1
 
 **Geändert**

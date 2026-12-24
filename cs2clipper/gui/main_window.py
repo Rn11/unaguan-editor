@@ -19,9 +19,12 @@ from shiboken6 import isValid
 from cs2clipper import __version__
 from cs2clipper.core import selfupdate, state
 
+from cs2clipper.core import autopilot as autopilot_core
+from cs2clipper.core import subtitles as subtitles_core
 from cs2clipper.core import tiktok as tiktok_core
 
 from . import backend, folders, hint_marks, hotkeys, session, update_check
+from .autopilot_view import AutopilotView
 from .notes_watch import NotesWatcher, ParseWorker
 from .player import PlayerWidget
 from .worker import CutWorker, ProbeWorker, ZoomSearchWorker, start_in_thread
@@ -213,6 +216,10 @@ class MainWindow(QMainWindow):
         self.player = PlayerWidget()
         self.tabs.addTab(self.player, "4  Player")
         self.tabs.addTab(self._build_cut(), "5  Schneiden")
+        self.autopilot = AutopilotView(self.zoom_book, self._start_worker)
+        self.autopilot.applyRequested.connect(self.apply_autopilot)
+        self._autopilot_stale = False                      # Videos oder Notizen geändert, seit der Tab zu sehen war
+        self.tabs.addTab(self.autopilot, "Autopilot")      # hinten, damit die Nummern der anderen Tabs bleiben
         self.player.video_box.currentIndexChanged.connect(self._player_video_changed)
         self.player.clipTimesRequested.connect(self.edit_clip_times)
         self.player.clipCreateRequested.connect(self.create_clip)
@@ -1101,6 +1108,7 @@ class MainWindow(QMainWindow):
         box.setCurrentIndex(i if i >= 0 else -1)
         box.blockSignals(False)
         self._sync_player_group()
+        self._refresh_autopilot()
 
     def _sync_player_group(self) -> None:
         """Player auf den aktuellen Stand der Zuordnung bringen, ohne das Video neu zu laden."""
@@ -1133,6 +1141,99 @@ class MainWindow(QMainWindow):
         elif idx == 4 and self.cut_worker is None:
             # auch Clips erkennen, die inzwischen im Explorer gelöscht oder umbenannt wurden
             self._update_plan()
+        elif self.tabs.widget(idx) is self.autopilot and self._autopilot_stale:
+            self._refresh_autopilot()
+
+    # =================================================================== Autopilot
+    def _refresh_autopilot(self) -> None:
+        """Videos und Notizen an den Autopiloten geben, aber erst, wenn man ihn sieht."""
+        self._autopilot_stale = self.tabs.currentWidget() is not self.autopilot
+        if not self._autopilot_stale:
+            self.autopilot.set_assignments(self.assignments)
+
+    def _section_for(self, video: Path) -> backend.VideoGroup | None:
+        """Notiz-Abschnitt eines Videos. Gibt es keinen, kommt ein neuer in den Freitext."""
+        a = next((a for a in self.assignments if a.video == video), None)
+        if a is None:
+            return None
+        if a.chosen is not None:
+            return a.chosen
+        doc = self._doc_by_source(backend.FREITEXT)
+        if doc is not None and not self._free_text_current(doc):
+            return None
+        name = base = autopilot_core.section_name(video)
+        names, n = {g.key for g in self.all_groups()}, 2
+        while backend.vkey(name) in names:
+            name, n = f"{base}_{n}", n + 1
+        text = self.free_text.toPlainText().rstrip()
+        text = (text + "\n\n" if text else "") + f"{name}:"
+        new = backend.parse_text(text, backend.FREITEXT)
+        if not new.groups or new.groups[-1].key != backend.vkey(name):
+            QMessageBox.warning(self, "Autopilot", f"Für {video.name} ließ sich kein Notiz-Abschnitt anlegen.")
+            return None
+        self.free_text.setPlainText(text)
+        self.docs = [new if d is doc else d for d in self.docs] if doc is not None else self.docs + [new]
+        self.undo_stack = [u for u in self.undo_stack if u.source != backend.FREITEXT]     # passt nicht mehr
+        groups = self.all_groups()
+        self.manual[video] = next(ref for g, ref in zip(groups, self._group_refs(groups)) if g is new.groups[-1])
+        self._refresh_all()
+        return next((a.chosen for a in self.assignments if a.video == video), None)
+
+    def apply_autopilot(self, video: Path, scenes: list) -> None:
+        """Ausgewählte Vorschläge eintragen: Clips in die Notizen, dazu Zooms und Untertitel. Danach stehen sie
+        im Tab „Schneiden“ bereit. Die Notizen lassen sich mit Strg+Z im Player zurücknehmen."""
+        if self.cut_worker is not None:
+            self.statusBar().showMessage("Es läuft schon ein Schnitt/Export – bitte warten.")
+            return
+        group = self._section_for(video)
+        doc = self._doc_of_group(group) if group is not None else None
+        if doc is None:
+            return
+        lines, added, changed = autopilot_core.note_changes(doc, group, scenes)
+        what = f"Autopilot: {added} neue Clips, {changed} mit neuen Zeiten in {group.name}"
+        if lines != doc.lines and not self._edit_doc(doc, lines, what):
+            return
+        group = next((a.chosen for a in self.assignments if a.video == video), None)
+        picks, lost = [], 0
+        for s in scenes:
+            clip = next((c for c in group.clips if (c.start, c.end) == (s.start, s.end) and c.valid), None)
+            if clip is None:
+                lost += 1
+                continue
+            picks.append((group, clip))
+            if not s.keep_zooms and (s.zooms or (s.note is not None and s.edited)):
+                self.zoom_book.set_zooms(group, clip, s.zooms)
+        failed = self._save_autopilot_words(picks, scenes)
+        self.player.set_zoom_book(self.zoom_book)
+        self._zooms_changed()
+        self._refresh_autopilot()
+        self.cut_only(picks)
+        text = f"{what}. Mit „Schneiden starten“ los."
+        if lost:
+            text += f" {lost} Szenen ließen sich nicht eintragen, bitte die Notizen in Tab 2 prüfen."
+        if failed:
+            text += f" Untertitel von {failed} Szenen nicht gespeichert (Ordner nicht beschreibbar?)."
+        self.statusBar().showMessage(text)
+
+    def _save_autopilot_words(self, picks: list, scenes: list) -> int:
+        """Erkannte Sprache dort ablegen, wo Untertitel-Editor und Stapel sie suchen. Schon vorhandene
+        Untertitel bleiben. Rückgabe: Anzahl der Fehler."""
+        from . import tiktok_editor
+        failed = 0
+        by_time = {(s.start, s.end): s for s in scenes if s.words and s.heard}
+        jobs, _skipped = backend.discord_jobs(
+            self.assignments, [(g, c) for g, c in picks if (c.start, c.end) in by_time], self.cut_options())
+        for job in jobs:
+            s = by_time[job.clip.start, job.clip.end]
+            if tiktok_editor.load_job_words(job)[0]:
+                continue
+            t0, t1 = s.heard
+            try:
+                subtitles_core.save_words(tiktok_editor.words_file(tiktok_core.output_for(job.output, tiktok_core.QUER)),
+                                          subtitles_core.shift(s.words, -t0), t0, t1 - t0)
+            except OSError:
+                failed += 1
+        return failed
 
     def _doc_of_group(self, group) -> backend.NotesDoc | None:
         for d in self.docs:
@@ -1190,6 +1291,7 @@ class MainWindow(QMainWindow):
         self._swap_groups(remap)
         self._group_objs = self.all_groups()
         self._group_sig = self._signature(self._group_objs)
+        self._refresh_autopilot()
         self._ts_stale = True
         if self.tabs.currentIndex() == 1:
             self._tab_changed(1)
@@ -2575,6 +2677,7 @@ class MainWindow(QMainWindow):
             except RuntimeError:  # schon gelöscht
                 pass
         self.player.player.stop()
+        self.autopilot.stop()
         super().closeEvent(ev)
 
     def _all_threads(self) -> list[QThread]:
