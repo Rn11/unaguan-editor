@@ -118,8 +118,15 @@ def kill_all():
 
 def close_nicely(seconds=30):
     """Fenster schließen wie der Nutzer (WM_CLOSE), nicht abschießen."""
-    subprocess.run(["taskkill", "/IM", EXE], capture_output=True)
-    wait_for(lambda: not pids(), seconds, "App beendet sich nach dem Schließen nicht")
+    out = subprocess.run(["taskkill", "/IM", EXE], capture_output=True)
+    try:
+        wait_for(lambda: not pids(), seconds, "App beendet sich nach dem Schließen nicht")
+    finally:
+        if pids():
+            print("taskkill:", out.returncode, out.stdout, out.stderr)
+            print("Fenster:", {p: windows(p) for p in pids()})
+            for p in Path(os.environ[STATE_VAR]).glob("*.log"):
+                print(p.name, p.read_text(encoding="utf-8", errors="replace")[-1500:])
 
 
 def run_setup(setup, *extra):
