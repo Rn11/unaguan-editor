@@ -28,6 +28,10 @@ Abschnitt). Beim Erhöhen der Version wird die Überschrift durch die Versionsnu
   er sich einzeln abschalten. Geratenes ist von Anfang an aus.
 - **Untertitel im Autopiloten:** Unter „Untertitel“ auf **Sprache erkennen** klicken und den Text danach gegenlesen.
 
+**Behoben**
+- **Die App beendet sich jetzt auch, wenn du sie noch während des Ladens schließt:** Vorher konnte sie unsichtbar im
+  Hintergrund weiterlaufen und damit auch das nächste Update blockieren.
+
 **Gut zu wissen**
 - Das Paket für VEGAS Pro ist noch nicht in VEGAS selbst erprobt. Bitte erst mit einem leeren Projekt testen.
 

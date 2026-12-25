@@ -35,7 +35,9 @@ def main(argv: list[str] | None = None) -> int:
             log.exception("Letzte Sitzung nicht wiederherstellbar")
             win.show()
             win.statusBar().showMessage("Die letzte Sitzung konnte nicht vollständig geladen werden.")
-    rc = app.exec()
+    # Schon während des Ladens geschlossen: Qt hat das „letztes Fenster zu“ dann bereits gemeldet, exec() würde
+    # ohne Fenster ewig weiterlaufen.
+    rc = 0 if win._closing else app.exec()
     if win.hanging_threads():
         # z. B. ffprobe auf einem getrennten Netzlaufwerk: Python würde unsichtbar darauf warten (und so
         # auch das nächste Update blockieren), Qt beim Aufräumen des laufenden Threads abstürzen.
