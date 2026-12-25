@@ -885,7 +885,8 @@ def plan(material: list[Material], s: Settings, size: tuple[int, int, str] = (19
         for u in sorted(chosen, key=lambda u: u.points + (not u.material[0].found)):
             if total <= goal or len(chosen) == 1:
                 break
-            if total - u.length < goal * 0.9 and u.length > 0.15 * goal:
+            instead = u.material[0].found and any(not x.material[0].found for x in chosen)   # sonst ginge Notiertes
+            if total - u.length < goal * 0.9 and u.length > 0.15 * goal and not instead:
                 continue        # ein sehr langer Clip würde ein Loch reißen, lieber mehrere kurze weglassen
             chosen.remove(u)
             total -= u.length

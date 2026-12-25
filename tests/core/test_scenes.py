@@ -132,6 +132,10 @@ def test_found_scenes_and_notes_on_one_timeline():
     # bei knapper Ziellänge bleiben die Notizen
     short = episode.plan(m, replace(PLAIN, minutes=(15 + 32) / 60))
     assert [x for _v, x in clips(short)] == ["notiert", "später", "eins"]
+    # auch wenn eine lange gefundene Szene besser in die Länge passte als zwei kurze Clips
+    m = material("cs2_001:\n0:10\t0:25\ta\n0:30\t0:45\tb\n", {"cs2_001": [kill(t) for t in (100, 106, 112)]})
+    short = episode.plan(m, replace(PLAIN, minutes=(15 + 32) / 60))
+    assert [x for _v, x in clips(short)] == ["a", "b"]
 
 
 def test_kills_are_never_cut_away():
