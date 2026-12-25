@@ -61,6 +61,9 @@ def test_tracker_counts_each_line_once():
     assert track(none + [[a]] * 2 + none) == []                                     # nur aufgeblitzt
     assert track(none + [[(132, False)]] + [[a]] * 20) == [(1.2, KILL)]             # Breite springt beim Einblenden
     assert track(none + [[(132, False)]] * 4 + [[a]] * 20) == [(1.0, KILL)]
+    # rote Muster hinter einer stehenden Zeile (echte Aufnahme): einzelne Bilder über Sekunden verteilt
+    flash = [[a, (91, False)], [a], [a], [a], [a], [a, (286, True)]] + [[a]] * 5
+    assert track(none + [[a]] * 5 + flash * 4) == [(1.0, KILL)]
 
 
 def test_red_veil_is_a_death_not_a_kill():

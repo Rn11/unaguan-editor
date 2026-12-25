@@ -22,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, QSignalBlocker, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QRectF, QSignalBlocker, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
 from PySide6.QtWidgets import (
@@ -406,7 +406,8 @@ class AutopilotWindow(QDialog):
         self.title_lbl.setWordWrap(True)
         self.why_list = QListWidget()
         self.why_list.setWordWrap(True)
-        self.why_list.setMaximumHeight(150)
+        self.why_list.setMaximumHeight(170)
+        self.why_list.setIconSize(QSize(9, 9))
         self.why_list.setToolTip("Was der Autopilot hier gemacht hat und wie sicher er sich ist: ✓ sicher, ~ wahrscheinlich, ? geraten.\n"
                                  "Haken wegnehmen macht es rückgängig, Haken setzen übernimmt es.")
         self.why_list.itemChanged.connect(self._why_clicked)
@@ -710,8 +711,8 @@ class AutopilotWindow(QDialog):
     def _summary(self) -> str:
         n = len({s.ref for s in self.ep.shots if s.ref and not s.found})
         found = len({s.ref for s in self.ep.shots if s.found})
-        return (f"Vorschlag: {n} Clips aus den Notizen" + (f", {found} selbst gefundene Szenen" if found else "")
-                + f", {clock(self.ep.length)} min, {len(self.ep.unused)} weggelassen.")
+        parts = ([f"{n} Clips aus den Notizen"] if n or not found else []) + ([f"{found} selbst gefundene Szenen"] if found else [])
+        return (f"Vorschlag: {', '.join(parts)}, {clock(self.ep.length)} min, {len(self.ep.unused)} weggelassen.")
 
     def _add_new(self, text: str = "Dein letzter Stand ist wieder da.") -> None:
         """Neues Material nur anbieten, den bearbeiteten Schnitt nicht anfassen."""
@@ -773,7 +774,7 @@ class AutopilotWindow(QDialog):
         text = "; ".join(self._errors)
         if text:
             self.status.setText(f"Nicht ausgewertet: {text}")
-        if not self.ep.shots:
+        if not self.ep.shots and "analyse" not in self._workers:
             self.screen_.set_note("Noch kein Rohschnitt: keine Clips in den Notizen und keine Szenen gefunden.")
 
     # ================================================================= Bearbeiten
@@ -968,7 +969,9 @@ class AutopilotWindow(QDialog):
                 if r.what:
                     it.setCheckState(Qt.Checked if s.active(r) else Qt.Unchecked)
                 if r.sure:
-                    it.setData(Qt.DecorationRole, SURE_COLORS[r.sure])
+                    pix = QPixmap(9, 9)
+                    pix.fill(SURE_COLORS[r.sure])
+                    it.setIcon(pix)
                 self.why_list.addItem(it)
         self.why_list.setVisible(self.why_list.count() > 0)
 

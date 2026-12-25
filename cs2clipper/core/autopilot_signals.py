@@ -39,6 +39,7 @@ BOX_HEIGHT = range(12, 21)
 RIGHT_EDGE = 0.85           # Rahmen enden rechts am Bildrand
 SAME = 6                    # Rechenpunkte Toleranz, bis zu der zwei Rahmen dieselbe Zeile sind
 FORGET = 10.0               # Sekunden, nach denen ein gleich breiter Rahmen als neue Zeile zählt
+FLICKER = 0.7               # so lange darf eine neue Zeile zwischendurch fehlen, bis sie von vorn zählt
 VEIL = 0.4                  # so viel Rot im ganzen Killfeed-Bereich ist die rote Blende nach einem Tod
 VEIL_END = 0.15             # erst darunter ist sie wieder weg
 VEIL_SIZE = (48, 24)        # dafür reicht ein winziges Bild
@@ -171,6 +172,8 @@ class BoxTracker:
             if ln is None:
                 ln = {"width": width, "first": t, "seen": 0, "filled": 0, "last": t}
                 self.lines.append(ln)
+            elif ln["seen"] < 4 and t - ln["last"] > FLICKER:       # rote Muster im Hintergrund flackern nur
+                ln.update(first=t, seen=0, filled=0)
             used.append(id(ln))
             ln["seen"] += 1
             ln["filled"] += filled

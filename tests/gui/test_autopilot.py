@@ -225,8 +225,7 @@ def kills(quiet, monkeypatch):
 
 def videos_only(win, qtbot, video_dir, tmp_path):
     win.add_videos([video_dir / f"{v}.mkv" for v in ("cs2_001", "cs2_002")])
-    qtbot.waitUntil(lambda: len(win.infos) == 2, timeout=20000)
-    win.parse_and_assign()
+    qtbot.waitUntil(lambda: len(win.assignments) == 2 and all(x.info.duration for x in win.assignments), timeout=20000)
     win.out_dir.setText(str(tmp_path / "out"))
 
 
