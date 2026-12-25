@@ -92,6 +92,7 @@ class ZoomStep:
     x: float
     y: float
     size: float
+    tag: str = ""       # Autopilot: gehört zu diesem Vorschlag
 
 
 # --------------------------------------------------------------------------- Einstellungen

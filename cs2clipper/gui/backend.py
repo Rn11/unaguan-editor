@@ -379,3 +379,28 @@ def vegas_lists(assignments: list[Assignment], opts: CutOptions, mode: str = "cl
     except Exception:  # noqa: BLE001  ohne ffprobe: Liste ohne Vorlauf-Korrektur
         ffprobe = None
     return vegas.write_group_edls(jobs, mode=mode, ffprobe=ffprobe)
+
+
+# --------------------------------------------------------------------------- Autopilot (Rohschnitt der Folge)
+
+
+@dataclass
+class Recording:
+    """Aufnahme, in der der Autopilot auch ohne Notizen nach Szenen suchen darf."""
+    video: Path
+    info: MediaInfo
+    group: VideoGroup | None = None
+
+
+def episode_jobs(assignments: list[Assignment], opts: CutOptions
+                 ) -> tuple[list[tuple[CutJob, MediaInfo]], list[Recording], list[str]]:
+    """Alle Clips aus den Notizen, aus denen eine Folge entstehen kann, die Aufnahmen für die Suche nach weiteren
+    Szenen und die Gründe für Ausgelassenes. Der Puffer ist hier der Spielraum, in dem der Autopilot Anfang und
+    Ende suchen darf."""
+    o = replace(opts, overwrite=True, include_optional=True, buffer=1.5, buffer_approx=3.0)
+    p = plan_cuts(assignments, o)
+    infos = {a.video: a.info for a in assignments}
+    # Stern heißt: schon in Vegas verarbeitet, dort braucht es keine neuen Vorschläge
+    recordings = [Recording(a.video, a.info, a.chosen) for a in assignments if not a.info.broken and a.info.duration
+                  and (a.chosen is None or not a.chosen.star or opts.include_starred)]
+    return [(j, infos.get(j.source) or MediaInfo(j.source)) for j in p.jobs], recordings, p.skipped

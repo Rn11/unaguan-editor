@@ -528,6 +528,18 @@ def output_for(clip_output: Path, fmt: str = HOCH) -> Path:
     return folder / SUBDIRS[fmt] / (clip_output.stem + ".mp4")
 
 
+def copy_fonts(font: str, folder: Path) -> None:
+    """Mitgelieferte Schriften und ``font`` nach ``folder`` legen, dort sucht libass (``fontsdir``)."""
+    folder.mkdir()
+    for f in FONTS_DIR.glob("*.ttf"):
+        shutil.copy2(f, folder / f.name)
+    own = fonts.custom_fonts().get(font) if font not in FONTS else None
+    if font in SYSTEM_FONTS:        # mitgeben statt darauf bauen, dass ffmpeg sie im System findet
+        own = next((d / SYSTEM_FONTS[font] for d in fonts.system_dirs() if (d / SYSTEM_FONTS[font]).is_file()), None)
+    if own:
+        shutil.copy2(own, folder / ("eigene" + own.suffix.lower()))
+
+
 class _Workdir:
     """Temporärer Ordner mit ASS-Datei und Schriften, ffmpeg läuft darin (keine Pfade mit
     Laufwerksbuchstaben/Doppelpunkten im Filter, die unter Windows escaped werden müssten)."""
@@ -538,16 +550,7 @@ class _Workdir:
         self.ass = None
         if style.enabled and words:
             (self.dir / "untertitel.ass").write_text(build_ass(words, style, duration, play), encoding="utf-8")
-            fdir = self.dir / "fonts"
-            fdir.mkdir()
-            for f in FONTS_DIR.glob("*.ttf"):
-                shutil.copy2(f, fdir / f.name)
-            own = fonts.custom_fonts().get(style.font) if style.font not in FONTS else None
-            if style.font in SYSTEM_FONTS:      # mitgeben statt darauf bauen, dass ffmpeg sie im System findet
-                own = next((d / SYSTEM_FONTS[style.font] for d in fonts.system_dirs()
-                            if (d / SYSTEM_FONTS[style.font]).is_file()), None)
-            if own:
-                shutil.copy2(own, fdir / ("eigene" + own.suffix.lower()))
+            copy_fonts(style.font, self.dir / "fonts")
             self.ass = "untertitel.ass"
 
     def close(self) -> None:

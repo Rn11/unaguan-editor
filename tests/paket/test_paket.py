@@ -104,6 +104,14 @@ def wait_for(cond, seconds, what):
     pytest.fail(f"Zeit abgelaufen: {what}")
 
 
+def writable(p):
+    try:
+        with open(p, "r+b"):
+            return True
+    except PermissionError:
+        return False
+
+
 def kill_all():
     subprocess.run(["taskkill", "/F", "/IM", EXE], capture_output=True)
 
@@ -216,6 +224,8 @@ def test_portable_app_updates_itself(tmp_path):
 def test_installed_app_updates_itself(tmp_path):
     assert run_setup(SETUP) == 0
     shutil.rmtree(INSTALLED / "_internal")
+    # Direkt nach dem Setup hält Windows die neue exe manchmal noch kurz fest (WinError 32)
+    wait_for(lambda: writable(INSTALLED / EXE), 60, "frisch installierte exe bleibt gesperrt")
     shutil.copytree(OLD_APP, INSTALLED, dirs_exist_ok=True)
     (INSTALLED / "_internal" / "veraltet.txt").write_text("alt")
     run_update(INSTALLED, tmp_path)
