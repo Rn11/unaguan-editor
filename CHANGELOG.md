@@ -13,13 +13,23 @@ lang, bleibt von jedem Punkt nur der erste Satz übrig.
 Noch nicht veröffentlichte Änderungen sammeln sich unter `## Unveröffentlicht` (CI ignoriert diesen
 Abschnitt). Beim Erhöhen der Version wird die Überschrift durch die Versionsnummer ersetzt.
 
-## Unveröffentlicht
+## 0.14.0
 
 **Neu**
-- **Autopilot baut den Rohschnitt einer ganzen Folge:** Im Tab „Schneiden“ auf **Autopilot: ganze Folge …** klicken. Er
-  wählt einen starken Clip als Einstieg, legt Titel, Clips, Zwischenkarten und Endkarte auf eine Zeitleiste, setzt Zooms
-  und Texte aus den Notizen, passt Anfang und Ende an den Ton an und rafft lange Stille. Jede Szene sagt, warum sie so
-  aussieht. Mit Vorschau lässt sich alles ändern, danach gibt es ein fertiges Video oder ein Paket für VEGAS Pro.
+- **Video-Autopilot baut den Rohschnitt einer ganzen Folge:** Im Tab „Schneiden“ auf **Autopilot: ganze Folge …** klicken.
+  Er legt Einstieg, Titel, Clips, Zwischenkarten und Endkarte auf eine Zeitleiste, setzt Zooms und Texte, passt Anfang
+  und Ende an den Ton an und rafft lange Stille. Alles lässt sich mit Vorschau ändern, bevor etwas gerendert wird.
+  Heraus kommt ein fertiges Video oder ein Paket für VEGAS Pro.
+- **Der Autopilot findet auch Szenen, die nicht in den Notizen stehen:** Er sucht nebenbei in den Aufnahmen nach eigenen
+  Kills und Toden im Killfeed und nach Stellen, an denen es laut wird. Das geht auch ganz ohne Notizen. Gefundenes ist auf
+  der Zeitleiste violett, Unsicheres liegt im Reiter „Nicht verwendet“. Eine Stunde Aufnahme dauert einmalig rund
+  10 Minuten, alles läuft nur auf deinem PC.
+- **Zu jedem Eingriff steht dabei, wie sicher er ist:** ✓ sicher, ~ wahrscheinlich, ? geraten. Mit dem Haken davor lässt
+  er sich einzeln abschalten. Geratenes ist von Anfang an aus.
+- **Untertitel im Autopiloten:** Unter „Untertitel“ auf **Sprache erkennen** klicken und den Text danach gegenlesen.
+
+**Gut zu wissen**
+- Das Paket für VEGAS Pro ist noch nicht in VEGAS selbst erprobt. Bitte erst mit einem leeren Projekt testen.
 
 ## 0.13.1
 

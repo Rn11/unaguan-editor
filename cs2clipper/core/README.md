@@ -136,7 +136,7 @@ im Filter). Schriften: `cs2clipper/assets/fonts` (OFL, auch in der PyInstaller-S
 / `CS2CLIPPER_WHISPER_DIR` für Tests. Echter Test nur in Windows-CI (`CS2CLIPPER_SPEECH_WAV`, Windows-TTS).
 GUI: `gui/tiktok_editor.py`, Einstellungen in Zustand `tiktok`, Wörter je Clip in `tiktok/<Name>.woerter.json`.
 
-## Autopilot (`episode.py`, `episode_render.py`, `episode_vegas.py`)
+## Autopilot (`autopilot_signals.py`, `scenes.py`, `episode.py`, `episode_render.py`, `episode_vegas.py`)
 
 ```python
 m = Material(job, limit=Videolänge, streams=Tonspuren, env=episode.levels(ffmpeg, src, job.start, job.duration), words=[])
@@ -149,6 +149,17 @@ Zeiten von Texten, Zooms und Wörtern sind Sekunden der Aufnahme, bei Karten ab 
 (MOV, H.264 + PCM, Bildzahl aus `Episode.frames`) und am Inhalt wiedererkannt, dann ohne Neukodieren verbunden. Alle
 Szenen brauchen denselben Encoder, sonst passen sie nicht aneinander. Bild und Ton: `tests/core/test_episode.py`
 misst Blitz und Piepser über mehrere Schnitte (Ton auf 12 ms, Bild auf ein halbes Bild genau).
+
+Szenen ohne Notizen: `autopilot_signals.analyse(...)` liest die ganze Aufnahme (Minuten, Ergebnis über `scenes.save` /
+`scenes.load` gemerkt) und liefert Ereignisse: eigene Kills/Assists und Tode aus dem Killfeed, neue Chatzeilen, laute
+Stellen. `scenes.find(analysis, group)` macht daraus Szenen außerhalb der notierten Clips, `episode.found_job` bringt sie in
+die Form eines Clips (`clip.line == 0`, `Shot.ref` beginnt mit `auto|`). `Material.events` sorgt auch bei notierten Clips
+dafür, dass Kills nicht weggeschnitten werden, und schlägt Killfeed-Zooms vor.
+
+`Shot.why` ist eine Liste von `Reason` mit `sure` (`sicher`, `wahrscheinlich`, `geraten`). Hat ein Grund ein `what`, schaltet
+`Episode.toggle(uid, nr)` ihn ab oder an; `Shot.active(reason)` liest den Zustand aus der Szene selbst, darum stimmt er auch
+nach Änderungen von Hand. Geratenes wird nur mit `Settings.guesses` gleich angewendet.
+
 GUI: `gui/autopilot.py`, `gui/film_strip.py`, Stand in `folge_*.json`, Vorgaben in Einstellung `autopilot`.
 
 ## VEGAS-Importliste (`vegas.py`)

@@ -383,6 +383,42 @@ Die App merkt sich eine Kopie der Schrift, sie steht danach mit dem Zusatz „(e
 
 **Ablage:** `clips/<Video>/untertitel/<Clipname>.mp4` und daneben `<Clipname>.srt`.
 
+### Autopilot: Rohschnitt der ganzen Folge
+
+Der Knopf **Autopilot: ganze Folge …** baut aus deinen Aufnahmen einen kompletten Rohschnitt. Notizen, Aufnahmen und fertige Clips bleiben dabei unverändert, und gerendert wird erst, wenn du es sagst.
+
+![Autopilot mit Zeitleiste](images/18_autopilot.png)
+
+**So geht es:**
+
+1. Videos in Tab 1 hinzufügen, Notizen sind hilfreich, aber nicht nötig.
+2. In Tab 5 auf **Autopilot: ganze Folge …** klicken. Mit Notizen steht der erste Vorschlag nach wenigen Sekunden.
+3. Nebenbei sucht der Autopilot in den Aufnahmen nach weiteren Szenen: eigene Kills und Tode im Killfeed und Stellen, an denen es laut wird. Das dauert je Stunde Aufnahme rund 10 Minuten, aber nur beim ersten Mal. Hast du bis dahin nichts geändert, baut er die Funde ein. Sonst bleibt dein Schnitt, wie er ist, und sie liegen im Reiter **Nicht verwendet**.
+4. Ansehen, ändern und dann **Fertiges Video rendern …** oder **Für VEGAS speichern …**.
+
+**Die Zeitleiste:** Blau sind Clips aus den Notizen, violett selbst gefundene Szenen, orange ist der Einstieg, grün ein Schnellvorlauf, grau sind Karten.
+
+| Aktion | So geht es |
+| --- | --- |
+| Verschieben | Szene ziehen |
+| Kürzen, verlängern | am Rand der Szene ziehen |
+| Teilen | rote Linie setzen, dann `S` |
+| Entfernen | `Entf`, der Clip landet unter „Nicht verwendet“ |
+| Zurückholen | im Reiter „Nicht verwendet“ doppelt anklicken |
+| Rückgängig, Wiederholen | `Strg+Z`, `Strg+Y` |
+| Nächste, vorherige Szene | `Bild↓`, `Bild↑` |
+| Vergrößern | `Strg` + Mausrad |
+
+**Wie sicher ist das?** Im Reiter **Szene** steht zu jeder Szene, was der Autopilot gemacht hat: ✓ sicher, ~ wahrscheinlich, ? geraten. Mit dem Haken davor schaltest du jeden Eingriff einzeln ab oder an, zum Beispiel einen Zoom, das Raffen von Stille oder den verschobenen Anfang. Geratenes ist von Anfang an aus, unsichere Funde liegen unter „Nicht verwendet“.
+
+**Untertitel:** Unten im Reiter **Szene** unter **Untertitel** auf **Sprache erkennen** klicken. Beim ersten Mal lädt die App dafür die Spracherkennung herunter, danach läuft alles auf deinem PC. Den Text bitte gegenlesen, ein Doppelklick ändert ihn.
+
+**Vorgaben:** Im Reiter **Vorgaben** stellst du Ziellänge, Schnitttempo, Titel, Logo, Endkarte und die Suche nach Szenen ein. **Neu planen** baut den Rohschnitt damit neu, `Strg+Z` holt den alten zurück. Reicht die Ziellänge nicht für alles, gehen Clips aus den Notizen vor.
+
+**Was er nicht kann:** Er erkennt, dass etwas passiert, aber nicht, ob es lustig ist. Kills und Assists sehen im Killfeed gleich aus, und die rote Blende nach einem Tod kann auch vom Mitspieler stammen, dem man gerade zuschaut. Findet er zu wenig, prüfe zuerst den Bereich „Killfeed“ unter [Zoom-Bereiche](#bild-zoom-auf-chat-killfeed-und-minimap).
+
+**In VEGAS Pro:** Das Paket enthält ein Skript und die Texte als Bilder. In VEGAS **Extras > Skripterstellung > Skript ausführen** wählen und `Folge_einfuegen.cs` öffnen. Das Skript ist noch nicht in VEGAS selbst erprobt, bitte zuerst mit einem leeren Projekt versuchen.
+
 ### Clips in VEGAS Pro importieren
 
 Mit dem Haken **VEGAS-Importliste je Video anlegen** (Standard: an) legt die App nach dem Schneiden in jeden Clip-Ordner eine Liste:

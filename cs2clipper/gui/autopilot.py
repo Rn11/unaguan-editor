@@ -1,5 +1,9 @@
 """Autopilot-Fenster: Rohschnitt der ganzen Folge prüfen, ändern und ausgeben.
 
+Mit Notizen steht der erste Rohschnitt nach Sekunden. Nebenbei sucht der Autopilot in den ganzen Aufnahmen nach
+weiteren Szenen (:mod:`cs2clipper.core.scenes`, Minuten, einmal je Aufnahme). Hat man bis dahin nichts geändert, baut er
+sie gleich ein, sonst liegen sie unter „Nicht verwendet“.
+
 Oben die Vorschau, unten die Zeitleiste, rechts die ausgewählte Szene, die weggelassenen Clips und die Vorgaben
 für den Autopiloten. Die Vorschau ist ein kleines, echtes Video aus demselben Weg wie die Ausgabe
 (:mod:`cs2clipper.core.episode_render`). Nach jeder Änderung wird nur die betroffene Szene neu gerechnet.
@@ -18,25 +22,28 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QRectF, QSignalBlocker, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout,
-    QHeaderView, QLabel, QLineEdit, QListWidget, QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy,
-    QSplitter, QTableWidget, QTabWidget, QVBoxLayout, QWidget,
+    QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy,
+    QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 from shiboken6 import isValid
 
-from cs2clipper.core import cutting, episode, episode_render, episode_vegas, state, subtitles, tiktok, zoom
-from cs2clipper.core.episode import CARD, CLIP, Episode, Material, Settings, Shot, Text
+from cs2clipper.core import (
+    autopilot_signals, cutting, episode, episode_render, episode_vegas, scenes, state, subtitles, tiktok, whisper, zoom,
+)
+from cs2clipper.core.episode import CARD, CLIP, Episode, Material, Reason, Settings, Shot, Text
 from cs2clipper.core.errors import CANCELLED
 from cs2clipper.core.fsutil import discard
 from cs2clipper.core.notes import fmt
 from cs2clipper.core.tools import require_tool
 
 from . import backend, folders
-from .film_strip import FilmStrip
+from .film_strip import SURE_COLORS, SURE_MARKS, FilmStrip
+from . import tiktok_editor
 from .tiktok_editor import FuncWorker, load_job_words, load_settings
 from .worker import start_in_thread
 
@@ -61,8 +68,9 @@ def _spin(lo: float, hi: float, val: float = 0.0, suffix: str = " s", step: floa
 # --------------------------------------------------------------------------- gespeicherter Stand
 
 
-def load_saved(refs: set[str]) -> tuple[str, Episode] | None:
-    """Zuletzt bearbeitete Folge, die zu den geladenen Clips passt (mindestens die Hälfte gibt es noch)."""
+def load_saved(refs: set[str], videos: set[str]) -> tuple[str, Episode] | None:
+    """Zuletzt bearbeitete Folge, die zu den geladenen Clips passt (mindestens die Hälfte gibt es noch). Stand noch
+    nichts davon in den Notizen, zählen die Aufnahmen."""
     try:
         files = sorted(state.state_dir().glob(SAVE_PREFIX + "*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
     except OSError:
@@ -72,7 +80,9 @@ def load_saved(refs: set[str]) -> tuple[str, Episode] | None:
             ep = Episode.from_json(state.read_json(p.name))
         except ValueError:
             continue
-        have = ep.refs()
+        have = {r for r in ep.refs() if not r.startswith(episode.FOUND_REF)}
+        if not have:
+            have, refs = {s.source for s in ep.shots + [s for u in ep.unused for s in u.shots] if s.kind == CLIP}, videos
         if have and len(have & refs) * 2 >= len(have):
             return p.name, ep
     return None
@@ -110,6 +120,45 @@ def analyse(jobs: list, ffmpeg, progress=lambda *_a: None, cancel: threading.Eve
 
     with ThreadPoolExecutor(max_workers=3, thread_name_prefix="autopilot") as pool:
         return list(pool.map(one, jobs))
+
+
+def search(recordings: list, areas: list, ffmpeg, progress=lambda *_a: None, cancel: threading.Event | None = None
+           ) -> tuple[dict[Path, autopilot_signals.Analysis], list[str]]:
+    """Ganze Aufnahmen auswerten oder die gemerkte Auswertung holen. Dazu Meldungen zu Aufnahmen, bei denen es
+    nicht ging. Bei Abbruch kommt zurück, was bis dahin fertig ist."""
+    hud = [next((a for a in areas if a.key == k), None) or next(a for a in zoom.DEFAULT_AREAS if a.key == k)
+           for k in ("killfeed", "chat")]
+    out, errors, todo = {}, [], []
+    for rec in recordings:
+        try:
+            name = scenes.cache_name(rec.video, *hud)
+        except OSError:
+            errors.append(f"{rec.video.name} nicht gefunden")
+            continue
+        old = scenes.load(name)
+        if old is not None:
+            out[rec.video] = old
+        else:
+            todo.append((rec, name))
+    total = sum(rec.info.duration for rec, _n in todo) or 1.0
+    done, t0 = 0.0, time.monotonic()
+    for i, (rec, name) in enumerate(todo):
+        def step(frac: float, _text: str, rec=rec, i=i) -> None:
+            f = (done + frac * rec.info.duration) / total
+            left = (time.monotonic() - t0) / f * (1 - f) if f > 0.02 else None
+            progress(f, f"Sucht Szenen: Aufnahme {i + 1} von {len(todo)}"
+                     + (f", noch {backend.fmt_eta(left)}" if left is not None else ""))
+        try:
+            got = autopilot_signals.analyse(ffmpeg, rec.video, rec.info.duration, rec.info.audio_streams, *hud, step, cancel)
+        except autopilot_signals.Cancelled:
+            break
+        except autopilot_signals.AnalysisError as e:
+            errors.append(f"{rec.video.name}: {e}")
+        else:
+            scenes.save(name, got)
+            out[rec.video] = got
+        done += rec.info.duration
+    return out, errors
 
 
 def source_format(jobs: list, ffprobe) -> tuple[int, int, str]:
@@ -182,16 +231,20 @@ class AutopilotWindow(QDialog):
     # Worker melden sich aus ihrem Thread. Eine Lambda-Funktion liefe auch dort, erst diese Signale wechseln
     # in den Thread der Oberfläche.
     taskDone = Signal(object)
-    taskProgress = Signal(float, str)
+    taskProgress = Signal(str, float, str)      # Aufgabe, Anteil, Text
     previewNote = Signal(str)
 
-    def __init__(self, jobs: list, opts, base: Path, parent=None):
-        """``jobs``: (CutJob, MediaInfo) aus :func:`backend.episode_jobs`. ``base``: Ordner für die Ausgabe."""
+    def __init__(self, jobs: list, recordings: list, opts, base: Path, parent=None):
+        """``jobs``: (CutJob, MediaInfo) und ``recordings`` aus :func:`backend.episode_jobs`. ``base``: Ordner für
+        die Ausgabe."""
         super().__init__(parent)
         self.setWindowTitle("Autopilot: Rohschnitt der Folge")
         self.setWindowFlag(Qt.WindowMaximizeButtonHint, True)
         self.resize(1500, 900)
-        self.jobs, self.opts, self.base = jobs, opts, Path(base)
+        self.jobs, self.recordings, self.opts, self.base = jobs, recordings, opts, Path(base)
+        self.analyses: dict[Path, autopilot_signals.Analysis] = {}      # Aufnahme -> Auswertung
+        self._searched = False                  # Suche lief schon, Fehler nicht dauernd wiederholen
+        self._proposal: dict | None = None      # letzter Vorschlag, solange nichts daran geändert ist
         self.areas = opts.zooms.areas if opts.zooms is not None else [replace(a) for a in zoom.DEFAULT_AREAS]
         self.ffmpeg = require_tool("ffmpeg")
         self.settings = Settings.from_json(state.get_setting(SETTINGS_KEY))
@@ -204,6 +257,9 @@ class AutopilotWindow(QDialog):
         self._last_edit = ("", 0.0)
         self._loading = False
         self._closed = False
+        self._errors: list[str] = []            # Aufnahmen, die sich nicht auswerten ließen
+        self._search_waits = False              # Suche fertig, aber der erste Plan rechnet noch
+        self._wanted: list[str] = [episode.clip_ref(j) for j, _i in jobs]
         self._workers: dict[str, tuple[FuncWorker, object]] = {}    # Aufgabe -> (Worker, Thread)
         self._generation = 0
         self._preview_file: Path | None = None
@@ -231,14 +287,15 @@ class AutopilotWindow(QDialog):
                         ("Right", lambda: self.seek(self.strip.position + 1))):
             QShortcut(QKeySequence(key), self, activated=fn)
 
-        saved = load_saved({episode.clip_ref(j) for j, _i in jobs})
+        saved = load_saved({episode.clip_ref(j) for j, _i in jobs}, {str(r.video) for r in recordings})
         if saved is not None:
             self.save_name, self.ep = saved
             self._changed(select=self.ep.shots[0].uid if self.ep.shots else "", save=False)
             self.status.setText("Dein letzter Stand ist wieder da. „Neu planen“ im Reiter „Vorgaben“ fängt von vorn an.")
             fresh = [x for x in jobs if episode.clip_ref(x[0]) not in self.ep.refs()]
             if fresh:
-                self._analyse(fresh, self._add_new)
+                self._analyse(fresh, lambda _size: self._add_new())
+            self.search()
         else:
             self.replan()
 
@@ -308,6 +365,7 @@ class AutopilotWindow(QDialog):
         self.status.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.bar = QProgressBar()
         self.bar.setRange(0, 1000)
+        self.bar.setMinimumWidth(380)
         self.bar.setVisible(False)
         self.cancel_btn = QPushButton("Abbrechen")
         self.cancel_btn.setVisible(False)
@@ -346,8 +404,12 @@ class AutopilotWindow(QDialog):
         w = QWidget()
         self.title_lbl = QLabel()
         self.title_lbl.setWordWrap(True)
-        self.why_lbl = QLabel()
-        self.why_lbl.setWordWrap(True)
+        self.why_list = QListWidget()
+        self.why_list.setWordWrap(True)
+        self.why_list.setMaximumHeight(150)
+        self.why_list.setToolTip("Was der Autopilot hier gemacht hat und wie sicher er sich ist: ✓ sicher, ~ wahrscheinlich, ? geraten.\n"
+                                 "Haken wegnehmen macht es rückgängig, Haken setzen übernimmt es.")
+        self.why_list.itemChanged.connect(self._why_clicked)
         self.start_spin = _spin(0, 1e6)
         self.end_spin = _spin(0, 1e6)
         self.start_spin.valueChanged.connect(lambda v: self._edit_shot(lambda s: setattr(s, "start", min(v, s.end - episode.MIN_SHOT * s.speed)), "start"))
@@ -389,7 +451,17 @@ class AutopilotWindow(QDialog):
 
         self.text_table = _table(["Text", "Ab", "Dauer", "Position", "Farbe", "Schräg"], [66, 66, 92, 92, 60])
         self.zoom_table = _table(["Zoom auf", "Ab", "Dauer"], [80, 80])
-        self.zoom_table.setMaximumHeight(150)
+        self.subs_table = QTableWidget(0, 2)
+        self.subs_table.setHorizontalHeaderLabels(["Ab", "Untertitel"])
+        self.subs_table.verticalHeader().setVisible(False)
+        self.subs_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self.subs_table.setToolTip("Doppelklick ändert den Text. Leer lassen löscht die Einblendung.")
+        self.subs_table.itemChanged.connect(self._subtitle_typed)
+        self.speech_btn = QPushButton("Sprache erkennen")
+        self.speech_btn.setToolTip("Untertitel für die ausgewählte Szene, läuft nur auf deinem PC. Bitte gegenlesen.")
+        self.speech_btn.clicked.connect(lambda: self.recognise([self.current()]))
+        self.speech_all_btn = QPushButton("Für alle Szenen ohne Untertitel")
+        self.speech_all_btn.clicked.connect(lambda: self.recognise(list(self.ep.shots)))
         self.text_add = QPushButton("+ Text an der roten Linie")
         self.text_add.clicked.connect(self.add_text)
         self.text_del = QPushButton("Text löschen")
@@ -401,15 +473,23 @@ class AutopilotWindow(QDialog):
 
         v = QVBoxLayout(w)
         v.addWidget(self.title_lbl)
-        v.addWidget(self.why_lbl)
+        v.addWidget(self.why_list)
         v.addLayout(form)
-        for table, a, b in ((self.text_table, self.text_add, self.text_del), (self.zoom_table, self.zoom_add, self.zoom_del)):
-            v.addWidget(table, 1)
+        self.extras = QTabWidget()
+        for name, table, a, b in (("Texte", self.text_table, self.text_add, self.text_del),
+                                  ("Zooms", self.zoom_table, self.zoom_add, self.zoom_del),
+                                  ("Untertitel", self.subs_table, self.speech_btn, self.speech_all_btn)):
+            page = QWidget()
+            pv = QVBoxLayout(page)
+            pv.setContentsMargins(0, 4, 0, 0)
+            pv.addWidget(table, 1)
             r = QHBoxLayout()
             r.addWidget(a)
             r.addWidget(b)
             r.addStretch(1)
-            v.addLayout(r)
+            pv.addLayout(r)
+            self.extras.addTab(page, name)
+        v.addWidget(self.extras, 1)
         return w
 
     def _build_unused_tab(self) -> QWidget:
@@ -435,15 +515,20 @@ class AutopilotWindow(QDialog):
         self.set_ending, end_row = self._file_row(s.ending, "Leer = schwarze Karte")
         self.set_end_text = QLineEdit(s.end_text)
         self.set_card_text = QLineEdit(s.card_text)
+        self.set_found = QComboBox()
+        self.set_found.setToolTip("Der Autopilot liest den Killfeed (eigene Kills und Tode) und achtet darauf, wo es laut wird.\n"
+                                  "Das dauert je Stunde Aufnahme etwa 10 Minuten, aber nur beim ersten Mal, und läuft nur auf deinem PC.")
         self.set_minutes = _spin(0, 600, s.minutes, suffix=" min", step=1, decimals=0)
         self.set_minutes.setSpecialValueText("alle Clips verwenden")
         self.set_tempo, self.set_order = QComboBox(), QComboBox()
-        for box, items, cur in ((self.set_tempo, episode.TEMPO, s.tempo), (self.set_order, episode.ORDER, s.order)):
+        for box, items, cur in ((self.set_tempo, episode.TEMPO, s.tempo), (self.set_order, episode.ORDER, s.order),
+                                (self.set_found, episode.FOUND, s.found)):
             for k, t in items.items():
                 box.addItem(t, k)
             box.setCurrentIndex(box.findData(cur))
         self.set_checks = {}
         f = QFormLayout()
+        f.addRow("Szenen ohne Notiz suchen:", self.set_found)
         f.addRow("Ziellänge:", self.set_minutes)
         f.addRow("Schnitttempo:", self.set_tempo)
         f.addRow("Reihenfolge:", self.set_order)
@@ -456,7 +541,9 @@ class AutopilotWindow(QDialog):
                           ("cards", "Zwischenkarte beim Wechsel der Aufnahme (höchstens alle 90 s)"),
                           ("texts", "Texte vorschlagen (Anführungszeichen und „Kobe“ in der Notiz)"),
                           ("maybe", "„Vielleicht“-Clips von Anfang an verwenden"),
-                          ("level", "Lautstärke der Clips angleichen")):
+                          ("auto_zooms", "Zoom auf den Killfeed nach eigenen Kills vorschlagen"),
+                          ("level", "Lautstärke der Clips angleichen"),
+                          ("guesses", "Auch Geratenes gleich anwenden (sonst nur anbieten)")):
             c = QCheckBox(text)
             c.setChecked(getattr(s, key))
             self.set_checks[key] = c
@@ -494,7 +581,7 @@ class AutopilotWindow(QDialog):
         def guarded(_progress, cancel):
             try:
                 # nicht über das Signal des Workers: aus den Helfer-Threads käme es erst nach dem Ergebnis an
-                return func(self.taskProgress.emit, cancel)
+                return func(lambda f, text: self.taskProgress.emit(task, f, text), cancel)
             finally:
                 if self._closed:        # der Arbeitsordner wartet nur noch auf diesen Thread
                     renderer.close()
@@ -502,33 +589,38 @@ class AutopilotWindow(QDialog):
         worker.done.connect(lambda res, err: self.taskDone.emit((task, worker, on_done, res, err)))
         if label:
             self.bar.setValue(0)
-            self.bar.setVisible(True)
-            self.cancel_btn.setVisible(True)
             self.status.setText(label)
         self._workers[task] = (worker, start_in_thread(worker, self))
+        self.bar.setVisible(self._shown() is not None)
+        self.cancel_btn.setVisible(self._shown() is not None)
         self._buttons()
 
     def _done(self, result: tuple) -> None:
         task, worker, on_done, res, err = result
         if self._workers.get(task, (None,))[0] is worker:
             del self._workers[task]
-        if not {"analyse", "ausgabe"} & set(self._workers):
+        if self._shown() is None:
             self.bar.setVisible(False)
             self.cancel_btn.setVisible(False)
         if not self._closed:
             on_done(res, err)
             self._buttons()
 
-    def _progress(self, frac: float, text: str) -> None:
-        if not {"analyse", "ausgabe"} & set(self._workers):
-            return
-        self.bar.setValue(int(frac * 1000))
-        self.status.setText(text)
+    def _shown(self) -> str | None:
+        """Aufgabe, zu der Balken, Text und „Abbrechen“ gehören."""
+        return next((x for x in ("ausgabe", "analyse", "sprache", "suche") if x in self._workers), None)
+
+    def _progress(self, task: str, frac: float, text: str) -> None:
+        if task == self._shown():
+            self.bar.setValue(int(frac * 1000))
+            # die Suche läuft nebenher, ihr Stand soll andere Meldungen nicht verdrängen
+            self.bar.setFormat(text if task == "suche" else "%p %")
+            if task != "suche":
+                self.status.setText(text)
 
     def cancel(self) -> None:
-        for task in ("analyse", "ausgabe"):
-            if task in self._workers:
-                self._workers[task][0].cancel_event.set()
+        if (task := self._shown()) is not None:
+            self._workers[task][0].cancel_event.set()
 
     @property
     def busy(self) -> bool:
@@ -543,23 +635,26 @@ class AutopilotWindow(QDialog):
         return Settings(title=self.set_title.text().strip(), logo=self.set_logo.text().strip(),
                         ending=self.set_ending.text().strip(), end_text=self.set_end_text.text().strip(),
                         card_text=self.set_card_text.text().strip(), minutes=self.set_minutes.value(),
-                        tempo=self.set_tempo.currentData(), order=self.set_order.currentData(),
+                        tempo=self.set_tempo.currentData(), order=self.set_order.currentData(), found=self.set_found.currentData(),
                         **{k: c.isChecked() for k, c in self.set_checks.items()})
 
-    def _analyse(self, jobs: list, then) -> None:
+    def _analyse(self, jobs: list, then, every: list | None = None) -> None:
         def work(progress, cancel):
             found = analyse(jobs, self.ffmpeg, progress, cancel)
             if cancel.is_set():
                 raise RuntimeError(CANCELLED)
-            return found, source_format(jobs, self.renderer.ffprobe)
+            return found, source_format(every or self.jobs + jobs, self.renderer.ffprobe)
 
         def done(res, err: str) -> None:
             if err:
                 self.status.setText("Planen abgebrochen." if err == CANCELLED else f"Planen fehlgeschlagen: {err}")
+                self._search_waits = False
                 self.screen_.set_note("" if self.ep.shots else "Noch kein Rohschnitt. „Neu planen“ im Reiter „Vorgaben“.")
                 return
             self.material.update({episode.clip_ref(m.job): m for m in res[0]})
             then(res[1])
+            if self._search_waits:
+                self._use_found()
         self._run("analyse", work, done, "Autopilot hört sich die Clips an …")
 
     def replan(self) -> None:
@@ -567,30 +662,119 @@ class AutopilotWindow(QDialog):
             return
         self.settings = self.current_settings()
         state.set_setting(SETTINGS_KEY, asdict(self.settings))
-        todo = [x for x in self.jobs if episode.clip_ref(x[0]) not in self.material]
-        if todo:
-            self._analyse(self.jobs, self._plan)
-        else:
-            self._plan((self.ep.width, self.ep.height, self.ep.fps))
+        self._searched = False
+        self._propose(self._plan)
+        self.search()
 
-    def _plan(self, size) -> None:
+    def _found_jobs(self) -> list:
+        """(CutJob, MediaInfo) der Szenen, die der Autopilot in den Aufnahmen gefunden hat."""
+        if self.settings.found == "aus":
+            return []
+        out = []
+        for rec in self.recordings:
+            if rec.video in self.analyses:
+                out += [(episode.found_job(s, rec.video, rec.info.duration, rec.group), rec.info)
+                        for s in scenes.find(self.analyses[rec.video], rec.group)]
+        return out
+
+    def _propose(self, then) -> None:
+        """Fehlendes Material anhören, dann ``then(Bildformat)``."""
+        jobs = self.jobs + self._found_jobs()
+        self._wanted = list(dict.fromkeys(episode.clip_ref(j) for j, _i in jobs))
+        todo = [x for x in jobs if episode.clip_ref(x[0]) not in self.material]
+        if todo:
+            # das Bildformat richtet sich nach allen Aufnahmen, nicht nur nach den neuen
+            self._analyse(todo, then, jobs)
+        elif jobs:
+            then((self.ep.width, self.ep.height, self.ep.fps))
+
+    def _ready(self) -> list[Material]:
+        """Material für den Plan, mit den Ereignissen aus der Auswertung rundherum."""
+        out = []
+        for m in (self.material[k] for k in self._wanted if k in self.material):
+            a = self.analyses.get(m.job.source)
+            lo, hi = m.job.start - scenes.IN_GAME, m.job.start + m.job.duration + scenes.IN_GAME
+            out.append(replace(m, events=[e for e in a.events if lo <= e.time <= hi] if a else [], areas=self.areas))
+        return out
+
+    def _plan(self, size, undo: bool = True) -> None:
         before = self.ep.to_json()
-        order = [self.material[k] for k in dict.fromkeys(episode.clip_ref(j) for j, _i in self.jobs)]
-        self.ep = episode.plan(order, self.settings, size)
-        if before["shots"]:
+        self.ep = episode.plan(self._ready(), self.settings, size)
+        if before["shots"] and undo:
             self._push_undo(before)
+        self._proposal = self.ep.to_json()
         self._changed(select=self.ep.shots[0].uid if self.ep.shots else "")
         self.fit()
-        n = len({s.ref for s in self.ep.shots if s.ref})
-        self.status.setText(f"Vorschlag: {n} Clips, {clock(self.ep.length)} min, {len(self.ep.unused)} weggelassen. "
-                            "Alles lässt sich ändern, gespeichert oder gerendert wird erst auf Knopfdruck.")
+        self.status.setText(self._summary() + " Alles lässt sich ändern, gespeichert oder gerendert wird erst auf Knopfdruck.")
 
-    def _add_new(self, _size) -> None:
-        n = episode.new_material(self.ep, list(self.material.values()), self.settings)
-        if n:
+    def _summary(self) -> str:
+        n = len({s.ref for s in self.ep.shots if s.ref and not s.found})
+        found = len({s.ref for s in self.ep.shots if s.found})
+        return (f"Vorschlag: {n} Clips aus den Notizen" + (f", {found} selbst gefundene Szenen" if found else "")
+                + f", {clock(self.ep.length)} min, {len(self.ep.unused)} weggelassen.")
+
+    def _add_new(self, text: str = "Dein letzter Stand ist wieder da.") -> None:
+        """Neues Material nur anbieten, den bearbeiteten Schnitt nicht anfassen."""
+        old = {id(u) for u in self.ep.unused}
+        if episode.new_material(self.ep, self._ready(), self.settings):
             self._changed()
-        self.status.setText("Dein letzter Stand ist wieder da."
-                            + (f" Neu in den Notizen: {n}, zu finden im Reiter „Nicht verwendet“." if n else ""))
+        new = [u for u in self.ep.unused if id(u) not in old]
+        found = sum(u.shots[0].found for u in new)
+        parts = [f"Neu in den Notizen: {len(new) - found}"] if len(new) > found else []
+        parts += [f"Ohne Notiz gefunden: {found}"] if found else []
+        self.status.setText(text + (f" {', '.join(parts)}, zu finden im Reiter „Nicht verwendet“." if parts else ""))
+
+    # ================================================================= Szenen suchen
+    def search(self) -> None:
+        """Aufnahmen auswerten, die noch fehlen. Läuft neben dem Bearbeiten her."""
+        todo = [r for r in self.recordings if r.video not in self.analyses]
+        if self.settings.found == "aus" or not todo or self._searched or "suche" in self._workers:
+            if not self.ep.shots and "analyse" not in self._workers and "suche" not in self._workers:
+                self._nothing()
+            return
+        self._searched = True
+        if not self.jobs and not self.ep.shots:
+            self.screen_.set_note("Keine Clips in den Notizen. Der Autopilot sucht selbst nach Szenen …")
+        self._run("suche", lambda progress, cancel: search(todo, self.areas, self.ffmpeg, progress, cancel),
+                  self._search_done)
+        if self._shown() == "suche":
+            self.bar.setValue(0)
+            self.bar.setFormat("Sucht weitere Szenen …")
+
+    def _search_done(self, res, err: str) -> None:
+        got, errors = res if res is not None else ({}, [err])
+        self._errors = errors
+        self.analyses.update(got)
+        if got and "analyse" in self._workers:
+            self._search_waits = True           # erst fertig planen, dann einbauen
+        else:
+            self._use_found()
+
+    def _use_found(self) -> None:
+        self._search_waits = False
+        if not self.analyses or self.settings.found == "aus":
+            self._nothing()
+            return
+        note = f" Nicht ausgewertet: {'; '.join(self._errors)}" if self._errors else ""
+
+        def arrived(size) -> None:
+            if not self.ep.shots or self.ep.to_json() == self._proposal:
+                self._plan(size, undo=False)
+                self.status.setText(self._summary() + (note or " Violett ist selbst gefunden."))
+            else:
+                self._add_new("Die Suche ist fertig, dein Schnitt bleibt, wie er ist." + note)
+        if not self._found_jobs() and (not self.jobs or not any(m.events for m in self._ready())):
+            self._nothing()
+        else:
+            self._propose(arrived)
+
+    def _nothing(self) -> None:
+        """Nichts Neues. Ohne Folge steht im Bild, woran es liegt."""
+        text = "; ".join(self._errors)
+        if text:
+            self.status.setText(f"Nicht ausgewertet: {text}")
+        if not self.ep.shots:
+            self.screen_.set_note("Noch kein Rohschnitt: keine Clips in den Notizen und keine Szenen gefunden.")
 
     # ================================================================= Bearbeiten
     def _push_undo(self, before: dict) -> None:
@@ -768,7 +952,102 @@ class AutopilotWindow(QDialog):
             row = 0
         s = self.current()
         if s is not None and 0 <= row < len(getattr(s, what)):
-            self._edit_shot(lambda s: getattr(s, what).pop(row), "")
+            nr = next((i for i, r in enumerate(s.why) if r.tag and r.tag == getattr(s, what)[row].tag), -1)
+            if nr >= 0:         # Vorschlag des Autopiloten: nur abwählen, dann lässt er sich zurückholen
+                self.edit(lambda ep: ep.toggle(s.uid, nr))
+            else:
+                self._edit_shot(lambda s: getattr(s, what).pop(row), "")
+
+    # ---- Gründe
+    def _fill_why(self, s: Shot | None) -> None:
+        with QSignalBlocker(self.why_list):
+            self.why_list.clear()
+            for r in s.why if s is not None else []:
+                it = QListWidgetItem(f"{SURE_MARKS[r.sure]} {r.text} ({r.sure})" if r.sure else r.text)
+                it.setFlags(Qt.ItemIsEnabled | (Qt.ItemIsUserCheckable if r.what else Qt.NoItemFlags))
+                if r.what:
+                    it.setCheckState(Qt.Checked if s.active(r) else Qt.Unchecked)
+                if r.sure:
+                    it.setData(Qt.DecorationRole, SURE_COLORS[r.sure])
+                self.why_list.addItem(it)
+        self.why_list.setVisible(self.why_list.count() > 0)
+
+    def _why_clicked(self, it: QListWidgetItem) -> None:
+        s, nr = self.current(), self.why_list.row(it)
+        if s is not None:       # erst danach: die Liste wird dabei neu gefüllt, Qt braucht den Eintrag hier noch
+            QTimer.singleShot(0, lambda: self.toggle_reason(s.uid, nr))
+
+    def toggle_reason(self, uid: str, nr: int) -> None:
+        if not self._closed and not self.edit(lambda ep: ep.toggle(uid, nr)):
+            self.status.setText("Das lässt sich hier nicht mehr umschalten, die Szene ist inzwischen anders geschnitten.")
+            self._fill_why(self.current())
+
+    # ---- Untertitel
+    def _cues(self, s: Shot | None) -> list[subtitles.Cue]:
+        return tiktok.cues_for(s.words, self.style_, tiktok.QUER) if s is not None and s.words else []
+
+    def _fill_subtitles(self, s: Shot | None) -> None:
+        cues = self._cues(s)
+        with QSignalBlocker(self.subs_table):
+            self.subs_table.setRowCount(len(cues))
+            for row, c in enumerate(cues):
+                it = QTableWidgetItem(fmt(int(c.start)))
+                it.setFlags(Qt.ItemIsEnabled)
+                self.subs_table.setItem(row, 0, it)
+                self.subs_table.setItem(row, 1, QTableWidgetItem(c.text))
+
+    def _subtitle_typed(self, it: QTableWidgetItem) -> None:
+        s = self.current()
+        cues = self._cues(s)
+        if it.column() != 1 or it.row() >= len(cues):
+            return
+        text = it.text().strip()
+        if text:
+            cues[it.row()] = subtitles.retext_cue(cues[it.row()], text)
+        else:
+            del cues[it.row()]
+        # nicht hier neu füllen: die Tabelle ist noch beim Beenden der Eingabe
+        self._edit_shot(lambda s: setattr(s, "words", subtitles.words_from_cues(cues)), "", True)
+        QTimer.singleShot(0, lambda: self._fill_subtitles(self.current()))
+
+    def recognise(self, shots: list) -> None:
+        """Sprache in Szenen ohne Untertitel erkennen. Nichts wird überschrieben."""
+        todo = [(s.uid, s.source, s.start, s.end) for s in shots if _speakable(s)]
+        if not todo or "sprache" in self._workers:
+            self.status.setText("Hier ist nichts zu erkennen: Die Szenen haben schon Untertitel oder sind Karten.")
+            return
+        model, lang = tiktok_editor.speech_model(), tiktok_editor.speech_language()
+        if not tiktok_editor.confirm_download(self, model):
+            return
+
+        def work(progress, cancel):
+            out = {}
+            for i, (uid, source, a, b) in enumerate(todo):
+                streams = self.renderer.props(source).audio_streams
+                if streams:
+                    got = whisper.transcribe(source, start=a, duration=b - a, language=lang, key=model, audio_streams=streams,
+                                             progress=lambda f, text, i=i: progress((i + f) / len(todo),
+                                                                                   f"Szene {i + 1} von {len(todo)}: {text}"),
+                                             cancel=cancel)
+                    out[uid] = subtitles.shift(got, a)
+            return out
+
+        def done(res, err: str) -> None:
+            if err:
+                self.status.setText("Spracherkennung abgebrochen." if err == CANCELLED else f"Spracherkennung fehlgeschlagen: {err}")
+                return
+
+            def put(ep: Episode) -> None:
+                for uid, words in res.items():
+                    if words and (i := ep.index(uid)) >= 0 and not ep.shots[i].words:
+                        s = ep.shots[i]
+                        s.words = words
+                        s.why = [r for r in s.why if r.what != episode.SUBS]
+                        s.why.append(Reason("Untertitel automatisch erkannt, bitte gegenlesen", episode.LIKELY, episode.SUBS))
+            self.edit(put)
+            n = sum(bool(w) for w in res.values())
+            self.status.setText(f"In {n} von {len(todo)} Szenen Sprache erkannt. Bitte im Reiter „Untertitel“ gegenlesen.")
+        self._run("sprache", work, done, "Sprache wird erkannt …")
 
     def _fill_form(self) -> None:
         s = self.current()
@@ -779,17 +1058,18 @@ class AutopilotWindow(QDialog):
                 w.setEnabled(s is not None)
             self.text_table.setRowCount(0)
             self.zoom_table.setRowCount(0)
+            self._fill_why(s)
+            self._fill_subtitles(s)
+            for i, (name, n) in enumerate((("Texte", len(s.texts) if s else 0), ("Zooms", len(s.zooms) if s else 0),
+                                           ("Untertitel", self.subs_table.rowCount()))):
+                self.extras.setTabText(i, f"{name} ({n})" if n else name)
             if s is None:
                 self.title_lbl.setText("Eine Szene auf der Zeitleiste anklicken, um sie zu ändern.")
-                self.why_lbl.setText("")
                 self.range_lbl.setText("")
                 return
             name = Path(s.source).name if s.source else ("Textkarte" if s.texts else "Schwarz")
             self.title_lbl.setTextFormat(Qt.PlainText)
             self.title_lbl.setText(f"{s.label}\n{name}")
-            why = "\n".join(f"• {x}" for x in s.why)
-            self.why_lbl.setTextFormat(Qt.PlainText)
-            self.why_lbl.setText(f"Warum so:\n{why}" if why else "")
             clip = s.kind != CARD
             for w in (self.start_spin, self.start_lbl, self.zoom_table, self.zoom_add, self.zoom_del, self.speed_box,
                       self.gain_spin):
@@ -896,7 +1176,10 @@ class AutopilotWindow(QDialog):
         have = bool(self.ep.shots)
         self.undo_btn.setEnabled(bool(self.undo_stack))
         self.redo_btn.setEnabled(bool(self.redo_stack))
-        self.plan_btn.setEnabled(not planning and bool(self.jobs))
+        self.plan_btn.setEnabled(not planning)
+        speech = have and "sprache" not in self._workers
+        self.speech_all_btn.setEnabled(speech)
+        self.speech_btn.setEnabled(speech and _speakable(self.current()))
         for b in (self.render_btn, self.vegas_btn):
             b.setEnabled(have and not planning and not output)
         for b in (self.play_btn, self.split_btn, self.fit_btn, self.card_btn):
@@ -1134,6 +1417,10 @@ class AutopilotWindow(QDialog):
             worker.cancel_event.set()
         if not self._workers:
             self.renderer.close()
+
+
+def _speakable(s: Shot | None) -> bool:
+    return s is not None and s.kind == CLIP and s.speed == 1 and not s.words
 
 
 def _fit_card(s: Shot) -> None:

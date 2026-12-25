@@ -17,6 +17,9 @@ HEIGHT = RULER + BLOCK + 2 * (LANE + GAP) + 6
 EDGE = 7
 MIN_SCALE, MAX_SCALE = 0.5, 200.0
 COL_CLIP, COL_OPENER, COL_CARD, COL_FAST = QColor(52, 98, 150), QColor(176, 96, 24), QColor(62, 62, 70), QColor(40, 120, 100)
+COL_FOUND = QColor(140, 58, 108)
+SURE_COLORS = {ep_core.SURE: QColor(110, 205, 120), ep_core.LIKELY: QColor(240, 200, 70), ep_core.GUESS: QColor(245, 125, 70)}
+SURE_MARKS = {ep_core.SURE: "✓", ep_core.LIKELY: "~", ep_core.GUESS: "?"}
 COL_TEXT, COL_ZOOM, COL_SUB = QColor(214, 168, 40), QColor(170, 80, 205), QColor(110, 130, 150)
 COL_SELECTED, COL_HEAD = QColor(255, 210, 60), QColor(235, 50, 50)
 
@@ -26,7 +29,7 @@ def color_of(s: ep_core.Shot) -> QColor:
         return COL_CARD
     if s.speed != 1:
         return COL_FAST
-    return COL_OPENER if s.role == ep_core.OPENER else COL_CLIP
+    return COL_OPENER if s.role == ep_core.OPENER else COL_FOUND if s.found else COL_CLIP
 
 
 class FilmStrip(QWidget):
@@ -49,7 +52,9 @@ class FilmStrip(QWidget):
         self._trim: tuple[float, float] | None = None
         self.setMinimumHeight(HEIGHT)
         self.setMouseTracking(True)
-        self.setToolTip("Klicken: Szene auswählen. Ziehen: verschieben. Am Rand ziehen: kürzen oder verlängern.\n"
+        self.setToolTip("Blau: aus den Notizen. Violett: vom Autopiloten gefunden. Orange: Einstieg. Grün: Schnellvorlauf.\n"
+                        "Zeichen unten rechts: ✓ sicher, ~ wahrscheinlich, ? geraten.\n"
+                        "Klicken: Szene auswählen. Ziehen: verschieben. Am Rand ziehen: kürzen oder verlängern.\n"
                         "Strg + Mausrad: Zeitleiste vergrößern.")
 
     # ---- Daten
@@ -210,7 +215,14 @@ class FilmStrip(QWidget):
             tags = [f"{s.length:.1f} s".replace(".", ",")]
             tags += [f"{s.speed:g}×"] if s.speed != 1 else []
             tags += ["s/w"] if s.gray else []
-            p.drawText(QPointF(r.left() + 5, r.bottom() - 5), fm.elidedText("  ".join(tags), Qt.ElideRight, int(r.width() - 10)))
+            p.drawText(QPointF(r.left() + 5, r.bottom() - 5), fm.elidedText("  ".join(tags), Qt.ElideRight, int(r.width() - 26)))
+        if s.kind == ep_core.CLIP and s.sure and r.width() > 12:
+            box = QRectF(r.right() - 17, r.bottom() - 17, 15, 15)
+            p.setPen(Qt.NoPen)
+            p.setBrush(SURE_COLORS[s.sure])
+            p.drawRoundedRect(box, 4, 4)
+            p.setPen(Qt.black)
+            p.drawText(box, Qt.AlignCenter, SURE_MARKS[s.sure])
         p.restore()
         if s.uid == self.current:
             p.setPen(QPen(COL_SELECTED, 3))

@@ -1545,7 +1545,8 @@ class MainWindow(QMainWindow):
         row.addWidget(self.cut_open_btn)
         row.addWidget(self.vegas_orig_btn)
         self.autopilot_btn = QPushButton("Autopilot: ganze Folge …")
-        self.autopilot_btn.setToolTip("Baut aus allen Clips einen Rohschnitt mit Einstieg, Zooms, Texten, Karten und Ende.\n"
+        self.autopilot_btn.setToolTip("Baut aus den Clips und aus Szenen, die er selbst in den Aufnahmen findet, einen Rohschnitt mit\n"
+                                      "Einstieg, Zooms, Texten, Karten und Ende. Geht auch ganz ohne Notizen.\n"
                                       "Du siehst und änderst alles auf einer Zeitleiste, bevor gerendert wird.")
         self.autopilot_btn.clicked.connect(self.open_autopilot)
         row.addWidget(self.autopilot_btn)
@@ -2539,14 +2540,14 @@ class MainWindow(QMainWindow):
                 return None
             old.deleteLater()
         opts = self.cut_options()
-        jobs, skipped = backend.episode_jobs(self.assignments, opts)
-        if not jobs:
-            self.statusBar().showMessage("Noch keine Clips für eine Folge: erst Videos und Notizen einlesen. "
+        jobs, recordings, skipped = backend.episode_jobs(self.assignments, opts)
+        if not jobs and not recordings:
+            self.statusBar().showMessage("Noch nichts für eine Folge da: erst in Tab 1 Videos hinzufügen. "
                                          + "; ".join(skipped[:3]))
             return None
-        base = (opts.output_root or jobs[0][0].source.parent) / "folge"
+        base = (opts.output_root or (jobs[0][0].source if jobs else recordings[0].video).parent) / "folge"
         try:
-            self.autopilot = AutopilotWindow(jobs, opts, base, self)
+            self.autopilot = AutopilotWindow(jobs, recordings, opts, base, self)
         except Exception as e:  # noqa: BLE001 - z. B. ffmpeg fehlt
             QMessageBox.warning(self, "Autopilot", f"Der Autopilot kann nicht starten: {e}")
             return None

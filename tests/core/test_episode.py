@@ -48,7 +48,7 @@ def test_structure_of_the_episode():
     ep = episode.plan(materials(NOTES), Settings(title="Folge 11"))
     assert [s.role for s in ep.shots] == ["einstieg", "logo", "", "", "", "", "ende"]
     assert labels(ep) == ["lustig!! ace", "ruhig eins", "drei", "Teil 1", "Teil 2 lustig"]      # Teile nie als Einstieg
-    assert ep.shots[0].why[0].startswith("Einstieg: Notiz:") and ep.shots[1].texts[0].text == "Folge 11"
+    assert ep.shots[0].why[0].text.startswith("Einstieg: Notiz:") and ep.shots[1].texts[0].text == "Folge 11"
     assert [(u.shots[0].label, "vielleicht" in u.reason) for u in ep.unused] == [("zwei", True)]
     assert ep.length == pytest.approx(5 * 10 + 2.5 + 15)
     # ohne Einstieg und Logo, mit starkem Schluss
@@ -63,7 +63,7 @@ def test_target_length_drops_weakest_and_fills_up_with_maybe():
     assert "lustig!! ace" in labels(ep) and ep.length <= 56 and len(ep.unused) == 2
     ep = episode.plan(materials(NOTES), replace(s, minutes=2))
     assert labels(ep) == ["ruhig eins", "lustig!! ace", "zwei", "drei", "Teil 1", "Teil 2 lustig"]
-    assert "füllt" in ep.shots[2].why[-1]
+    assert "füllt" in ep.shots[2].why[-1].text
 
 
 def test_card_between_recordings_not_too_often():
@@ -94,7 +94,7 @@ def test_bounds_follow_the_sound_and_the_notes():
 
 
 def test_texts_kobe_zoom_and_gray():
-    m = materials('cs2_001:\n0:10\t0:20\t"was machst du da" traurig\n0:30\t0:40\tKobe\n0:50\t1:00\tkillfeed\n1:10\t1:20\tkillfeed 5s',
+    m = materials('cs2_001:\n0:10\t0:20\t"was machst du da" schwarzweiß\n0:30\t0:40\tKobe\n0:50\t1:00\tkillfeed\n1:10\t1:20\tkillfeed 5s',
                   {"Kobe": [(35, 36)]})
     ep = episode.plan(m, Settings(title="", opener=False))
     quote, kobe, feed, feed5 = ep.shots[:4]
@@ -191,7 +191,7 @@ def test_render_is_exact_and_in_sync(blinker, tmp_path):
     # nur Geändertes wird neu gerechnet, Verschieben kostet nichts
     before = {x.name for x in r.folder.glob("*.mov")}
     ep.move(ep.shots[0].uid, 3)
-    ep.shots[0].why = ["egal"]
+    ep.shots[0].why = [episode.Reason("egal")]
     r.render(ep, tmp_path / "f.mp4", encoder="libx264")
     assert {x.name for x in r.folder.glob("*.mov")} == before
     ep.shots[0].gray = True
